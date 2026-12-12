@@ -12,7 +12,87 @@ export function levels(op, send, feedback, used) {
     timer,
     version = 0,
     gesture;
-  let model = {};
+  let model = {},
+    swipe,
+    preview,
+    blockClickUntil = 0;
+  function summary(value, muted = false) {
+    mini.textContent = !Number.isInteger(value) ? "" : muted ? "Muted" : value + "%";
+    opener.style.setProperty("--level", muted || !Number.isInteger(value) ? 0 : value / 100);
+    opener.setAttribute(
+      "aria-label",
+      (light ? "Brightness" : "Volume") + (mini.textContent ? ", " + mini.textContent : ""),
+    );
+    if (!light) opener.querySelector("use").setAttribute("href", muted ? "#i-muted" : "#i-speaker");
+  }
+  // A tap still opens the full slider. A horizontal drag changes the current
+  // value relatively, without a jump to wherever the finger first landed.
+  opener.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button !== 0 || swipe) return;
+    blockClickUntil = 0;
+    const value = preview ?? model[op];
+    if (model.locked || !Number.isInteger(value)) return;
+    swipe = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      value,
+      width: opener.getBoundingClientRect().width,
+      gesture: {},
+    };
+    opener.setPointerCapture(event.pointerId);
+  });
+  opener.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== swipe?.id) return;
+    const dx = event.clientX - swipe.x,
+      dy = event.clientY - swipe.y;
+    if (!swipe.active) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) return;
+      if (Math.abs(dx) <= Math.abs(dy)) {
+        swipe = undefined;
+        blockClickUntil = performance.now() + 700;
+        return;
+      }
+      dragging = swipe.active = true;
+      opener.classList.add("scrubbing");
+      opener.value = String(swipe.value);
+      feedback.levelStart(opener);
+    }
+    const target = Math.round(swipe.value + (100 * dx) / swipe.width);
+    const value = Math.max(minimum, Math.min(100, target));
+    if (value === preview) return;
+    preview = value;
+    opener.value = String(value);
+    summary(value);
+    feedback.level(opener);
+    queued = { value, gesture: swipe.gesture };
+    if (!busy && !timer) timer = setTimeout(flush, 50);
+  });
+  function finishSwipe(event) {
+    if (event.pointerId !== swipe?.id) return;
+    const active = swipe.active;
+    swipe = undefined;
+    if (!active) return;
+    blockClickUntil = performance.now() + 700;
+    dragging = false;
+    opener.classList.remove("scrubbing");
+    if (event.type === "pointercancel") cancel();
+    else void flush();
+    update(model);
+  }
+  for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    opener.addEventListener(name, finishSwipe);
+  }
+  opener.addEventListener(
+    "click",
+    (event) => {
+      if (event.detail && performance.now() < blockClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    true,
+  );
   function display(value) {
     range.value = String(value);
     range.style.setProperty("--fill", ((value - minimum) / (100 - minimum)) * 100 + "%");
@@ -20,6 +100,9 @@ export function levels(op, send, feedback, used) {
   }
   function cancel() {
     version++;
+    if (swipe?.active) blockClickUntil = performance.now() + 700;
+    swipe = preview = undefined;
+    opener.classList.remove("scrubbing");
     clearTimeout(timer);
     timer = queued = undefined;
     dragging = false;
@@ -29,12 +112,8 @@ export function levels(op, send, feedback, used) {
     const value = state[op],
       available = Number.isInteger(value) && !state.locked;
     if (!available) cancel();
-    mini.textContent = !available ? "" : !light && state.muted ? "Muted" : value + "%";
-    opener.setAttribute(
-      "aria-label",
-      (light ? "Brightness" : "Volume") + (mini.textContent ? ", " + mini.textContent : ""),
-    );
-    if (!light) opener.querySelector("use").setAttribute("href", state.muted ? "#i-muted" : "#i-speaker");
+    if (!dragging && !busy && !queued) preview = undefined;
+    summary(available ? (preview ?? value) : undefined, !light && preview == null && state.muted);
     if (!panel?.isConnected) return;
     row.hidden = output.hidden = !available;
     note.textContent = state.locked

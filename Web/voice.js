@@ -1,5 +1,23 @@
-export function microphone(box, model, channel, send) {
-  const secure = location.protocol === "https:" && window.isSecureContext;
+import { voiceSetup } from "./voice-setup.js";
+
+const secure = location.protocol === "https:" && window.isSecureContext;
+const supportsMic = () => !!(navigator.mediaDevices?.getUserMedia && window.AudioWorkletNode);
+export function canDictate(model) {
+  return (
+    secure &&
+    supportsMic() &&
+    model.voiceEnabled &&
+    model.flowRunning &&
+    model.permission &&
+    model.pointer &&
+    !model.locked
+  );
+}
+
+export function microphone(box, model, channel, send, direct = false) {
+  if (!secure && model.voiceEnabled && model.voiceHost) {
+    return voiceSetup(box, model.voiceHost);
+  }
   const view = document.createElement("div");
   view.className = "voicePanel";
   view.innerHTML =
@@ -9,20 +27,13 @@ export function microphone(box, model, channel, send) {
     '<div class="voiceActions" role="group" aria-label="Edit on Mac">' +
     '<button data-edit="selectAll">Select All</button><button data-edit="clearAll">Clear All</button>' +
     '<button data-edit="pasteLast">Paste Last Dictation</button><button data-edit="return">Return <span aria-hidden="true">↵</span></button></div>' +
-    '<button class="primary" id="micReady" hidden>I selected AirControl Mic</button>' +
-    '<details class="micHelp"><summary>Voice setup</summary><ol>' +
-    "<li>Install and open Wispr Flow on your Mac. Set Push to talk to Fn.</li>" +
-    "<li>In AirControl on the Mac, choose Voice. Follow the certificate steps and pair the secure remote.</li>" +
-    "<li>AirControl switches the input in Flow during dictation and then switches it back.</li>" +
-    "<li>If asked, use Flow’s Microphone menu to choose AirControl Mic (Virtual).</li>" +
-    "<li>Click a text field on your Mac. Tap the mic, speak when ready and tap Stop to insert.</li></ol></details>";
+    '<button class="primary" id="micReady" hidden>I selected AirControl Mic</button>';
   box.append(view);
   const button = view.querySelector("#talk"),
     status = view.querySelector("#voiceState");
-  const description = view.querySelector("#voiceDescription"),
-    help = view.querySelector(".micHelp");
+  const description = view.querySelector("#voiceDescription");
   const normal = "Tap to speak";
-  const ready = "Choose a text field on your Mac. Wispr Flow processes your voice and inserts the result.";
+  const ready = "Click a text field on your Mac.";
   function say(title, note) {
     status.textContent = title;
     description.textContent = note;
@@ -84,7 +95,7 @@ export function microphone(box, model, channel, send) {
               return: "Return sent",
             }[special],
             special === "pasteLast"
-              ? "Flow uses Control–Command–V. Check the last transcript on your Mac."
+              ? "Check your Mac for the last dictation."
               : "Sent to " + dest.targetName + ".",
           );
         } else say("Check your Mac", answer?.error || "Couldn’t confirm the action.");
@@ -93,22 +104,20 @@ export function microphone(box, model, channel, send) {
         blockEdits(false);
       }
     };
-  if (!secure || !model.voiceEnabled || !navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
+  if (!secure || !model.voiceEnabled || !supportsMic()) {
     button.disabled = true;
     say(
       !secure || !model.voiceEnabled ? "Set up Voice on your Mac" : "Microphone unavailable",
       !secure || !model.voiceEnabled
-        ? "Open AirControl on your Mac and choose Voice to pair the secure remote."
-        : "Open the secure remote in Safari and allow microphone access.",
+        ? "AirControl → Voice → Enable Voice."
+        : "Open in Safari and allow microphone access.",
     );
-    help.open = true;
     return () => {
       disposed = true;
       cancelClear();
     };
   }
-  if (!model.flowRunning)
-    say("Open Wispr Flow", "Wispr Flow must be installed and running on the Mac. Tap the mic when ready.");
+  if (!model.flowRunning) say("Open Wispr Flow", "Open Flow on your Mac. Set Push to talk to Fn.");
   else say(normal, ready);
 
   check.onclick = () => {
@@ -166,7 +175,6 @@ export function microphone(box, model, channel, send) {
     cancelClear();
     check.hidden = true;
     blockEdits(true);
-    help.open = false;
     const r = (run = { waiting: [], accepted: false, live: false });
     button.setAttribute("aria-label", "Stop dictation");
     button.querySelector("use").setAttribute("href", "#i-stop");
@@ -259,7 +267,7 @@ export function microphone(box, model, channel, send) {
         if (request.op === "voiceEnd") {
           clearTimeout(r.timeout);
           r.timeout = setTimeout(() => {
-            if (run === r) reset("Stopped", "Check the text on your Mac. Tap to dictate again.");
+            if (run === r) reset("Stopped", "Tap to dictate again.");
           }, 125);
           return;
         }
@@ -295,17 +303,16 @@ export function microphone(box, model, channel, send) {
       if (["NotAllowedError", "PermissionDeniedError", "SecurityError", "AbortError"].includes(error.name)) {
         reset(
           "Tap to try again",
-          "Tap the mic again and choose Allow. If iOS stopped asking, open this address in Safari. In Page Menu → Website Settings → Microphone, choose Ask or Allow, then reopen the remote.",
+          "Tap again and allow access. Still blocked? Safari → Website Settings → Microphone → Allow.",
         );
         button.setAttribute("aria-label", "Retry microphone access");
       } else
-        reset(
-          "Microphone unavailable",
-          "Check your audio input and the secure connection, then tap to retry.",
-        );
+        reset("Microphone unavailable", "Check your audio input and the secure connection, then tap to retry.");
     }
   }
   button.onclick = () => (run ? finish() : void begin());
+  // Start in the original trusted tap, before any network work or animation.
+  if (direct && canDictate(model)) void begin();
   return () => {
     disposed = true;
     cancelClear();

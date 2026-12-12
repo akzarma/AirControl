@@ -223,6 +223,15 @@ final class LocalServer {
           let pipe = PointerStream(c, engine, voice: path == "/voice")
           self.streams[ObjectIdentifier(c)] = pipe
           pipe.start(key)
+        } else if path == "/voice-ready", self.secure {
+          // Only a fixed, public readiness signal is shared with this Mac's
+          // setup page. Pairing, app files and commands remain same-origin.
+          let allowed = ["http://\(self.lan.host):8427", "http://\(self.lan.ip):8427"]
+          guard let source = h["origin"]?.lowercased(), allowed.contains(source) else {
+            self.send(c, 403)
+            return
+          }
+          self.send(c, 200, Data("ready".utf8), setupOrigin: source)
         } else if path == "/aircontrol.cer", !self.secure, let cert = self.setupCertificate {
           self.send(c, 200, cert, "application/x-x509-ca-cert")
         } else if path == "/hello" {
@@ -259,25 +268,41 @@ final class LocalServer {
         self.send(c, 400)
         return
       }
-      let result = self.engine.handle(body)
-      self.send(c, result.0, result.1)
+      var cookie: String?
+      let name = "__Host-AirControlSetup="
+      var home: String?
+      var install: ((String, Int) -> Void)?
+      if self.secure {
+        home = h["cookie"]?.components(separatedBy: ";")
+          .map { $0.trimmingCharacters(in: .whitespaces) }
+          .first(where: { $0.hasPrefix(name) }).map { String($0.dropFirst(name.count)) }
+        install = { token, lifetime in
+          cookie = name + token + "; Max-Age=\(lifetime); Secure; HttpOnly; SameSite=Strict; Path=/"
+        }
+      }
+      let result = self.engine.handle(body, home: home, install: install)
+      self.send(c, result.0, result.1, cookie: cookie)
     }
   }
   private func send(
     _ c: NWConnection, _ code: Int, _ body: Data = Data(), _ type: String = "text/plain",
-    cache: String = "no-store", tag: String? = nil
+    cache: String = "no-store", tag: String? = nil, setupOrigin: String? = nil,
+    cookie: String? = nil
   ) {
     let line = String(code) + " " + (code == 200 ? "OK" : code == 304 ? "Not Modified" : "Error")
     let socket = secure ? "wss" : "ws"
+    let probe = secure ? "" : " https://\(lan.host):8428/voice-ready"
     let microphone = secure ? "(self)" : "()"
     var headers = [
       "HTTP/1.1 " + line, "Content-Type: " + type,
       "Connection: close", "Cache-Control: " + cache, "X-Content-Type-Options: nosniff",
       "Referrer-Policy: no-referrer", "X-Frame-Options: DENY",
       "Cross-Origin-Resource-Policy: same-origin",
-      "Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'sha256-\(styleHash)'; img-src 'self'; connect-src 'self' \(socket)://\(lan.ip):\(port) \(socket)://\(lan.host):\(port); manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      "Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'sha256-\(styleHash)'; img-src 'self'; connect-src 'self' \(socket)://\(lan.ip):\(port) \(socket)://\(lan.host):\(port)\(probe); manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
       "Permissions-Policy: camera=(), microphone=\(microphone), geolocation=()",
     ]
+    if let cookie { headers.append("Set-Cookie: " + cookie) }
+    if let setupOrigin { headers.append("Access-Control-Allow-Origin: " + setupOrigin) }
     if let tag { headers.append("ETag: " + tag) }
     if code != 304 { headers.append("Content-Length: \(body.count)") }
     headers += ["", ""]

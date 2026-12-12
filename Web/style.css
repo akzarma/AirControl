@@ -37,12 +37,16 @@ html.remoteReady body,
 html.remoteReady #statusSurface {
   background-color: var(--surface);
 }
+html.homeWindow {
+  --top: max(12px, calc(env(safe-area-inset-top, 0px) + 10px));
+}
+html.reservedBottom {
+  --bottom: 12px;
+}
 main {
-  position: fixed;
-  inset: 0;
-  overflow: hidden;
-  height: var(--app-height, 100%);
-  bottom: auto;
+  position: relative;
+  overflow: clip;
+  height: 100%;
   background: var(--surface);
 }
 body {
@@ -150,22 +154,7 @@ header,
 header {
   gap: 10px;
 }
-/* Give iOS a full-width opaque top edge. An empty first grid row
-   reserves the header. The trackpad absorbs changes, never the dock. */
-@media (max-width: 619px), (orientation: portrait) {
-  #remote::before {
-    content: "";
-  }
-  #remote header {
-    position: fixed;
-    top: 0;
-    inset-inline: 0;
-    z-index: 2;
-    height: calc(var(--top) + 48px);
-    padding: var(--top) max(var(--side), calc((100vw - 500px) / 2 + var(--side))) 0;
-    background-color: var(--surface);
-  }
-}
+/* The header stays in the same non-scrolling grid as the dock. */
 header .round svg {
   width: 22px;
 }
@@ -716,8 +705,7 @@ dialog::backdrop {
 @media (min-width: 620px) and (orientation: landscape) {
   #remote {
     max-width: 1090px;
-    padding: var(--top) max(18px, env(safe-area-inset-right)) var(--bottom)
-      max(18px, env(safe-area-inset-left));
+    padding: var(--top) max(18px, env(safe-area-inset-right)) var(--bottom) max(18px, env(safe-area-inset-left));
     column-gap: clamp(14px, 3vw, 34px);
     row-gap: 12px;
     grid-template-columns: 64px 1.12fr minmax(248px, 1fr);
@@ -901,7 +889,8 @@ main,
 dialog {
   touch-action: pan-x pan-y;
 }
-#mic {
+#mic,
+#mic[hidden] + #keyboard {
   margin-left: auto;
 }
 .context > div:first-child {
@@ -1111,6 +1100,10 @@ dialog {
   gap: 11px;
 }
 .levels button {
+  position: relative;
+  touch-action: pan-y;
+  isolation: isolate;
+  overflow: hidden;
   height: 53px;
   padding: 0 16px;
   border-radius: 26px;
@@ -1120,6 +1113,31 @@ dialog {
   letter-spacing: -0.28px;
   font-weight: 540;
   gap: 8px;
+}
+.levels button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  transform-origin: left;
+  transform: scaleX(var(--level, 0));
+  background: #ffffff14;
+  transition:
+    transform 150ms ease-out,
+    background 150ms;
+}
+.levels button.scrubbing::before {
+  transition: none;
+  background: #ffffff38;
+}
+.levels button:active,
+.levels button.scrubbing {
+  transform: none;
+  opacity: 1;
+}
+.levels .scrubbing output,
+.levels .detent output {
+  color: white;
 }
 .levels button svg {
   width: 22px;
@@ -1493,35 +1511,8 @@ dialog {
   letter-spacing: -0.5px;
 }
 #sheetBody #voiceDescription {
-  min-height: 44px;
+  min-height: 22px;
   max-width: 320px;
-}
-.micHelp {
-  width: 100%;
-  text-align: left;
-  border-top: 0.5px solid var(--hair);
-  margin-top: 8px;
-}
-.micHelp summary {
-  list-style: none;
-  cursor: pointer;
-  font-size: 16px;
-  font-weight: 550;
-  padding: 14px 2px;
-}
-.micHelp summary:after {
-  content: "⌄";
-  float: right;
-  color: var(--dim);
-}
-.micHelp[open] summary:after {
-  transform: rotate(180deg);
-}
-.micHelp summary::-webkit-details-marker {
-  display: none;
-}
-#sheetBody .micHelp ol {
-  font-size: 14px;
 }
 .voicePanel:has(#talk:disabled) #talk {
   width: 74px;
@@ -1572,4 +1563,101 @@ dialog {
   .voiceActions button {
     min-height: 44px;
   }
+}
+
+/* Sibling of the pointer surface so the tap never becomes a Mac click. */
+#voiceCorner {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 94px;
+  height: 94px;
+  pointer-events: none;
+}
+#voiceCorner .scoop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: var(--surface);
+  stroke: none;
+}
+#padMic {
+  pointer-events: auto;
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  border-radius: 50%;
+  height: 56px;
+  width: 56px;
+  color: #1c1d20;
+  background: linear-gradient(145deg, white, #dee0e6);
+  box-shadow:
+    inset 0 1px 1px white,
+    inset 0 -1px 1px #0003,
+    0 3px 6px #0003;
+}
+#padMic svg {
+  width: 26px;
+  height: 26px;
+}
+#padMic:active {
+  transform: scale(0.92);
+}
+.voiceSetup {
+  text-align: center;
+  width: 100%;
+}
+.voiceSetup h1 {
+  margin: 18px 0 6px;
+  font-size: 25px;
+  line-height: 1.12;
+  letter-spacing: -0.6px;
+}
+.voiceSetup p,
+#sheetBody .voiceSetup p {
+  color: var(--dim);
+  margin: 10px auto 22px;
+  font-size: 16px;
+  line-height: 1.35;
+}
+.trustSteps {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.trustSteps ol,
+#sheetBody .trustSteps ol {
+  text-align: left;
+  color: #e6e6ed;
+  font-size: 16px;
+  line-height: 1.4;
+  padding-left: 25px;
+  margin: 0 0 22px;
+}
+.trustSteps li + li {
+  margin-top: 14px;
+}
+.trustSteps li::marker {
+  color: var(--blue);
+  font-weight: 600;
+}
+.trustSteps a {
+  text-decoration: none;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+}
+.trustSteps a.tip {
+  order: 1;
+}
+.trustSteps a.primary {
+  min-height: 52px;
+}
+
+.trustSteps .primary {
+  transition: none;
+}
+.voiceSetup p.handoff:empty {
+  display: none;
 }

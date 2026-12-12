@@ -40,26 +40,21 @@ final class AppModel: ObservableObject {
   @Published var voiceReady = false
   @Published var speaking = false
   @Published var voiceStarting = false
-  @Published var secureQR: NSImage?
-  @Published var certQR: NSImage?
   var voiceURL: String { "https://" + (local?.host ?? "") + ":8428" }
-  var certURL: String { accessURL + "/aircontrol.cer" }
   var voiceWanted: Bool { UserDefaults.standard.bool(forKey: "voiceEnabled") }
 
   func voiceSetup(_ show: Bool) {
     setupOpen = show
-    server?.setupCertificate = show ? publicCertificate : nil
-    if !show {
+    if show {
+      if voiceReady { voicePair() }
+    } else {
       session.close()
-      secureQR = nil
+      if opened && (picture || phones.isEmpty) { newInvite() }
     }
   }
   func voicePair() {
-    guard setupOpen, voiceReady else { return }
+    guard setupOpen, voiceReady, opened, running, !paused else { return }
     session.begin()
-    if let invite = session.invite {
-      secureQR = Self.qrCode(voiceURL + "/#v1." + session.advertisedKey + "." + invite.ticket)
-    }
   }
   private func closeVoice() {
     voiceBridge?.stop()
@@ -70,14 +65,13 @@ final class AppModel: ObservableObject {
     voiceStarting = false
     publicCertificate = nil
     server?.setupCertificate = nil
-    secureQR = nil
-    certQR = nil
     fingerprint = ""
     voiceStatus = ""
   }
   func disableVoice() {
     UserDefaults.standard.set(false, forKey: "voiceEnabled")
     closeVoice()
+    session.close()
   }
   func stopSpeaking() { voiceBridge?.stop() }
   func enableVoice(renew: Bool = false) {
@@ -105,8 +99,6 @@ final class AppModel: ObservableObject {
           self.voiceServer = endpoint
           self.publicCertificate = cert.certificate
           self.fingerprint = cert.fingerprint
-          self.certQR = Self.qrCode(self.certURL)
-          self.server?.setupCertificate = self.setupOpen ? cert.certificate : nil
           endpoint.start { [weak self, weak endpoint] issue in
             guard let self, let endpoint, self.voiceServer === endpoint else { return }
             self.voiceStarting = false
@@ -117,6 +109,7 @@ final class AppModel: ObservableObject {
               UserDefaults.standard.set(true, forKey: "voiceEnabled")
               self.voiceReady = true
               self.voiceStatus = "AirControl Mic (Virtual)"
+              if self.setupOpen { self.voicePair() } else { self.refresh() }
             }
           }
         } catch {
@@ -196,6 +189,7 @@ final class AppModel: ObservableObject {
       result["voiceEnabled"] = self.voiceReady
       if self.voiceReady, let bridge = self.voiceBridge {
         result["flowRunning"] = bridge.running
+        result["voiceHost"] = self.local?.host
       }
       return result
     }
@@ -307,11 +301,16 @@ final class AppModel: ObservableObject {
     if active != online { active = online }
     let left = session.invite?.remaining ?? 0
     if ticketTime != left { ticketTime = left }
-    if left == 0 && secureQR != nil { secureQR = nil }
+    // Offer only the public certificate while the fingerprint is on the Mac.
+    server?.setupCertificate =
+      voiceReady && opened && (setupOpen || (picture && left > 0))
+      ? publicCertificate : nil
     if let invite = session.invite, left > 0 {
-      if invite.ticket != imageTicket {
-        imageTicket = invite.ticket
-        let link = accessURL + "/#v1." + session.advertisedKey + "." + invite.ticket
+      let link =
+        accessURL + (voiceReady ? "/#voice." : "/#v1.") + session.advertisedKey + "."
+        + invite.ticket
+      if link != imageTicket {
+        imageTicket = link
         qr = Self.qrCode(link)
       }
     } else if imageTicket != nil {

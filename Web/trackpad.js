@@ -118,8 +118,9 @@ export function clickFeedback(area, enabled) {
     if (previous === current || !enabled()) return;
     if (current === 100 || current <= 1 || Math.floor(current / 20) !== Math.floor(previous / 20)) {
       pulse(current);
-      field.parentElement.classList.add("detent");
-      setTimeout(() => field.parentElement?.classList.remove("detent"), 90);
+      const surface = field.matches(".levels button") ? field : field.parentElement;
+      surface?.classList.add("detent");
+      setTimeout(() => surface?.classList.remove("detent"), 90);
     }
   }
   function step(button, value) {

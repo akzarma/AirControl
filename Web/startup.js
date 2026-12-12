@@ -96,31 +96,32 @@ export function warmAssets(revision) {
   else setTimeout(task, 950);
 }
 
-// Some Home Screen installs lay the viewport out from y=0, subtract the
-// status bar from its height, AND still report its top inset. Recover that
-// missing strip only in this exact configuration. Safari tabs, split views,
-// the software keyboard and devices with a separately reserved bar are left alone.
+// Some Home Screen windows already reserve a strip below the web view.
+// Never extend interactive content past the layout viewport. Only remove
+// redundant bottom padding when iOS also reports the top inset inside it.
 export function sizeStandalone() {
   const root = document.documentElement;
   const edge = document.getElementById("statusSurface");
   function fit() {
-    const h = root.clientHeight;
+    const app = standalone.matches || navigator.standalone === true;
     const top = edge.getBoundingClientRect().height;
-    const missing = screen.height - h;
-    const full =
-      (standalone.matches || navigator.standalone === true) &&
+    const reserved =
+      app &&
       screen.height > screen.width &&
       Math.abs(screen.width - root.clientWidth) <= 1 &&
       top >= 20 &&
       top <= 80 &&
-      Math.abs(missing - top) <= 2;
-    if (full) root.style.setProperty("--app-height", screen.height + "px");
-    else root.style.removeProperty("--app-height");
+      Math.abs(screen.height - root.clientHeight - top) <= 2;
+    root.classList.toggle("homeWindow", app);
+    root.classList.toggle("reservedBottom", reserved);
   }
   fit();
-  requestAnimationFrame(fit);
   addEventListener("pageshow", fit);
   addEventListener("resize", fit);
   standalone.addEventListener("change", fit);
-  if (window.ResizeObserver) new ResizeObserver(fit).observe(edge);
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(fit);
+    observer.observe(root);
+    observer.observe(edge);
+  }
 }

@@ -52,7 +52,10 @@ private final class FakePush: DictationProvider {
         print(problem)
         exit(1)
       }
-      try! json(["uid": mic.uid, "pin": session.invite!.pin]).write(
+      try! json([
+        "uid": mic.uid, "pin": session.invite!.pin,
+        "key": session.advertisedKey, "ticket": session.invite!.ticket,
+      ]).write(
         to: folder.appendingPathComponent("test.json"), options: .atomic)
     }
     let _ = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in

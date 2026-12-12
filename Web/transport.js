@@ -90,7 +90,8 @@ export class Channel {
       headers: { "Content-Type": "application/json" },
       body: packet.body,
       cache: "no-store",
-      credentials: "omit",
+      credentials:
+        op === "prepareInstall" || (op === "pair" && extra.confirmation === "home") ? "same-origin" : "omit",
       redirect: "error",
       signal: AbortSignal.timeout(3200),
     });

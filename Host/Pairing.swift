@@ -17,9 +17,15 @@ struct Approval: Codable {
 
 struct Invite {
   let pin = String(format: "%06d", Int.random(in: 0...999999))
-  let ticket = Data((0..<24).map { _ in UInt8.random(in: .min ... .max) })
-    .base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(
-      of: "/", with: "_")
+  let ticket = Self.token()
+  // A separate one-use handle for the Home Screen app. It expires and is
+  // invalidated with the original invite, including if Safari pairs first.
+  let home = Self.token()
+  private static func token() -> String {
+    Data((0..<24).map { _ in UInt8.random(in: .min ... .max) })
+      .base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(
+        of: "/", with: "_")
+  }
   let deadline = ProcessInfo.processInfo.systemUptime + 120
   var remaining: Int { max(0, Int(ceil(deadline - ProcessInfo.processInfo.systemUptime))) }
 }
@@ -142,7 +148,10 @@ final class Pairing {
 
   // Every command and response has its own direction key, fresh nonce and
   // authenticated request nonce. A fresh salt at each launch separates epochs.
-  func handle(_ input: Data, stream: Bool = false, voiceID: UUID? = nil) -> (Int, Data) {
+  func handle(
+    _ input: Data, stream: Bool = false, voiceID: UUID? = nil,
+    home: String? = nil, install: ((String, Int) -> Void)? = nil
+  ) -> (Int, Data) {
     let tick = now
     guard available else { return (503, Data()) }
     do {
@@ -198,7 +207,24 @@ final class Pairing {
         lastSeen[wire.key] = now
         reply = voice(msg, voiceID, wire.key)
       } else {
-        reply = route(msg, wire.key)
+        if msg.op == "prepareInstall" {
+          guard let install, let code = invite, code.remaining > 0, msg.proof == code.ticket else {
+            return (403, Data())
+          }
+          install(code.home, code.remaining)
+          reply = ["ok": true]
+        } else if msg.op == "pair" && msg.confirmation == "home" {
+          install?("", 0)
+          if let code = invite, code.remaining > 0, home == code.home, install != nil {
+            var request = msg
+            request.proof = code.ticket
+            reply = route(request, wire.key)
+          } else {
+            reply = ["error": "expired"]
+          }
+        } else {
+          reply = route(msg, wire.key)
+        }
       }
       let sealed = try ChaChaPoly.seal(json(reply), using: keys.reply, authenticating: nonce)
       return (200, sealed.combined)

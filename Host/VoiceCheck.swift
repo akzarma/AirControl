@@ -50,10 +50,10 @@ struct VoiceCheck: View {
     VStack(alignment: .leading, spacing: 14) {
       Text("Test Wispr Flow").font(.headline)
       Text(
-        "Open Wispr Flow and set Push to talk to Fn. AirControl uses Flow’s microphone menu for the test and restores the previous input."
+        "Open Wispr Flow. Set Push to talk to Fn."
       )
       Text(
-        "AirControl sends a generated “AirControl voice test” to Flow. Flow can process and save this like any dictation. A different input could pick up sound in the room."
+        "Flow may save the sample “AirControl voice test”. If the wrong mic is active, it may hear the room."
       ).foregroundStyle(.secondary)
       TextField("The test phrase should appear here", text: $sample)
         .textFieldStyle(.roundedBorder).focused($focused)

@@ -66,11 +66,37 @@ with log.open("w") as out:
             )
             # The throwaway browser uses a loopback IP while the leaf above
             # names the test Bonjour host. No system trust settings are changed.
-            page = b.new_page(
+            origin = "https://127.0.0.1:18429/"
+            context = b.new_context(
                 ignore_https_errors=True,
+                user_agent="Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Version/18.0 Mobile Safari/604.1",
                 is_mobile=True,
                 has_touch=True,
                 viewport={"width": 393, "height": 800},
+            )
+            # Check the public TLS readiness signal and a single-use Home
+            # Screen invitation. Model the iOS cookie copy without sharing
+            # any web storage or reading the pairing secret on the page.
+            probe = context.request.get(
+                origin + "voice-ready",
+                headers={"Origin": "http://aircontrol-test.local:8427"},
+            )
+            assert probe.ok and probe.text() == "ready"
+            assert (
+                probe.headers["access-control-allow-origin"]
+                == "http://aircontrol-test.local:8427"
+            )
+            install = context.new_page()
+            install.goto(origin + "#install." + config["key"] + "." + config["ticket"])
+            expect(install.locator("#voiceStart button")).to_be_enabled()
+            assert "#" not in install.url
+            assert install.locator(".handoff").inner_text() == ""
+            assert install.evaluate("document.cookie === ''")
+            assert install.evaluate("!localStorage.getItem('aircontrol.identity.v1')")
+            install.close()
+            page = context.new_page()
+            page.add_init_script(
+                "Object.defineProperty(navigator,'standalone',{value:true})"
             )
             page.set_default_timeout(6000)
             page.on("pageerror", lambda exc: print(str(exc)))
@@ -89,16 +115,24 @@ with log.open("w") as out:
               window.testStream=output.stream;
               return output.stream;
             }""")
-            page.goto("https://127.0.0.1:18429/")
+            page.goto(origin + "?home=1")
             assert page.evaluate(
                 "!!window.mockMic && navigator.mediaDevices.getUserMedia === window.mockMic"
             )
-            page.fill("#code", config["pin"])
-            page.tap("#connect")
-            page.tap("#mic")
-            expect(page.locator("#micReady")).to_be_hidden()
+            expect(page.locator("#remote")).to_be_visible()
+            page.reload()
+            expect(page.locator("#remote")).to_be_visible()
+            page.tap("#menu")
+            page.tap('#sheetBody [data-show="voice"]')
+            expect(page.locator("#voiceState")).to_have_text("Tap to speak")
+            assert page.evaluate("!window.micCalls")
+            page.tap("#close")
+            print("Home Screen handoff, saved app and silent voice menu passed")
+            expect(page.locator("#mic")).to_be_hidden()
+            expect(page.locator("#padMic")).to_be_visible()
             for i in (1, 2):
-                page.tap("#talk")
+                page.tap("#padMic" if i == 1 else "#talk")
+                expect(page.locator("#micReady")).to_be_hidden()
                 expect(page.locator("#talk")).to_have_attribute(
                     "aria-label", "Retry microphone access"
                 )
@@ -172,8 +206,7 @@ with log.open("w") as out:
             assert log.read_text().splitlines().count("Released") == 2
             receiver.wait(timeout=6)
             # A missing input reader should release Fn and prompt for setup.
-            page.tap("#mic")
-            page.tap("#talk")
+            page.tap("#padMic")
             expect(page.locator("#voiceState")).to_have_text(
                 "Check Wispr Flow", timeout=5500
             )

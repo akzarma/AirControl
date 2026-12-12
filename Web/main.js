@@ -1,4 +1,5 @@
-import { microphone } from "./voice.js";
+import { microphone, canDictate } from "./voice.js";
+import { voiceSetup } from "./voice-setup.js";
 import { isInstalled, watchInstallation, ready, warmAssets, sizeStandalone } from "./startup.js";
 import { levels } from "./levels.js";
 import { installGuide } from "./install.js";
@@ -35,9 +36,7 @@ function visibleKeyboard() {
   dialog.style.setProperty("--visibleHeight", active ? Math.round(viewport.height) + "px" : "100dvh");
   dialog.style.setProperty(
     "--lift",
-    active
-      ? Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop)) + "px"
-      : "0px",
+    active ? Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop)) + "px" : "0px",
   );
 }
 window.visualViewport?.addEventListener("resize", visibleKeyboard);
@@ -50,9 +49,16 @@ const label = /iPhone/.test(navigator.userAgent)
     : /Mac/.test(navigator.platform)
       ? "Mac"
       : "Browser";
+const voiceQR = location.protocol === "http:" && location.hash.match(/^#voice\.([\w-]{43})\.([\w-]{32})$/);
+const installQR = location.protocol === "https:" && location.hash.match(/^#install\.([\w-]{43})\.([\w-]{32})$/);
 const qr = location.hash.match(/^#v1\.([\w-]{43})\.([\w-]{32})$/);
 if (location.hash) history.replaceState(null, "", "/");
 let channel = new Channel();
+let claimHome =
+  location.protocol === "https:" &&
+  (navigator.standalone === true ||
+    matchMedia("(display-mode: standalone)").matches ||
+    new URLSearchParams(location.search).get("home") === "1");
 let view = "loading",
   sheet = "",
   model = {},
@@ -119,6 +125,9 @@ const light = levels("brightness", send, feedback, tour.used);
 const resetPad = trackpad($("pad"), link, authorize, () => channel.speed, notice, feedback);
 function setMode() {
   $("pad").hidden = arrows;
+  const quick = !arrows && canDictate(model);
+  $("voiceCorner").hidden = !quick;
+  $("mic").hidden = quick;
   document.querySelector(".wheelArea").hidden = !arrows;
   $("switch")
     .querySelector("use")
@@ -162,7 +171,7 @@ const page = (id) => {
   view = id;
   document.documentElement.classList.add("remoteReady");
   document.querySelector('meta[name="theme-color"]').content = "#1c1d20";
-  for (const v of ["loading", "remote", "pair", "offline"]) $(v).hidden = v !== id;
+  for (const v of ["loading", "remote", "pair", "offline", "voiceStart"]) $(v).hidden = v !== id;
   for (const el of document.querySelectorAll('.tip[data-show="install"]')) el.hidden = isInstalled();
 };
 function notice(text, duration = 2400) {
@@ -266,6 +275,16 @@ async function connect(ticket, expectedKey) {
       }
     }
     if (ticket) return await submit(ticket, generation);
+    if (claimHome) {
+      claimHome = false;
+      const s = await channel.call("pair", { confirmation: "home", device: label });
+      if (generation !== epoch) return;
+      if (s.name) {
+        channel.remember(s.name);
+        paint(s, ++revision);
+        return;
+      }
+    }
     pairing();
   } catch (e) {
     if (generation === epoch) lost(e);
@@ -425,8 +444,7 @@ for (const el of document.querySelectorAll(".wheel button:not([data-op=select])"
   });
 }
 function fillSlider(element) {
-  const fraction =
-    (Number(element.value) - Number(element.min)) / (Number(element.max) - Number(element.min));
+  const fraction = (Number(element.value) - Number(element.min)) / (Number(element.max) - Number(element.min));
   element.style.setProperty("--fill", Math.round(fraction * 100) + "%");
 }
 function button(text, attr, icon, arrow = false, danger = false) {
@@ -448,7 +466,7 @@ function button(text, attr, icon, arrow = false, danger = false) {
   return b;
 }
 let stopVoice;
-function show(which) {
+function show(which, direct = false) {
   stopVoice?.();
   stopVoice = undefined;
   if (which === "install" && isInstalled()) return;
@@ -520,7 +538,7 @@ function show(which) {
   $("sheetTitle").textContent = titles[which];
   switch (which) {
     case "voice":
-      stopVoice = microphone(box, model, channel, send);
+      stopVoice = microphone(box, model, channel, send, direct);
       break;
     case "keyboard":
       editor = composer(box, send);
@@ -528,6 +546,7 @@ function show(which) {
     case "settings":
       list(
         row("Saved Mac", "device", "mac"),
+        row("Voice typing", "voice", "mic"),
         row("Trackpad settings", "tune", "tune"),
         button("Send Space bar", { op: "space" }, "play"),
       );
@@ -622,9 +641,7 @@ function show(which) {
       };
       toggle.append(toggleInput);
       if (!feedback.supported) p("This browser can show a press but can’t provide physical feedback.");
-      p(
-        "Tap to click. Tap twice to double-click. Use two fingers to scroll or tap with both to right-click.",
-      );
+      p("Tap to click. Tap twice to double-click. Use two fingers to scroll or tap with both to right-click.");
       list(
         button("Click", { mouse: "click" }, "pointer"),
         button("Right-click", { mouse: "secondary" }, "pointer"),
@@ -791,7 +808,7 @@ document.addEventListener("click", (e) => {
     }
     return;
   }
-  if (d.show) return show(d.show);
+  if (d.show) return show(d.show, b.id === "padMic");
   if (d.dismiss) return dialog.close();
   if (d.op || d.minutes || d.confirm) {
     const token = pendingLock;
@@ -822,7 +839,7 @@ function nextPoll() {
 }
 nextPoll();
 function pause() {
-  if (sheet === "voice") {
+  if (sheet === "voice" && $("talk")) {
     stopVoice?.();
     stopVoice = undefined;
     dialog.close();
@@ -844,18 +861,58 @@ window.addEventListener("online", () => {
   if (view === "offline") void connect();
 });
 window.addEventListener("pageshow", (e) => {
-  if (e.persisted) void connect();
+  if (e.persisted && view !== "voiceStart") void connect();
 });
 window.addEventListener("hashchange", () => {
-  if (location.hash.startsWith("#v1.")) location.reload();
+  if (/^#(v1|voice|install)\./.test(location.hash)) location.reload();
 });
 watchInstallation(() => {
   if (dialog.open && sheet === "install") dialog.close();
   for (const node of document.querySelectorAll('[data-show="install"]')) node.hidden = true;
 });
+// Safari and an installed iPhone app have separate localStorage. Stage
+// only the unused invitation for iOS to copy on Add to Home Screen.
+// The new app makes its own private key, never shared with Safari.
+async function installVoice(invite) {
+  page("voiceStart");
+  const box = $("voiceStart");
+  box.innerHTML =
+    '<div class="voiceSetup"><img class="logo" alt=""><h1>AirControl with Voice</h1>' +
+    "<p>Share → Add to Home Screen.<br>Keep Open as Web App on, then tap Add.</p>" +
+    '<p class="handoff" role="status"></p>' +
+    '<button class="tip" disabled>Continue in Safari</button></div>';
+  box.querySelector("img").src = document.querySelector('link[rel="apple-touch-icon"]').href;
+  const use = box.querySelector("button");
+  const next = box.querySelector(".handoff");
+  try {
+    await channel.open(invite[1]);
+    const s = await channel.call("prepareInstall", { proof: invite[2] });
+    if (!s.ok) throw Error("expired");
+  } catch {
+    next.textContent = "Use the six-digit code on your Mac if asked.";
+  }
+  use.disabled = false;
+  use.onclick = () => {
+    box.replaceChildren();
+    page("loading");
+    void connect(invite[2], invite[1]);
+  };
+}
 ready().then((ok) => {
   if (ok) {
     sizeStandalone();
-    void connect(qr?.[2], qr?.[1]);
+    if (voiceQR && location.hostname.endsWith(".local")) {
+      page("voiceStart");
+      voiceSetup($("voiceStart"), location.hostname, voiceQR, () => {
+        page("loading");
+        $("voiceStart").replaceChildren();
+        void connect(voiceQR[2], voiceQR[1]);
+      });
+    } else if (installQR && !claimHome && ["iPhone", "iPad"].includes(label)) {
+      void installVoice(installQR);
+    } else {
+      const link = installQR || qr;
+      void connect(link?.[2], link?.[1]);
+    }
   }
 });

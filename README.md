@@ -14,10 +14,10 @@
 
 1. **On your Mac**, open [AirControl.dmg](https://github.com/akzarma/AirControl/releases/latest/download/AirControl.dmg), drag AirControl to Applications and open it. Look for the remote icon in the menu bar.
 2. **Allow controls** using Enable in the Mac window. macOS asks for Accessibility so AirControl can move the pointer, insert text and send media shortcuts. Allow Local Network access if asked.
-3. **On your iPhone**, join the same trusted home network and scan the QR code with Camera. If the local hostname doesn't open, use the numeric address in Safari and enter the six digits. The code expires after two minutes.
+3. **On your iPhone**, join the same trusted home network. For dictation, [enable Voice first](#voice-with-wispr-flow). Then scan the QR code with Camera. If the local hostname doesn't open, use the numeric address in Safari and enter the six digits. The code expires after two minutes.
 4. **For one-tap access**, choose Share → Add to Home Screen in Safari. Turn on Open as Web App when offered. If the new app needs a separate pairing, choose Pair iPhone on the Mac and enter its fresh code.
 
-> **First launch** · The v0.4.0 preview is ad hoc signed and has no Apple notarization. macOS may block it. Check the download source and checksum. If you trust the app, follow [Apple’s first-open instructions](https://support.apple.com/en-us/102445) under System Settings → Privacy & Security → Open Anyway. You can also [build from source](#build-from-source).
+> **First launch** · The preview is ad hoc signed and has no Apple notarization. macOS may block it. Check the download source and checksum. If you trust the app, follow [Apple’s first-open instructions](https://support.apple.com/en-us/102445) under System Settings → Privacy & Security → Open Anyway. You can also [build from source](#build-from-source).
 
 ## From the couch
 
@@ -28,10 +28,10 @@
 | Scroll | Slide two fingers vertically or horizontally. |
 | Play or pause | Use the large center control. If a website ignores it, click the video and choose **… → Send Space bar**. |
 | Change tracks or seek | Use Previous and Next. When the foreground player exposes a writable, advancing timeline, drag the playhead and release to jump. The timeline disappears on pause. |
-| Adjust volume | Tap **Volume** to reveal the slider. Tap the left speaker to mute or unmute. Fixed HDMI outputs need the TV remote. |
-| Adjust brightness | Tap **Brightness**. The MacBook display takes priority when connected to a TV. Other monitors may need their own controls. |
+| Adjust volume | Swipe **Volume** left or right, or tap for the full slider. Tap the left speaker to mute or unmute. Fixed HDMI outputs need the TV remote. |
+| Adjust brightness | Swipe **Brightness** left or right, or tap for the full slider. The MacBook display takes priority when connected to a TV. Other monitors may need their own controls. |
 | Type or paste | Click a regular text field on the Mac. Open the keyboard next to Trackpad settings, type or paste, check the destination and tap the up arrow to send. Expand **Special keys** for Copy, Paste, Cut, Select All, Undo, Redo and navigation. These act immediately. |
-| Dictate into a Mac field | Set up [Voice with Wispr Flow](#voice-with-wispr-flow), then tap the microphone next to the keyboard. |
+| Dictate into a Mac field | Set up [Voice with Wispr Flow](#voice-with-wispr-flow), then tap the mic in the trackpad corner. |
 | Adjust feedback | Open **Trackpad settings → Haptic feedback**. Direct taps can tick on supported phones. iOS controls the strength. |
 | Navigate a player | Select **Arrows** to reveal the directional pad and Return. Hold an arrow to repeat. Back sends Escape. |
 | Full screen | Toggle the active supported app’s window with Control-Command-F. |
@@ -46,12 +46,11 @@ Voice is an **experimental** option for macOS 15 or newer. It uses the [Wispr Fl
 
 <p align="center"><img src="Docs/Voice.png" width="245" alt="Voice typing with the red Stop button during a simulated dictation"> &nbsp; <img src="Docs/Shortcuts.png" width="245" alt="Keyboard with Special keys expanded"></p>
 
-1. Open **AirControl → Voice → Enable Voice** on the Mac. This creates **AirControl Mic (Virtual)** and starts a second, secure address. The macOS default microphone stays unchanged.
-2. Open Wispr Flow and set [Push to talk](https://docs.wisprflow.ai/articles/6409258247-starting-your-first-dictation) to **Fn**. Leave your usual input selected. AirControl uses Flow’s **Dictation → Microphone** menu to switch inputs when you start and switch back when you finish. This requires an accessible, English-language menu and may depend on your Flow version. A mic you select yourself while speaking takes priority.
-3. To check the Mac before pairing, open **Test Wispr Flow** in AirControl, then click **Run Test**. The generated phrase “AirControl voice test” should appear in the blank field. This sends a real dictation through Flow, which may process and save it. Skip this check if you prefer.
-4. Safari requires [a secure context for the mic](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia). Scan AirControl’s **Public certificate** QR on your iPhone. In **Settings → Profile Downloaded → More Details**, compare the entire SHA-256 fingerprint with the Mac. **Install only if all bytes match.** Then enable that certificate under **Settings → General → About → Certificate Trust Settings**. [Apple’s certificate trust guide](https://support.apple.com/en-us/102390) explains this device-wide setting. Skip Voice if you prefer to keep trust settings unchanged.
-5. Choose **Pair Secure Remote** on the Mac and scan the new QR with the iPhone. The secure address uses the Mac’s local hostname on port 8428. Stop if Safari reports a certificate warning. Pair this address separately and add it to the Home Screen. The old HTTP icon still works for other controls.
-6. Click a regular text field on the Mac and leave it focused. Open the remote mic and tap the large mic. Allow Safari microphone access. Wait for **Listening…**, speak, then tap **Stop**. Leave the field selected while Flow finishes inserting text.
+1. On the Mac, open Wispr Flow with [Push to talk](https://docs.wisprflow.ai/articles/6409258247-starting-your-first-dictation) set to **Fn**. In AirControl, choose **Set Up Voice → Enable Voice**. If it’s already on, choose **Voice**.
+2. Scan once. If asked, download the certificate. In **Settings → Profile Downloaded → More Details**, match the entire SHA-256 with your Mac before installing. Under **General → About → Certificate Trust Settings**, trust only that certificate. [Apple explains this device-wide setting](https://support.apple.com/en-ie/102390). Stop if the fingerprint differs or Safari warns about the connection.
+3. Return to Safari and choose **Share → Add to Home Screen**. Keep **Open as Web App** on. Open the new icon while the code is valid. If asked, enter the Mac’s current six digits. An older HTTP icon can’t access the [microphone](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
+
+Click a Mac text field. Tap the trackpad mic and allow access. Speak after **Listening…**, then tap Stop. **More → Voice typing** opens the editor silently. AirControl switches Flow’s microphone during dictation and restores the previous input when possible. Your Mac’s default input stays unchanged.
 
 **Edit in the voice sheet.** Select All and Return act in the current field. Return can send a message in a chat app. Clear All needs a second tap within four seconds in the same field. Paste Last Dictation sends [Flow’s default Control–Command–V shortcut](https://docs.wisprflow.ai/articles/7971211038-Fix-text-not-pasting-after-dictation). Let Flow finish first. This shortcut can cancel processing if used too early.
 

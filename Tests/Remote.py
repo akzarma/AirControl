@@ -84,7 +84,20 @@ def routine(pw, engine):
         document.getElementById("statusSurface").style.height="59px"
         window.dispatchEvent(new Event("resize"))
     }""")
-    expect(inset.locator("main")).to_have_css("height", "852px")
+    # The web view ends at y=793. Stretching the grid to 852 clips
+    # the labels even if the surrounding background happens to match.
+    expect(inset.locator("main")).to_have_css("height", "793px")
+    inset.evaluate("""() => {
+      document.querySelector("#pair").hidden=true
+      document.querySelector("#remote").hidden=false
+      document.documentElement.style.setProperty("--top","69px")
+    }""")
+    expect(inset.locator("#remote")).to_have_css("padding-bottom", "12px")
+    assert inset.evaluate("""[...document.querySelectorAll(".dock button,.dock span")].every(b=>{
+        const r=b.getBoundingClientRect()
+        return r.height>0 && r.bottom<=innerHeight-11
+    })""")
+    inset.screenshot(path=stage / (engine + "-home-dock.png"))
     assert inset.evaluate(
         """['html','body','main','#statusSurface'].every(q=>getComputedStyle(document.querySelector(q)).backgroundColor==='rgb(28, 29, 32)')"""
     )
@@ -93,6 +106,7 @@ def routine(pw, engine):
         window.dispatchEvent(new Event("resize"))
     }""")
     expect(inset.locator("main")).to_have_css("height", "793px")
+    expect(inset.locator("#remote")).to_have_css("padding-bottom", "16px")
     inset.close()
     print("Standalone 59-point inset and separately reserved status bar passed")
     page.set_default_timeout(3900)
@@ -327,6 +341,7 @@ def routine(pw, engine):
     assert page.evaluate(
         "JSON.parse(localStorage.getItem('aircontrol.install.v1')).never"
     )
+    hidden("#padMic")
     click("#mic")
     expect(page.locator("#talk")).to_be_disabled()
     expect(page.locator("#voiceState")).to_have_text("Set up Voice on your Mac")
@@ -532,6 +547,23 @@ def routine(pw, engine):
     hidden('[data-show="install"]')
     click("#close")
     print("Home Screen launch and remembered installation passed")
+    for selector, op in [("#sound", "volume"), ("#awake", "brightness")]:
+        rect = page.locator(selector).bounding_box()
+        x = rect["x"] + rect["width"] / 2
+        y = rect["y"] + rect["height"] / 2
+        for dx in [-30, 30]:
+            before = runtime.read_text().count("Simulated " + op)
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x + dx, y, steps=2)
+            page.mouse.up()
+            page.wait_for_timeout(190)
+            hidden("#sheet")
+            assert runtime.read_text().count("Simulated " + op) == before + 1
+        click(selector)
+        visible("#" + op)
+        click("#close")
+    print("Direct level drags and ordinary taps passed")
     click("#device")
     click('[data-show="forget"]')
     click('[data-op="forget"]')
@@ -581,8 +613,8 @@ with open(runtime, "w") as log:
             "lock",
         ]:
             assert events.count("Simulated " + op) == 2, (op, events)
-        assert events.count("Simulated volume") == 4
-        assert events.count("Simulated brightness") == 4
+        assert events.count("Simulated volume") == 8
+        assert events.count("Simulated brightness") == 8
         for op in ["click", "secondary"]:
             assert events.count("Simulated " + op) == 2, (
                 op,

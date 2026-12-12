@@ -135,14 +135,16 @@ struct AirWindow: View {
         !model.running
           ? "Your Mac and iPhone connect directly over your home network."
           : (connecting
-            ? "On the same Wi-Fi, scan this code with Camera to allow typing, mouse and playback control."
+            ? "Scan on the same Wi-Fi to control this Mac."
             : "Use your iPhone as a trackpad and media remote. Edit a saved device to change its access.")
       )
       .font(.system(size: 15)).lineSpacing(2)
       .foregroundStyle(.white.opacity(0.74)).fixedSize(horizontal: false, vertical: true)
       .padding(.top, 8).frame(maxWidth: 300, alignment: .leading)
       Spacer()
-      if model.running && connecting {
+      if model.running && connecting && model.voiceReady && model.code != nil {
+        VoiceFingerprint(fingerprint: model.fingerprint)
+      } else if model.running && connecting {
         VStack(alignment: .leading, spacing: 4) {
           Text("Or enter this address in Safari").font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(.white.opacity(0.65))
@@ -220,7 +222,7 @@ struct AirWindow: View {
         Button {
           voiceSetup = true
         } label: {
-          Label("Voice", systemImage: "mic.fill")
+          Label(model.voiceReady ? "Voice" : "Set Up Voice", systemImage: "mic.fill")
         }.capsuleButton().help("Voice Setup")
       }
       Button {
