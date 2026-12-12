@@ -7,6 +7,11 @@ struct Peer: Codable, Equatable, Identifiable {
   let added: Date
   var alias: String?
   var pointer: Bool?
+  // Safari and its Home Screen install have independent keys but share
+  // one entry, one set of permissions and one revocation on the Mac.
+  var homeKey: String?
+  var installDigest: Data?
+  func owns(_ key: String) -> Bool { id == key || homeKey == key }
   var displayName: String { alias ?? name }
 }
 
@@ -16,18 +21,18 @@ struct Approval: Codable {
 }
 
 struct Invite {
-  let pin = String(format: "%06d", Int.random(in: 0...999999))
   let ticket = Self.token()
-  // A separate one-use handle for the Home Screen app. It expires and is
-  // invalidated with the original invite, including if Safari pairs first.
-  let home = Self.token()
-  private static func token() -> String {
+  static func token() -> String {
     Data((0..<24).map { _ in UInt8.random(in: .min ... .max) })
       .base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(
         of: "/", with: "_")
   }
-  let deadline = ProcessInfo.processInfo.systemUptime + 120
-  var remaining: Int { max(0, Int(ceil(deadline - ProcessInfo.processInfo.systemUptime))) }
+}
+
+struct JoinRequest: Equatable, Identifiable {
+  let id: String
+  let name: String
+  let address: String
 }
 
 struct Wire: Decodable {
@@ -64,7 +69,30 @@ final class Pairing {
   private let salt = Data((0..<32).map { _ in UInt8.random(in: .min ... .max) })
   private(set) var phones: [Peer]
   private(set) var invite: Invite?
-  private var attempts = 0
+  var computerName = "Mac"
+  // This label is scoped to our Bonjour service. Never pass a nil service
+  // name to DNSServiceRegister, which can rename the computer on conflict.
+  private(set) lazy var serviceSuffix: String = {
+    let tag = SHA256.hash(data: identity.publicKey.rawRepresentation)
+      .prefix(3).map { String(format: "%02X", $0) }.joined()
+    return "Air Control " + tag
+  }()
+  var displayName: String { computerName + " · " + serviceSuffix }
+  var serviceName: String {
+    // Keep the suffix intact even when a very long Unicode name would
+    // otherwise exceed Bonjour's 63-byte service-instance limit.
+    let suffix = " · " + serviceSuffix
+    var base = ""
+    for glyph in computerName where !glyph.isNewline && glyph != "\0" {
+      if base.utf8.count + glyph.utf8.count + suffix.utf8.count > 63 { break }
+      base.append(glyph)
+    }
+    base = base.trimmingCharacters(in: .whitespacesAndNewlines)
+    return (base.isEmpty ? "Mac" : base) + suffix
+  }
+  var nearby: [[String: String]] = []
+  private(set) var request: JoinRequest?
+  private var requestSeen = 0.0
   private var tried: [Data: Double] = [:]
   private var purgeAt = 0.0
   private var buckets = [String: (start: Double, count: Int)]()
@@ -110,11 +138,34 @@ final class Pairing {
   func begin() {
     guard available else { return }
     invite = Invite()
-    attempts = 0
     change()
   }
   func close() {
     invite = nil
+    change()
+  }
+  // Only an explicit request from a visible phone can appear here.
+  // A stale request goes away when the phone stops polling. Approved
+  // devices have no lease, clock check or last-used cutoff.
+  func refreshRequest() {
+    if request != nil && now - requestSeen > 15 {
+      request = nil
+      change()
+    }
+  }
+  func decide(_ item: JoinRequest, allow: Bool) throws {
+    refreshRequest()
+    guard available, item == request else { return }
+    if allow && !phones.contains(where: { $0.owns(item.id) }) {
+      guard phones.count < 12 else {
+        request = nil
+        change()
+        return
+      }
+      try commit(phones + [Peer(id: item.id, name: item.name, added: Date(), pointer: true)])
+      invite = nil
+    }
+    request = nil
     change()
   }
   func edit(_ id: String, alias: String, pointer: Bool) throws {
@@ -123,34 +174,42 @@ final class Pairing {
     let name = String(alias.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
     list[i].alias = name.isEmpty ? nil : name
     clears[id] = nil
+    if let key = list[i].homeKey { clears[key] = nil }
     list[i].pointer = pointer
     try commit(list)
     change()
   }
   func revoke(_ id: String) throws {
-    try commit(phones.filter { $0.id != id })
-    derived[id] = nil
-    buckets[id] = nil
-    clears[id] = nil
-    locks[id] = nil
-    lastSeen[id] = nil
+    guard let peer = phones.first(where: { $0.owns(id) }) else { return }
+    try commit(phones.filter { $0.id != peer.id })
+    for key in [peer.id, peer.homeKey].compactMap({ $0 }) {
+      derived[key] = nil
+      buckets[key] = nil
+      clears[key] = nil
+      locks[key] = nil
+      lastSeen[key] = nil
+    }
     change()
   }
   func resetConnection() {
     clears.removeAll()
     locks.removeAll()
     lastSeen.removeAll()
+    request = nil
     close()
   }
   func hello(ui: String) -> Data {
-    json(["key": publicKey, "salt": salt.base64EncodedString(), "clock": now, "v": 1, "ui": ui])
+    json([
+      "key": publicKey, "salt": salt.base64EncodedString(), "clock": now, "v": 1, "ui": ui,
+      "name": displayName, "nearby": nearby,
+    ])
   }
 
   // Every command and response has its own direction key, fresh nonce and
   // authenticated request nonce. A fresh salt at each launch separates epochs.
   func handle(
     _ input: Data, stream: Bool = false, voiceID: UUID? = nil,
-    home: String? = nil, install: ((String, Int) -> Void)? = nil
+    address: String = "", home: String? = nil, install: ((String) -> Void)? = nil
   ) -> (Int, Data) {
     let tick = now
     guard available else { return (503, Data()) }
@@ -160,7 +219,7 @@ final class Pairing {
         raw.base64EncodedString() == wire.key,
         let packet = Data(base64Encoded: wire.box), packet.count >= 29
       else { return (400, Data()) }
-      let approved = phones.contains { $0.id == wire.key }
+      let approved = phones.contains { $0.owns(wire.key) }
       if stream && !approved { return (403, Data()) }
       let bucket = approved ? wire.key : "pending"
       var window = buckets[bucket] ?? (start: tick, count: 0)
@@ -201,56 +260,94 @@ final class Pairing {
       tried[raw + nonce] = tick + 2 * skew + 0.1
       let reply: Fields
       if let voiceID {
-        guard let phone = phones.first(where: { $0.id == wire.key }), phone.pointer == true else {
+        guard let phone = phones.first(where: { $0.owns(wire.key) }), phone.pointer == true else {
           return (403, Data())
         }
-        lastSeen[wire.key] = now
+        lastSeen[phone.id] = now
         reply = voice(msg, voiceID, wire.key)
       } else {
-        if msg.op == "prepareInstall" {
-          guard let install, let code = invite, code.remaining > 0, msg.proof == code.ticket else {
-            return (403, Data())
-          }
-          install(code.home, code.remaining)
-          reply = ["ok": true]
-        } else if msg.op == "pair" && msg.confirmation == "home" {
-          install?("", 0)
-          if let code = invite, code.remaining > 0, home == code.home, install != nil {
-            var request = msg
-            request.proof = code.ticket
-            reply = route(request, wire.key)
-          } else {
-            reply = ["error": "expired"]
-          }
-        } else {
-          reply = route(msg, wire.key)
-        }
+        reply = route(msg, wire.key, address: address, home: home, install: install)
       }
       let sealed = try ChaChaPoly.seal(json(reply), using: keys.reply, authenticating: nonce)
       return (200, sealed.combined)
     } catch { return (400, Data()) }
   }
-  private func route(_ m: Message, _ id: String) -> Fields {
-    if m.op == "pair" && !phones.contains(where: { $0.id == id }) {
-      guard let code = invite, code.remaining > 0 else { return ["error": "expired"] }
-      guard let proof = m.proof, proof == code.pin || proof == code.ticket else {
-        attempts += 1
-        if attempts >= 5 {
-          close()
-          return ["error": "expired"]
+  private func route(
+    _ m: Message, _ id: String, address: String, home: String?,
+    install: ((String) -> Void)?
+  ) -> Fields {
+    let label: String = ["iPhone", "iPad", "Mac"].first { $0 == (m.device ?? "") } ?? "Browser"
+    let known = phones.contains { $0.owns(id) }
+    if m.op == "nearby" { return ["nearby": nearby, "saved": known] }
+    if !known && (m.op == "join" || m.op == "joinStatus" || m.op == "cancelJoin") {
+      refreshRequest()
+      if request?.id == id && request?.address == address {
+        if m.op == "cancelJoin" {
+          request = nil
+          change()
+          return ["ok": true]
         }
-        return ["error": "wrong"]
+        requestSeen = now
+        return ["waiting": true, "address": address]
       }
+      guard m.op == "join" else { return ["error": "declined"] }
+      guard request == nil else { return ["error": "pending"] }
       guard phones.count < 12 else { return ["error": "limit"] }
-      let label =
-        ["iPhone", "iPad", "Mac", "Browser"].contains(m.device ?? "") ? m.device! : "Browser"
-      do { try commit(phones + [Peer(id: id, name: label, added: Date(), pointer: true)]) } catch {
-        return ["error": "storage"]
-      }
-      close()
+      request = JoinRequest(id: id, name: label, address: address)
+      requestSeen = now
+      change()
+      return ["waiting": true, "address": address]
     }
-    guard let phone = phones.first(where: { $0.id == id }) else { return ["error": "unpaired"] }
-    lastSeen[id] = now
+
+    if m.op == "pair" && m.confirmation == "home" {
+      guard let install else { return ["error": "unpaired"] }
+      if !known {
+        guard let home, home.utf8.count == 32 else { return ["error": "unpaired"] }
+        let digest = Data(SHA256.hash(data: Data(home.utf8)))
+        var saved = phones
+        guard let i = saved.firstIndex(where: { $0.installDigest == digest && $0.homeKey == nil })
+        else { return ["error": "unpaired"] }
+        saved[i].homeKey = id
+        saved[i].installDigest = nil
+        do { try commit(saved) } catch { return ["error": "storage"] }
+        if request?.id == id { request = nil }
+        change()
+      }
+      install("")
+    } else if m.op == "pair" || m.op == "prepareInstall" {
+      let staging = m.op == "prepareInstall"
+      guard !staging || install != nil else { return ["error": "unpaired"] }
+      var saved = phones
+      if !known {
+        guard let invite, invite.ticket == m.proof else { return ["error": "unpaired"] }
+        guard saved.count < 12 else { return ["error": "limit"] }
+        saved.append(Peer(id: id, name: label, added: Date(), pointer: true))
+      }
+      // A single HTTPS installation ticket survives Mac restarts. The Mac
+      // keeps only its digest. Never place the phone's private key in a cookie.
+      var token: String?
+      if staging, let i = saved.firstIndex(where: { $0.id == id }), saved[i].homeKey == nil {
+        let previous = home.map { Data(SHA256.hash(data: Data($0.utf8))) }
+        if previous == nil || saved[i].installDigest != previous {
+          let value = Invite.token()
+          saved[i].installDigest = Data(SHA256.hash(data: Data(value.utf8)))
+          token = value
+        }
+      }
+      if saved != phones {
+        do { try commit(saved) } catch { return ["error": "storage"] }
+      }
+      if let token { install?(token) }
+      if !known {
+        if request?.id == id { request = nil }
+        close()
+      }
+    }
+    guard let phone = phones.first(where: { $0.owns(id) }) else { return ["error": "unpaired"] }
+    lastSeen[phone.id] = now
+    if ["join", "joinStatus", "cancelJoin", "prepareInstall"].contains(m.op) {
+      return ["ok": true, "name": displayName]
+    }
     if m.op == "keyboardTarget" || m.op == "type" {
       guard phone.pointer == true else {
         return ["error": "Enable mouse and keyboard for this iPhone on your Mac."]

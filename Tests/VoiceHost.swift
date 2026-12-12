@@ -17,7 +17,7 @@ private final class FakePush: DictationProvider {
     fflush(stdout)
   }
 }
-#if INTERRUPTIONS
+#if MEMORY_MIC
   // Simulate the receiver disappearing without touching Core Audio.
   private final class MemoryMic: MicrophoneSink {
     let uid = "stub"
@@ -34,7 +34,7 @@ private final class FakePush: DictationProvider {
 @main struct VoiceTest {
   static func main() throws {
     let folder = URL(fileURLWithPath: CommandLine.arguments[1])
-    #if INTERRUPTIONS
+    #if MEMORY_MIC
       let mic = MemoryMic(folder)
     #else
       let mic = try PhoneMicrophone()
@@ -53,9 +53,10 @@ private final class FakePush: DictationProvider {
     let server = try LocalServer(
       lan: loop, port: 18429, web: folder.appendingPathComponent("Site"), engine: session,
       identity: identity.identity)
+    session.computerName = "Living Room Mac"
     session.state = {
       [
-        "name": "Living Room Mac", "voiceEnabled": true,
+        "name": session.displayName, "voiceEnabled": true,
         "flowRunning": true, "permission": true, "player": "Notes", "locked": false, "awake": 0,
         "volume": 50, "brightness": 60,
       ]
@@ -75,12 +76,27 @@ private final class FakePush: DictationProvider {
         exit(1)
       }
       try! json([
-        "uid": mic.uid, "pin": session.invite!.pin,
+        "uid": mic.uid,
         "key": session.advertisedKey, "ticket": session.invite!.ticket,
       ]).write(
         to: folder.appendingPathComponent("test.json"), options: .atomic)
     }
     let _ = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+      #if MEMORY_MIC
+        if let request = session.request,
+          FileManager.default.fileExists(atPath: folder.appendingPathComponent("allow").path)
+        {
+          try! session.decide(request, allow: true)
+          try! FileManager.default.removeItem(at: folder.appendingPathComponent("allow"))
+        }
+        if let phone = session.phones.first,
+          FileManager.default.fileExists(
+            atPath: folder.appendingPathComponent("disablePointer").path)
+        {
+          try! session.edit(phone.id, alias: "Living Room Phone", pointer: false)
+          try! FileManager.default.removeItem(at: folder.appendingPathComponent("disablePointer"))
+        }
+      #endif
       if FileManager.default.fileExists(atPath: folder.appendingPathComponent("done").path) {
         bridge.stop()
         server.stop()

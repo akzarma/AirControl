@@ -95,7 +95,6 @@ export function installGuide(eligible, canShow, present) {
       "<ol><li>In Safari, tap <b>Share</b>. It may be under <b>More</b>.</li>" +
       "<li>Choose <b>Add to Home Screen</b>. Tap <b>View More</b> if needed.</li>" +
       "<li>Turn on <b>Open as Web App</b> and tap <b>Add</b>.</li></ol>" +
-      "<p>Enter a fresh code from your Mac if the app asks you to pair again.</p>" +
       '<button class="primary" data-dismiss="yes">Got It</button>' +
       '<button id="noInstall" data-dismiss="yes">Do not show me again</button>';
     demo.querySelector("#noInstall").onclick = () => shown(true);

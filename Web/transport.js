@@ -14,32 +14,46 @@ export class Channel {
   constructor() {
     let old;
     try {
-      old = JSON.parse(localStorage.getItem(store));
+      const saved = JSON.parse(localStorage.getItem(store));
+      if (saved?.secret && bytes(saved.secret).length === 32 && /^[\w-]{43}$/.test(saved.host)) old = saved;
     } catch {}
-    this.privateKey = old?.secret ? bytes(old.secret) : random(32);
+    this.privateKey = old ? bytes(old.secret) : random(32);
     this.key = x25519.getPublicKey(this.privateKey);
-    this.pin = old?.host;
+    this.savedHost = old?.host;
     this.name = old?.name;
     this.speed = old?.speed ?? 1;
     this.haptics = old?.haptics !== false;
-    this.trusted = Boolean(this.pin);
+    this.trusted = Boolean(this.savedHost && !old.pending);
     this.persistent = true;
+    this.nearby = [];
+  }
+  // Save the requesting key before the Mac approves it. A lost response,
+  // reload or suspended Safari tab must not strand a saved approval.
+  stage() {
+    if (this.savedHost) return;
+    this.savedHost = this.host;
+    this.save();
   }
   remember(name) {
     this.name = name;
-    this.pin = this.host;
+    this.savedHost = this.host;
     this.trusted = true;
+    this.save();
+  }
+  save() {
     try {
       localStorage.setItem(
         store,
         JSON.stringify({
-          host: this.pin,
-          name,
+          host: this.savedHost,
+          name: this.name,
+          pending: !this.trusted,
           speed: this.speed,
           haptics: this.haptics,
           secret: b64(this.privateKey),
         }),
       );
+      this.persistent = true;
     } catch {
       this.persistent = false;
     }
@@ -49,7 +63,7 @@ export class Channel {
       localStorage.removeItem(store);
     } catch {}
     this.trusted = false;
-    this.pin = undefined;
+    this.savedHost = undefined;
     this.name = undefined;
   }
   async open(expectedKey) {
@@ -59,8 +73,11 @@ export class Channel {
     const h = await response.json();
     if (h.v !== 1) throw Error("version");
     const host = h.key.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-    if ((expectedKey && host !== expectedKey) || (this.pin && host !== this.pin)) throw Error("changed");
+    if ((expectedKey && host !== expectedKey) || (this.savedHost && host !== this.savedHost))
+      throw Error("changed");
     this.host = host;
+    this.computer = h.name || location.hostname;
+    this.nearby = h.nearby || [];
     this.ui = h.ui;
     const secret = x25519.getSharedSecret(this.privateKey, bytes(h.key));
     const context = join(utf("AirControl/v1"), bytes(h.key), this.key);

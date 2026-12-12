@@ -9,14 +9,22 @@ import Foundation
     let engine = try Pairing(folder: folder)
     let test = LAN(ip: "127.0.0.1", mask: 0xff00_0000, interface: "lo0", host: "localhost")
     let server = try LocalServer(lan: test, port: 18427, web: web, engine: engine)
+    engine.computerName = "Living Room Mac"
+    engine.nearby = [["host": "studio.local", "name": "Studio Mac · Air Control 7BA532"]]
+    precondition(LocalServer.validHost("studio.local") && !LocalServer.validHost("other.example"))
     var level = 46
     var brightness = 61
     var silent = false
     var minutes = 0
     let dir = folder.appendingPathComponent("params.json")
     engine.state = {
+      let stale = folder.appendingPathComponent("stale")
+      if FileManager.default.fileExists(atPath: stale.path) {
+        try! FileManager.default.removeItem(at: stale)
+        return ["error": "unpaired"]
+      }
       var f: Fields = [
-        "name": "Living Room Mac", "volume": level, "muted": silent,
+        "name": engine.displayName, "volume": level, "muted": silent,
         "brightness": brightness, "displayName": "Built-in display",
         "accessPane": "Device Control and Data Access",
         "permission": !FileManager.default.fileExists(
@@ -68,12 +76,20 @@ import Foundation
     let newCode: () -> Void = {
       engine.begin()
       try! json([
-        "pin": engine.invite!.pin,
-        "fragment": "#v1." + engine.advertisedKey + "." + engine.invite!.ticket,
+        "fragment": "#v1." + engine.advertisedKey + "." + engine.invite!.ticket
       ]).write(to: dir, options: .atomic)
     }
     let _ = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
       if !FileManager.default.fileExists(atPath: dir.path) { newCode() }
+      if let item = engine.request {
+        for decision in ["allow", "decline"] {
+          let file = folder.appendingPathComponent(decision)
+          if FileManager.default.fileExists(atPath: file.path) {
+            try! FileManager.default.removeItem(at: file)
+            try! engine.decide(item, allow: decision == "allow")
+          }
+        }
+      }
       let flag = folder.appendingPathComponent("mouse-off")
       if let phone = engine.phones.first {
         let enabled = !FileManager.default.fileExists(atPath: flag.path)

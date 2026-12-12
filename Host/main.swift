@@ -48,7 +48,10 @@ final class AirDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   func updateIcon() {
     let name =
-      model.speaking ? "mic.fill" : model.paused ? "pause.circle" : "appletvremote.gen4.fill"
+      model.speaking
+      ? "mic.fill"
+      : model.request != nil
+        ? "person.badge.plus" : model.paused ? "pause.circle" : "appletvremote.gen4.fill"
     if item.button?.image?.name() != name {
       item.button?.image =
         NSImage(systemSymbolName: name, accessibilityDescription: "AirControl")

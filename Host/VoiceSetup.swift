@@ -40,21 +40,22 @@ struct VoiceSetup: View {
               .buttonStyle(.borderedProminent)
           }
         }
+      } else if let request = model.request {
+        JoinPanel(model: model, request: request).frame(maxWidth: .infinity)
       } else if checking {
         VoiceCheck(model: model, showing: $checking)
       } else {
         HStack(spacing: 20) {
           VStack(spacing: 8) {
-            if let image = model.qr, let code = model.code {
+            if let image = model.qr {
               Image(nsImage: image).interpolation(.none).resizable().frame(width: 152, height: 152)
                 .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 16))
                 .accessibilityLabel("Pair with Voice")
-              Text(code).font(.title3.monospacedDigit().bold())
             } else {
               Image(systemName: paired ? "checkmark.circle.fill" : "qrcode")
                 .font(.system(size: 46)).foregroundStyle(paired ? Color.green : Color.secondary)
-              Text(paired ? "Paired" : "Code expired").font(.headline)
-              Button("New Code") {
+              Text(paired ? "Connected" : "Add a device").font(.headline)
+              Button("Show QR") {
                 paired = false
                 model.voicePair()
               }

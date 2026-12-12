@@ -19,7 +19,7 @@ final class AppModel: ObservableObject {
   @Published var permission = false
   @Published var issue: String?
   @Published var qr: NSImage?
-  @Published var ticketTime = 0
+  @Published var request: JoinRequest?
   @Published var phones: [Peer] = []
   @Published var active: Set<String> = []
   @Published var awake = 0
@@ -29,7 +29,6 @@ final class AppModel: ObservableObject {
   var local: LAN? { server?.lan }
   var address: String { (local?.ip ?? "") + ":\(Self.port)" }
   var stableAddress: String { (local?.host ?? "") + ":\(Self.port)" }
-  var code: String? { ticketTime > 0 ? session.invite?.pin : nil }
   var accessURL: String { "http://" + stableAddress }
   private let support: URL
   private var voiceServer: LocalServer?
@@ -169,7 +168,7 @@ final class AppModel: ObservableObject {
       return bridge.start(id: stream, phone: phone, manual: message.confirmation == "manualInput") {
         [weak self] in
         guard let self,
-          self.session.phones.contains(where: { $0.id == phone && $0.pointer == true })
+          self.session.phones.contains(where: { $0.owns(phone) && $0.pointer == true })
         else { return false }
         return check()
       }
@@ -183,6 +182,7 @@ final class AppModel: ObservableObject {
       for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
     support = root.appendingPathComponent("AirControl", isDirectory: true)
     session = try Pairing(folder: support)
+    session.computerName = Host.current().localizedName ?? "Mac"
     guard let website = Bundle.main.resourceURL?.appendingPathComponent("Site") else {
       throw CocoaError(.fileNoSuchFile)
     }
@@ -190,6 +190,7 @@ final class AppModel: ObservableObject {
     session.state = { [weak self] in
       guard let self else { return [:] }
       var result = self.controls.state()
+      result["name"] = self.session.displayName
       result["voiceEnabled"] = self.voiceReady
       if self.voiceReady, let bridge = self.voiceBridge {
         result["flowRunning"] = bridge.running
@@ -213,6 +214,7 @@ final class AppModel: ObservableObject {
     timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
       guard let self else { return }
       self.ticks += 1
+      self.session.refreshRequest()
       if self.ticks % 3 == 0 { self.network() }
       self.controls.tick()
       if self.opened || self.ticks % 3 == 0 { self.refresh() }
@@ -227,7 +229,7 @@ final class AppModel: ObservableObject {
   func show() {
     opened = true
     refresh()
-    if phones.isEmpty && code == nil { newInvite() }
+    if phones.isEmpty && session.invite == nil { newInvite() }
   }
   func hide() {
     opened = false
@@ -241,6 +243,9 @@ final class AppModel: ObservableObject {
   func devices() {
     picture = false
     session.close()
+  }
+  func decide(_ item: JoinRequest, allow: Bool) {
+    do { try session.decide(item, allow: allow) } catch { failure = true }
   }
   func edit(_ phone: Peer, alias: String, pointer: Bool) {
     do { try session.edit(phone.id, alias: alias, pointer: pointer) } catch { failure = true }
@@ -303,13 +308,12 @@ final class AppModel: ObservableObject {
     }
     let online = Set(session.lastSeen.compactMap { session.now - $0.value < 10 ? $0.key : nil })
     if active != online { active = online }
-    let left = session.invite?.remaining ?? 0
-    if ticketTime != left { ticketTime = left }
+    if request != session.request { request = session.request }
     // Offer only the public certificate while the fingerprint is on the Mac.
     server?.setupCertificate =
-      voiceReady && opened && (setupOpen || (picture && left > 0))
+      voiceReady && opened && (setupOpen || (picture && session.invite != nil))
       ? publicCertificate : nil
-    if let invite = session.invite, left > 0 {
+    if let invite = session.invite {
       let link =
         accessURL + (voiceReady ? "/#voice." : "/#v1.") + session.advertisedKey + "."
         + invite.ticket

@@ -1,0 +1,139 @@
+"""Real host restarts using the isolated HTTPS test host, no audio devices."""
+
+import json
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+root = Path(sys.argv[1]).resolve()
+site = "https://127.0.0.1:18429/"
+
+
+@contextmanager
+def serve(folder):
+    done = folder / "done"
+    info = folder / "test.json"
+    done.unlink(missing_ok=True)
+    info.unlink(missing_ok=True)
+    with (folder / "service.log").open("a") as output:
+        server = subprocess.Popen(
+            [root / "Voice", folder], stdout=output, stderr=output
+        )
+        try:
+            for _ in range(120):
+                if info.exists() or server.poll() is not None:
+                    break
+                time.sleep(0.1)
+            yield json.loads(info.read_text())
+        finally:
+            done.touch()
+            server.wait(timeout=5)
+
+
+def exercise(browser, engine):
+    folder = root / engine
+    folder.mkdir()
+    (folder / "Site").symlink_to(root / "Site")
+    context = browser.new_context(
+        ignore_https_errors=True,
+        has_touch=True,
+        is_mobile=True,
+        viewport={"width": 393, "height": 793},
+        user_agent="Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Version/18.0 Mobile Safari/604.1",
+    )
+    errors = []
+    context.on(
+        "page",
+        lambda page: page.on("pageerror", lambda error: errors.append(str(error))),
+    )
+    with serve(folder) as config:
+        safari = context.new_page()
+        safari.goto(site + "#install." + config["key"] + "." + config["ticket"])
+        expect(safari.locator("#voiceStart button")).to_be_enabled()
+        expect(safari.locator(".handoff")).to_be_empty()
+        safari.tap("#voiceStart button")
+        expect(safari.locator("#remote")).to_be_visible()
+        # The installed app gets an independent data store, with only the
+        # installation cookie carried over. No key is read by the test.
+        safari.evaluate("localStorage.clear()")
+        safari.close()
+
+    with serve(folder):
+        app = context.new_page()
+        app.add_init_script(
+            "Object.defineProperty(navigator, 'standalone', {value:true})"
+        )
+        app.goto(site + "?home=1")
+        expect(app.locator("#remote")).to_be_visible()
+        expect(app.locator("#padMic")).to_be_visible()
+        (folder / "disablePointer").touch()
+        app.wait_for_timeout(275)
+        app.reload()
+        expect(app.locator("#remote")).to_be_visible()
+        expect(app.locator("#padMic")).to_be_hidden()
+        print(
+            engine,
+            "Safari → host restart → independent app key and shared permission passed",
+        )
+
+    with serve(folder):
+        expect(app.locator("#remote")).to_be_visible(timeout=9500)
+        app.reload()
+        expect(app.locator("#remote")).to_be_visible()
+        app.tap("#device")
+        expect(app.locator("#sheet")).to_contain_text("Living Room Phone")
+        app.tap('[data-show="forget"]')
+        app.tap('[data-op="forget"]')
+        expect(app.locator("#connect")).to_be_visible()
+        app.reload()
+        expect(app.locator("#connect")).to_be_visible()
+        expect(app.locator("#pair input")).to_have_count(0)
+
+        # Simulate the PWA being torn down during approval, before it can
+        # receive the response. Relaunching must use the very same key.
+        app.tap("#connect")
+        expect(app.locator("#cancelJoin")).to_be_visible()
+        assert app.evaluate(
+            "JSON.parse(localStorage.getItem('aircontrol.identity.v1')).pending === true"
+        )
+        app.close()
+        (folder / "allow").touch()
+        time.sleep(0.35)
+        assert not (folder / "allow").exists()
+
+    with serve(folder):
+        app = context.new_page()
+        app.goto(site + "?home=1")
+        expect(app.locator("#remote")).to_be_visible()
+        expect(app.locator("#padMic")).to_be_visible()
+        expect(app.locator("#pair input")).to_have_count(0)
+        assert app.evaluate("""() => {
+          const saved = JSON.parse(localStorage.getItem('aircontrol.identity.v1'));
+          return saved.name.startsWith('Living Room Mac · Air Control ') && saved.pending === false;
+        }""")
+        print(
+            engine,
+            "revocation, dropped approval response, relaunch and three restarts passed",
+        )
+    assert not errors, errors
+    context.close()
+
+
+with sync_playwright() as pw:
+    for engine in ("webkit", "chromium"):
+        chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        opts = (
+            {"executable_path": chrome}
+            if engine == "chromium" and Path(chrome).exists()
+            else {}
+        )
+        browser = getattr(pw, engine).launch(**opts)
+        try:
+            exercise(browser, engine)
+        finally:
+            browser.close()
+print("PASS · code-free connections")

@@ -3,6 +3,20 @@ import Foundation
 // Pure value tests. No calls to a user's player, screen, keyboard or clipboard.
 @main struct NativeChecks {
   static func main() {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let firstMac = try! Pairing(folder: root)
+    let secondMac = try! Pairing(folder: root.appendingPathComponent("Second"))
+    firstMac.computerName = "Living Room MacBook"
+    secondMac.computerName = firstMac.computerName
+    precondition(firstMac.serviceName.hasPrefix("Living Room MacBook · Air Control "))
+    precondition(firstMac.serviceName != secondMac.serviceName)
+    precondition(firstMac.serviceSuffix == (try! Pairing(folder: root)).serviceSuffix)
+    firstMac.computerName = String(repeating: "Mac 👨‍👩‍👦", count: 10)
+    precondition(
+      firstMac.serviceName.utf8.count <= 63
+        && firstMac.serviceName.hasSuffix(firstMac.serviceSuffix))
+    print("PASS · Stable, distinct Bonjour labels preserve their suffix for long Unicode names")
     var selected = "Built-in mic"
     var choices = [
       "Auto-detect (Default)", "Built-in mic", "AirControl Mic (Virtual) (Aggregate)", "USB",

@@ -6,6 +6,7 @@ import { installGuide } from "./install.js";
 import { timeline } from "./playback.js";
 import { composer } from "./keyboard.js";
 import { PointerLink, trackpad, clickFeedback } from "./trackpad.js";
+import { macList, splitName } from "./macs.js";
 import { Channel } from "./transport.js";
 const $ = (id) => document.getElementById(id);
 const dialog = $("sheet");
@@ -41,7 +42,6 @@ function visibleKeyboard() {
 }
 window.visualViewport?.addEventListener("resize", visibleKeyboard);
 window.visualViewport?.addEventListener("scroll", visibleKeyboard);
-const pin = $("code");
 const label = /iPhone/.test(navigator.userAgent)
   ? "iPhone"
   : /iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
@@ -54,11 +54,15 @@ const installQR = location.protocol === "https:" && location.hash.match(/^#insta
 const qr = location.hash.match(/^#v1\.([\w-]{43})\.([\w-]{32})$/);
 if (location.hash) history.replaceState(null, "", "/");
 let channel = new Channel();
-let claimHome =
-  location.protocol === "https:" &&
-  (navigator.standalone === true ||
-    matchMedia("(display-mode: standalone)").matches ||
-    new URLSearchParams(location.search).get("home") === "1");
+const homeApp =
+  navigator.standalone === true ||
+  matchMedia("(display-mode: standalone)").matches ||
+  new URLSearchParams(location.search).get("home") === "1";
+let claimHome = location.protocol === "https:" && homeApp;
+let installPrepared = false,
+  askedForStorage = false,
+  joinTimer,
+  waiting = false;
 let view = "loading",
   sheet = "",
   model = {},
@@ -183,13 +187,54 @@ function notice(text, duration = 2400) {
     $("notice").hidden = true;
   }, duration);
 }
-function pairing(note = "") {
-  pin.value = "";
-  $("connect").disabled = true;
+function pairing(note = "", address = "") {
+  clearTimeout(joinTimer);
+  waiting = !!address;
+  $("pairOptions").classList.toggle("waiting", waiting);
+  $("pairTitle").textContent = waiting ? "Waiting for approval" : "Nearby Macs";
+  $("pairHint").textContent = waiting
+    ? "Open AirControl on your Mac and choose Allow."
+    : "Choose a Mac running AirControl.";
   $("pairNote").textContent = note;
+  $("cancelJoin").hidden = !waiting;
+  macList($("macList"), channel, waiting ? null : requestAccess, waiting ? label + " · " + address : "");
   page("pair");
+  if (waiting)
+    joinTimer = setTimeout(() => {
+      if (!document.hidden && waiting && view === "pair") void connect(undefined, undefined, "joinStatus");
+    }, 850);
+}
+function requestAccess() {
+  if (!connecting) void connect(undefined, undefined, "join");
+}
+$("cancelJoin").onclick = () => {
+  if (!waiting) return;
+  ++epoch;
+  connecting = false;
+  void channel.call("cancelJoin").catch(() => {});
+  pairing();
+};
+function showNearby() {
+  if (view === "pair" && !waiting) macList($("macList"), channel, requestAccess);
+  if (dialog.open && sheet === "device" && $("deviceList")) macList($("deviceList"), channel);
+}
+async function refreshNearby() {
+  const current = channel;
+  try {
+    const s = await current.call("nearby");
+    if (channel !== current || !Array.isArray(s.nearby)) return;
+    // Approval can finish after the waiting page has been reloaded.
+    if (s.saved && view === "pair" && !waiting && !connecting) return void connect();
+    if (JSON.stringify(s.nearby) === JSON.stringify(current.nearby)) return;
+    current.nearby = s.nearby;
+    showNearby();
+  } catch {
+    if (view === "pair" && channel === current && !connecting && !waiting) void connect();
+  }
 }
 function lost(e) {
+  clearTimeout(joinTimer);
+  waiting = false;
   pause();
   ++epoch;
   connecting = false;
@@ -197,7 +242,7 @@ function lost(e) {
   $("unavailable").textContent = channel.name ? channel.name + " is offline" : "Mac out of reach";
   $("reason").textContent =
     e?.message === "changed"
-      ? "The Mac identity has changed. Verify the address on your Mac before forgetting this pairing and scanning a new code."
+      ? "The Mac identity has changed. Verify the address on your Mac before forgetting this pairing."
       : e?.message === "version"
         ? "Reload AirControl to use the latest version."
         : "Make sure your Mac is awake, AirControl is on and both devices are on the same Wi-Fi.";
@@ -236,7 +281,10 @@ function paint(s, seq) {
     link.close();
     resetPad();
   }
-  $("name").textContent = s.name;
+  const [computer, suffix] = splitName(s.name);
+  $("name").textContent = computer;
+  $("serviceLabel").textContent = suffix;
+  $("serviceLabel").hidden = !suffix;
   $("device").setAttribute("aria-label", "Connected to " + s.name + ". Device details.");
   feedback.sync();
   $("timer").classList.toggle("on", s.awake > 0);
@@ -251,7 +299,26 @@ function paint(s, seq) {
     notice("Controls enabled");
   }
 }
-async function connect(ticket, expectedKey) {
+function connected(s) {
+  clearTimeout(joinTimer);
+  waiting = false;
+  if (!channel.trusted || channel.name !== s.name || !channel.persistent) channel.remember(s.name);
+  if (homeApp && !askedForStorage) {
+    askedForStorage = true;
+    navigator.storage?.persist?.().catch(() => {});
+  }
+  if (!homeApp && !installPrepared && location.protocol === "https:" && ["iPhone", "iPad"].includes(label)) {
+    // Prepare a one-use handoff even when Safari was paired long before
+    // the user chose Add to Home Screen.
+    installPrepared = true;
+    channel.call("prepareInstall", { device: label }).catch(() => {
+      installPrepared = false;
+    });
+  }
+  paint(s, ++revision);
+  if (!dialog.open && !channel.persistent) notice("Connected for this visit");
+}
+async function connect(ticket, expectedKey, action) {
   if (connecting) return;
   connecting = true;
   const generation = ++epoch;
@@ -260,86 +327,53 @@ async function connect(ticket, expectedKey) {
     link.close();
     resetPad();
     await channel.open(expectedKey);
-    warmAssets(channel.ui);
     if (generation !== epoch) return;
-    if (channel.trusted) {
-      const seq = ++revision;
-      const s = await channel.call("state");
+    warmAssets(channel.ui);
+    if (channel.savedHost && action !== "joinStatus") {
+      let s = await channel.call("state");
       if (generation !== epoch) return;
-      if (s.name) {
-        paint(s, seq);
-        return;
+      // A wake or Mac restart can race the previous connection. Never
+      // discard this device's key or replay its last control on a retry.
+      if (s.error === "unpaired" && channel.trusted && !ticket && !action) {
+        await channel.open(expectedKey);
+        s = await channel.call("state");
+        if (generation !== epoch) return;
       }
-      if (s.error === "unpaired") {
-        channel.remove();
-        if (!ticket) return pairing("This device needs a new code.");
+      if (s.name) return connected(s);
+    }
+    let result;
+    if (ticket || claimHome || action) {
+      channel.stage();
+      if (ticket) {
+        result = await channel.call("pair", { proof: ticket, device: label });
+      } else if (claimHome && !action) {
+        result = await channel.call("pair", { confirmation: "home", device: label });
+        claimHome = false;
+      } else {
+        result = await channel.call(action, { device: label });
+      }
+      if (generation !== epoch) return;
+      if (result.waiting) return pairing("", result.address);
+      if (result.ok || result.name) {
+        const s = result.pointer !== undefined ? result : await channel.call("state");
+        if (generation !== epoch) return;
+        if (s.name) return connected(s);
       }
     }
-    if (ticket) return await submit(ticket, generation);
-    if (claimHome) {
-      claimHome = false;
-      const s = await channel.call("pair", { confirmation: "home", device: label });
-      if (generation !== epoch) return;
-      if (s.name) {
-        channel.remember(s.name);
-        paint(s, ++revision);
-        return;
-      }
-    }
-    pairing();
+    pairing(
+      {
+        pending: "Another device is waiting. Try again shortly.",
+        declined: "Request closed. Tap your Mac to try again.",
+        limit: "Remove an old device on your Mac first.",
+        storage: "Couldn’t save this device on the Mac.",
+      }[result?.error] || (channel.trusted ? "Tap your Mac to request access again." : ""),
+    );
   } catch (e) {
     if (generation === epoch) lost(e);
   } finally {
     if (generation === epoch) connecting = false;
   }
 }
-async function submit(proof, generation) {
-  $("connect").disabled = true;
-  $("connect").textContent = "Connecting…";
-  try {
-    const seq = ++revision;
-    const s = await channel.call("pair", { proof, device: label });
-    if (generation !== epoch) return;
-    if (s.name) {
-      channel.remember(s.name);
-      paint(s, seq);
-      if (!dialog.open && !channel.persistent) notice("Connected for this visit");
-    } else {
-      pairing(
-        {
-          wrong: "Check the code and try again.",
-          expired: "Get a new code from AirControl on your Mac.",
-          limit: "Remove an old device on your Mac first.",
-          storage: "Your Mac couldn’t save this device.",
-        }[s.error] || "Try a new code.",
-      );
-      if (s.error === "wrong") pin.focus();
-    }
-  } catch (e) {
-    if (generation === epoch) lost(e);
-  } finally {
-    $("connect").textContent = "Connect";
-  }
-}
-pin.addEventListener("input", () => {
-  pin.value = pin.value.replace(/\D/g, "").slice(0, 6);
-  $("connect").disabled = pin.value.length !== 6;
-  $("pairNote").textContent = "";
-});
-$("pairForm").onsubmit = async (e) => {
-  e.preventDefault();
-  if (connecting || pin.value.length !== 6) return;
-  connecting = true;
-  const gen = ++epoch;
-  try {
-    await channel.open();
-    await submit(pin.value, gen);
-  } catch (e) {
-    if (gen === epoch) lost(e);
-  } finally {
-    if (gen === epoch) connecting = false;
-  }
-};
 $("retry").onclick = () => connect();
 
 const navOps = ["select", "up", "down", "left", "right", "back", "full", "space"];
@@ -368,16 +402,19 @@ async function send(op, extra = {}) {
     const s = await channel.call(op, extra);
     if (epoch !== gen) return;
     if (s.error === "unpaired") {
-      epoch++;
-      channel.remove();
-      return pairing("This device needs a new code.");
+      pause();
+      void connect();
+      return;
     }
     if (op === "forget" && s.ok) {
       epoch++;
       channel.remove();
       channel = new Channel();
+      installPrepared = false;
       model = {};
-      return pairing("Disconnected from your Mac.");
+      pairing("Disconnected from your Mac.");
+      void connect();
+      return;
     }
     if (s.name) paint(s, seq);
     if (
@@ -519,7 +556,7 @@ function show(which, direct = false) {
   }
   const titles = {
     settings: "More controls",
-    device: "Saved Mac",
+    device: "Nearby Macs",
     pointer: "Enable mouse and keyboard",
     keyboard: "Keyboard",
     voice: "Voice typing",
@@ -547,7 +584,7 @@ function show(which, direct = false) {
       break;
     case "settings":
       list(
-        row("Saved Mac", "device", "mac"),
+        row("Nearby Macs", "device", "mac"),
         row("Voice typing", "voice", "mic"),
         row("Trackpad settings", "tune", "tune"),
         button("Send Space bar", { op: "space" }, "play"),
@@ -651,18 +688,18 @@ function show(which, direct = false) {
       break;
     }
     case "device":
-      append("strong", model.name);
+      const deviceList = append("div", "");
+      deviceList.id = "deviceList";
+      deviceList.className = "list macList";
+      macList(deviceList, channel);
+      void refreshNearby();
       p(
         channel.persistent
-          ? "Saved on this device. AirControl reconnects when this address is reachable."
+          ? "Saved on this device. Reconnects automatically."
           : "Connected for this visit. Allow website storage to save this Mac.",
       );
       list(row(model.device || label, "tune", "pad"), row("Connection help", "help", "wifi"));
-      p(
-        "Connected over Wi-Fi or Ethernet at " +
-          location.host +
-          ". To save a different Mac, scan its QR code and add it to your Home Screen.",
-      );
+      p("On this network · " + location.host);
       if (!model.permission) list(row("Enable Mac controls", "permission", "mac"));
       list(button("Forget This Mac", { show: "forget" }, "x", false, true));
       break;
@@ -725,7 +762,7 @@ function show(which, direct = false) {
       primary("Cancel", { dismiss: "yes" });
       break;
     case "forget":
-      p("This device will need to pair again. Safari and your Home Screen app can have separate pairings.");
+      p("This disconnects this device and any linked Home Screen app. You can connect again later.");
       primary("Forget This Mac", { op: "forget" }, true);
       primary("Cancel", { dismiss: "yes" });
       break;
@@ -735,12 +772,10 @@ function show(which, direct = false) {
     case "help":
       steps(
         "Join the same private Wi-Fi as your Mac. Guest networks can block nearby devices.",
-        "Click the AirControl remote icon in the Mac menu bar. Choose Pair iPhone or New Code.",
-        "Scan the QR code with Camera, or open the address shown and enter the six digits.",
+        "Open AirControl on the Mac. Choose Add Device if you already have a saved phone.",
+        "Scan with Camera, or tap your Mac and choose Allow on the Mac.",
       );
-      p(
-        "If the address changes, scan the new code. Allow Local Network access on the Mac and iPhone if asked.",
-      );
+      p("Allow Local Network access if asked. Saved devices reconnect automatically.");
       break;
   }
   if (!dialog.open) dialog.showModal();
@@ -794,7 +829,9 @@ document.addEventListener("click", (e) => {
     channel = new Channel();
     model = {};
     dialog.close();
-    pairing("Scan a fresh QR code or enter the code from your Mac.");
+    installPrepared = false;
+    pairing();
+    void connect();
     return;
   }
   if (d.special || b.id === "sendText") return;
@@ -824,8 +861,11 @@ async function poll() {
   if (document.hidden || polling || connecting) return;
   polling = true;
   try {
-    if (view === "remote" && !heldKey) await send("state");
-    else if (view === "offline" && channel.trusted && !dialog.open) await connect();
+    if (view === "remote" && !heldKey) {
+      await send("state");
+      if (sheet === "device" && dialog.open) await refreshNearby();
+    } else if (view === "pair" && !waiting && !dialog.open) await refreshNearby();
+    else if (view === "offline" && !dialog.open) await connect();
   } finally {
     polling = false;
   }
@@ -863,7 +903,10 @@ function pause() {
 }
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) pause();
-  else if (view === "remote" || view === "offline") void connect();
+  else if (view === "remote" || view === "offline" || view === "pair") {
+    clearTimeout(joinTimer);
+    void connect(undefined, undefined, waiting ? "joinStatus" : undefined);
+  }
 });
 window.addEventListener("pagehide", pause);
 window.addEventListener("online", () => {
@@ -879,9 +922,8 @@ watchInstallation(() => {
   if (dialog.open && sheet === "install") dialog.close();
   for (const node of document.querySelectorAll('[data-show="install"]')) node.hidden = true;
 });
-// Safari and an installed iPhone app have separate localStorage. Stage
-// only the unused invitation for iOS to copy on Add to Home Screen.
-// The new app makes its own private key, never shared with Safari.
+// iOS copies cookies on installation but gives the app independent storage.
+// Only the one-use HttpOnly handoff crosses over. Each side keeps its own key.
 async function installVoice(invite) {
   page("voiceStart");
   const box = $("voiceStart");
@@ -895,10 +937,13 @@ async function installVoice(invite) {
   const next = box.querySelector(".handoff");
   try {
     await channel.open(invite[1]);
-    const s = await channel.call("prepareInstall", { proof: invite[2] });
-    if (!s.ok) throw Error("expired");
+    channel.stage();
+    const s = await channel.call("prepareInstall", { proof: invite[2], device: label });
+    if (!s.ok) throw Error("unavailable");
+    if (s.name) channel.remember(s.name);
+    installPrepared = true;
   } catch {
-    next.textContent = "Use the six-digit code on your Mac if asked.";
+    next.textContent = "If prompted, tap your Mac and choose Allow there.";
   }
   use.disabled = false;
   use.onclick = () => {

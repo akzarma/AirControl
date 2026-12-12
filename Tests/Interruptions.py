@@ -75,7 +75,7 @@ window.background = hidden => {
 """
 
 
-def check(browser, engine, folder, pin):
+def check(browser, engine, folder, cfg):
     page = browser.new_page(
         viewport={"width": 393, "height": 793},
         is_mobile=True,
@@ -87,12 +87,10 @@ def check(browser, engine, folder, pin):
     page.set_default_timeout(5500)
     vibrate = engine == "chromium"
     page.add_init_script("window.testVibration=" + json.dumps(vibrate) + ";\n" + mock)
-    page.goto("https://127.0.0.1:18429/?home=1")
+    page.goto("https://127.0.0.1:18429/?home=1#v1." + cfg["key"] + "." + cfg["ticket"])
     assert page.evaluate(
         "!!window.mockMic && navigator.mediaDevices.getUserMedia===mockMic"
     )
-    page.fill("#code", pin)
-    page.tap("#connect")
     expect(page.locator("#remote")).to_be_visible()
     state = page.locator("#voiceState")
     log = folder / "voice.log"
@@ -226,7 +224,7 @@ with sync_playwright() as pw:
                 )
                 browser = getattr(pw, engine).launch(**opts)
                 try:
-                    check(browser, engine, folder, cfg["pin"])
+                    check(browser, engine, folder, cfg)
                 finally:
                     browser.close()
             finally:

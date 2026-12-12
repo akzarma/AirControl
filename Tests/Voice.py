@@ -92,7 +92,9 @@ with log.open("w") as out:
             assert "#" not in install.url
             assert install.locator(".handoff").inner_text() == ""
             assert install.evaluate("document.cookie === ''")
-            assert install.evaluate("!localStorage.getItem('aircontrol.identity.v1')")
+            assert install.evaluate("!!localStorage.getItem('aircontrol.identity.v1')")
+            # Model the independent app store while keeping the install cookie.
+            install.evaluate("localStorage.clear()")
             install.close()
             page = context.new_page()
             page.add_init_script(

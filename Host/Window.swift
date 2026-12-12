@@ -31,7 +31,15 @@ struct AirWindow: View {
         HStack(spacing: 22) {
           leading.frame(maxWidth: .infinity, alignment: .leading)
           Group {
-            if !model.running { networkState } else if connecting { pairingPanel } else { devices }
+            if !model.running {
+              networkState
+            } else if let request = model.request {
+              JoinPanel(model: model, request: request)
+            } else if connecting {
+              pairingPanel
+            } else {
+              devices
+            }
           }
           .frame(width: 262, height: 326)
           .padding(12).insetPanel(radius: 30)
@@ -51,7 +59,8 @@ struct AirWindow: View {
       Button("Cancel", role: .cancel) {}
       Button("Remove", role: .destructive) { model.forget(phone) }
     } message: { _ in
-      Text("It will need a new code to use this Mac again.")
+      Text(
+        "This disconnects the device and its linked Home Screen app. You can allow it again later.")
     }
     .alert("Couldn’t save changes", isPresented: $model.failure) { Button("OK") {} }
     .sheet(item: $editing) { phone in
@@ -96,10 +105,10 @@ struct AirWindow: View {
           "Keep AirControl running. Use your home network, with both devices on the same Wi-Fi or your Mac connected by Ethernet. Guest Wi-Fi can block nearby devices."
         )
         Text(
-          "If scanning fails, enter the numeric address in Safari and use the six-digit code. Allow incoming connections for AirControl if macOS asks, and allow local network access."
+          "Open the Mac’s address in Safari, tap your Mac and choose Allow here. You can also scan the QR with Camera to connect in one step."
         )
         Text(
-          "To install the web remote, choose Share → Add to Home Screen in Safari. The Home Screen app may ask for its own code. Use Pair iPhone to make another."
+          "Choose Share → Add to Home Screen in Safari. Saved devices reconnect automatically. Tap the Mac name on your phone to see nearby AirControl Macs."
         )
         Text(
           "Use only trusted networks. The controls use encrypted messages, but Safari loads the app itself over local HTTP."
@@ -127,24 +136,29 @@ struct AirWindow: View {
       Text(
         !model.running
           ? (model.paused ? "Remote paused" : "Local network")
-          : (connecting
-            ? "Pair your iPhone" : (model.active.isEmpty ? "Your devices" : "Connected"))
+          : model.request != nil
+            ? "Connect a device?"
+            : (connecting
+              ? "Connect your iPhone" : (model.active.isEmpty ? "Your devices" : "Connected"))
       )
       .font(.system(size: 32, weight: .bold)).tracking(-0.8).lineLimit(1).minimumScaleFactor(0.8)
       Text(
         !model.running
           ? "Your Mac and iPhone connect directly over your home network."
-          : (connecting
-            ? "Scan on the same Wi-Fi to control this Mac."
-            : "Use your iPhone as a trackpad and media remote. Edit a saved device to change its access.")
+          : model.request != nil
+            ? "Only allow a request you started. Check that the address matches your phone."
+            : (connecting
+              ? "Scan once on the same Wi-Fi. Your iPhone will reconnect automatically."
+              : model.session.displayName)
       )
       .font(.system(size: 15)).lineSpacing(2)
       .foregroundStyle(.white.opacity(0.74)).fixedSize(horizontal: false, vertical: true)
       .padding(.top, 8).frame(maxWidth: 300, alignment: .leading)
       Spacer()
-      if model.running && connecting && model.voiceReady && model.code != nil {
+      if model.running && connecting && model.voiceReady && model.qr != nil && model.request == nil
+      {
         VoiceFingerprint(fingerprint: model.fingerprint)
-      } else if model.running && connecting {
+      } else if model.running && connecting && model.request == nil {
         VStack(alignment: .leading, spacing: 4) {
           Text("Or enter this address in Safari").font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(.white.opacity(0.65))
@@ -160,11 +174,13 @@ struct AirWindow: View {
             .capsuleButton().help("Copy local address")
           }
         }
+      } else if model.running && model.request != nil {
+        EmptyView()
       } else if model.running {
         Button {
           model.newInvite()
         } label: {
-          Label("Pair iPhone", systemImage: "qrcode").foregroundStyle(.white).padding(
+          Label("Add Device", systemImage: "qrcode").foregroundStyle(.white).padding(
             .horizontal, 5
           ).frame(height: 29)
         }
@@ -251,36 +267,18 @@ struct AirWindow: View {
     }.font(.system(size: 13)).frame(height: 34)
   }
   @ViewBuilder var pairingPanel: some View {
-    if let code = model.code, let image = model.qr {
-      VStack(spacing: 10) {
+    if let image = model.qr {
+      VStack(spacing: 14) {
         Image(nsImage: image).interpolation(.none).resizable()
-          .frame(width: 186, height: 186).padding(18)
+          .frame(width: 194, height: 194).padding(18)
           .background(.white, in: RoundedRectangle(cornerRadius: 22))
-          .accessibilityLabel("Scan to pair with AirControl")
-        Text(String(code.prefix(3)) + " " + String(code.suffix(3)))
-          .font(.system(size: 32, weight: .semibold, design: .rounded)).tracking(3)
-          .monospacedDigit().foregroundStyle(.white)
-          .accessibilityLabel("Pairing code " + code.map(String.init).joined(separator: " "))
-        HStack(spacing: 7) {
-          Text(
-            "Expires in " + String(format: "%d:%02d", model.ticketTime / 60, model.ticketTime % 60)
-          ).monospacedDigit().foregroundStyle(.white.opacity(0.65))
-          Button {
-            model.newInvite()
-          } label: {
-            Image(systemName: "arrow.clockwise").frame(width: 14, height: 16)
-          }
-          .capsuleButton().help("New code").accessibilityLabel("New code")
-        }.font(.system(size: 13))
+          .accessibilityLabel("Scan to connect with AirControl")
+        Label("Scan with Camera", systemImage: "qrcode.viewfinder")
+          .font(.system(size: 15, weight: .medium))
+        Text(model.session.serviceSuffix).font(.callout).foregroundStyle(.secondary)
       }
     } else {
-      VStack(spacing: 15) {
-        Image(systemName: "qrcode").font(.system(size: 58, weight: .light))
-        Text("Code expired").font(.title2.bold())
-        Text("Generate a code when your iPhone is ready.").foregroundStyle(.white.opacity(0.65))
-          .multilineTextAlignment(.center).frame(width: 195)
-        Button("New Code") { model.newInvite() }.controlSize(.large).capsuleButton()
-      }
+      Button("Show QR") { model.newInvite() }.controlSize(.large).capsuleButton()
     }
   }
   var networkState: some View {
@@ -342,5 +340,32 @@ struct AirWindow: View {
       Text("Close this window to keep AirControl in the menu bar.").font(.callout).foregroundStyle(
         .white.opacity(0.65))
     }.padding(12)
+  }
+}
+
+// This action is local to the Mac. A discovery advertisement has no privileges.
+struct JoinPanel: View {
+  @ObservedObject var model: AppModel
+  let request: JoinRequest
+  var body: some View {
+    VStack(spacing: 13) {
+      Image(
+        systemName: request.name == "iPhone"
+          ? "iphone" : request.name == "iPad" ? "ipad" : "laptopcomputer"
+      )
+      .font(.system(size: 45, weight: .regular))
+      VStack(spacing: 4) {
+        Text(request.name).font(.title2.bold())
+        Text(request.address).font(.body.monospacedDigit()).foregroundStyle(.secondary)
+      }
+      Text("Allow this device to control your mouse, keyboard and media?")
+        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(
+          maxWidth: 220)
+      HStack(spacing: 12) {
+        Button("Decline") { model.decide(request, allow: false) }.capsuleButton()
+        Button("Allow") { model.decide(request, allow: true) }.buttonStyle(.borderedProminent)
+          .buttonBorderShape(.capsule)
+      }.controlSize(.large)
+    }
   }
 }

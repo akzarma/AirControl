@@ -4,16 +4,18 @@
 <key>CFBundleName</key><string>AirControl</string>
 <key>CFBundleDisplayName</key><string>AirControl</string>
 <key>CFBundleIdentifier</key><string>app.aircontrol.local.mac</string>
-<key>CFBundleVersion</key><string>7</string>
-<key>CFBundleShortVersionString</key><string>0.4.2</string>
+<key>CFBundleVersion</key><string>8</string>
+<key>CFBundleShortVersionString</key><string>0.5.0</string>
 <key>CFBundleExecutable</key><string>AirControl</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AirControl.icns</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSBonjourServices</key>
+<array><string>_aircontrol._tcp</string></array>
 <key>NSLocalNetworkUsageDescription</key>
-<string>AirControl connects to your iPhone on the same Wi-Fi to receive pointer and playback controls.</string>
+<string>AirControl lets your iPhone find nearby AirControl Macs and control this Mac on the same Wi-Fi.</string>
 <key>NSAccessibilityUsageDescription</key>
 <string>AirControl moves the pointer and sends text, playback, navigation and lock shortcuts when you tap your paired remote.</string>
 <key>NSAudioCaptureUsageDescription</key>

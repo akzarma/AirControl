@@ -14,8 +14,8 @@
 
 1. **On your Mac**, open [AirControl.dmg](https://github.com/akzarma/AirControl/releases/latest/download/AirControl.dmg), drag AirControl to Applications and open it. Look for the remote icon in the menu bar.
 2. **Allow controls** using Enable in the Mac window. macOS asks for Accessibility so AirControl can move the pointer, insert text and send media shortcuts. Allow Local Network access if asked.
-3. **On your iPhone**, join the same trusted home network. For dictation, [enable Voice first](#voice-with-wispr-flow). Then scan the QR code with Camera. If the local hostname doesn't open, use the numeric address in Safari and enter the six digits. The code expires after two minutes.
-4. **For one-tap access**, choose Share → Add to Home Screen in Safari. Turn on Open as Web App when offered. If the new app needs a separate pairing, choose Pair iPhone on the Mac and enter its fresh code.
+3. **On your iPhone**, join the same trusted Wi-Fi. For dictation, [enable Voice first](#voice-with-wispr-flow). Scan the Mac’s QR with Camera, or open its address in Safari, tap the Mac and choose **Allow** in AirControl on the Mac. Check that the addresses match before approving a new device.
+4. **For one-tap access**, choose Share → Add to Home Screen in Safari. Turn on Open as Web App when offered. Saved devices reconnect automatically. There’s no PIN or inactivity deadline.
 
 > **First launch** · The preview is ad hoc signed and has no Apple notarization. macOS may block it. Check the download source and checksum. If you trust the app, follow [Apple’s first-open instructions](https://support.apple.com/en-us/102445) under System Settings → Privacy & Security → Open Anyway. You can also [build from source](#build-from-source).
 
@@ -48,7 +48,7 @@ Voice is an **experimental** option for macOS 15 or newer. It uses the [Wispr Fl
 
 1. On the Mac, open Wispr Flow with [Push to talk](https://docs.wisprflow.ai/articles/6409258247-starting-your-first-dictation) set to **Fn**. In AirControl, choose **Set Up Voice → Enable Voice**. If it’s already on, choose **Voice**.
 2. Scan once. If asked, download the certificate. In **Settings → Profile Downloaded → More Details**, match the entire SHA-256 with your Mac before installing. Under **General → About → Certificate Trust Settings**, trust only that certificate. [Apple explains this device-wide setting](https://support.apple.com/en-ie/102390). Stop if the fingerprint differs or Safari warns about the connection.
-3. Return to Safari and choose **Share → Add to Home Screen**. Keep **Open as Web App** on. Open the new icon while the code is valid. If asked, enter the Mac’s current six digits. An older HTTP icon can’t access the [microphone](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
+3. Return to Safari and choose **Share → Add to Home Screen**. Keep **Open as Web App** on. The secure app can use your Safari approval even after the Mac restarts. An older HTTP icon can’t access the [microphone](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
 
 Click a Mac text field. Tap the trackpad mic and allow access. Speak after **Listening…**, then tap Stop. **More → Voice typing** opens the editor silently. AirControl switches Flow’s microphone during dictation and restores the previous input when possible. Your Mac’s default input stays unchanged.
 
@@ -66,9 +66,15 @@ Click a Mac text field. Tap the trackpad mic and allow access. Speak after **Lis
 
 ## Manage your devices
 
-The Mac remembers up to 12 paired browsers or Home Screen apps. Open **Saved Devices** to rename one, toggle its mouse and keyboard access or remove it. Pairings from older builds keep their media access and require you to turn on **Mouse and keyboard** once. New pairs have mouse and keyboard access. Devices with mouse access in 0.2 also get keyboard access with this update.
+Tap the Mac name at the top of the remote to open **Nearby Macs**. Each Mac has its own AirControl name, for example **Living Room Mac · Air Control 59189D**. The suffix stays the same across restarts and helps distinguish Macs with identical names. The Mac’s system name and local hostname stay unchanged.
 
-Your phone remembers the Mac, tracking speed and haptic preference for each web address. Tap the Mac name to see or forget it. Safari, a Home Screen app, a numeric IP and a local hostname can each have separate website storage. Use the QR hostname for a stable shortcut, or save a separate Home Screen icon for each Mac.
+<p align="center"><img src="Docs/Nearby.png" width="270" alt="Nearby Macs showing two example AirControl names"></p>
+
+AirControl shows this Mac and others advertising AirControl on the same network. Choosing another Mac opens its local remote. A different address may open in Safari. The current Mac must be reachable to supply this list. If it’s offline, open the other Mac’s address directly or scan its QR.
+
+The Mac remembers up to 12 approved devices. Use **Saved Devices** to rename one, toggle mouse and keyboard access or remove it. A linked Safari and Home Screen pair shares one permission and one removal. To add another phone, select **Add Device**. New devices can control the mouse and keyboard, so only approve requests you started.
+
+Opening the same icon after sleep, a Wi-Fi drop or a Mac restart reconnects using the saved keys. The ten-second online indicator only shows recent activity. If you clear website data, reinstall, switch addresses or lose the stored key, tap the Mac and choose **Allow** once. The regular HTTP remote and secure Voice remote use separate storage. Use the same Bonjour hostname to survive local IP changes. A browser with storage disabled can only remember this visit.
 
 Close the Mac window to keep AirControl in the menu bar. Right-click the icon to pause all access or quit.
 
@@ -115,11 +121,12 @@ Tests cover the native timeline and text checks, plus a loopback simulator for p
 
 ```sh
 bash Tests/voice.sh --interruptions
+bash Tests/voice.sh --connections
 VOICE_WEBKIT=1 bash Tests/voice.sh
 bash Tests/voice.sh
 ```
 
-The interruption check simulates a silent stream, loss of input, connection errors and backgrounding without creating a virtual device. The two audio tests create a disposable virtual input, use a generated tone in WebKit and Chromium, and measure 20 arrivals in a second Mac process. They use a simulated Fn adapter and leave the physical microphone, system trust and your Flow account alone. A successful result covers the audio path on one Mac. Use **Test Wispr Flow** for actual dictation and a paired iPhone to measure your Wi-Fi experience.
+The connection check covers three host restarts, the secure Home Screen handoff, explicit removal and an interrupted approval. The interruption check simulates a silent stream, loss of input, connection errors and backgrounding without creating a virtual device. The two audio tests create a disposable virtual input, use a generated tone in WebKit and Chromium, and measure 20 arrivals in a second Mac process. They use a simulated Fn adapter and leave the physical microphone, system trust and your Flow account alone. A successful result covers the audio path on one Mac. Use **Test Wispr Flow** for actual dictation and a paired iPhone to measure your Wi-Fi experience.
 
 ## Contribute
 

@@ -160,12 +160,18 @@ def routine(pw, engine):
     page.goto(site)
     visible("#pair")
     capture("pair")
+    expect(page.locator("#pair input")).to_have_count(0)
+    expect(page.locator("#macList a")).to_have_attribute("href", "http://studio.local:8427/")
+    expect(page.locator("#connect")).to_contain_text("Living Room Mac")
     if engine == "webkit":
-        page.fill("#code", "222222" if auth["pin"] != "222222" else "333333")
         click("#connect")
-        expect(page.locator("#pairNote")).to_contain_text("Check the code")
-        page.fill("#code", auth["pin"])
+        visible("#cancelJoin")
+        capture("approval")
+        (config / "decline").touch()
+        expect(page.locator("#pairNote")).to_contain_text("Request closed")
         click("#connect")
+        visible("#cancelJoin")
+        (config / "allow").touch()
     else:
         page.goto(site + auth["fragment"])
     visible("#remote")
@@ -173,6 +179,27 @@ def routine(pw, engine):
     hidden(".wheel")
     assert "#" not in page.url
     capture("remote")
+    expect(page.locator("#serviceLabel")).to_contain_text("Air Control ")
+    click("#device")
+    expect(page.locator("#deviceList")).to_contain_text("Studio Mac")
+    expect(page.locator("#deviceList")).to_contain_text("Air Control 7BA532")
+    capture("picker")
+    click("#close")
+    # Advance the phone clock by four hours without advancing the Mac.
+    # The command has to resync, with no loss of device identity.
+    page.evaluate("""() => {
+        const clock=performance.now.bind(performance);
+        Object.defineProperty(performance,'now',{value:()=>clock()+14400000, configurable:true});
+    }""")
+    page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
+    page.wait_for_timeout(550)
+    visible("#remote")
+    stale = config / "stale"
+    stale.touch()
+    page.reload()
+    visible("#remote")
+    assert not stale.exists()
+    print(engine, "nearby list, four-hour clock jump and stale approval reply recovered")
     pos = page.locator("#timer").bounding_box()
     page.evaluate("window.scrollTo(0, 400)")
     page.wait_for_timeout(180)
@@ -474,7 +501,9 @@ def routine(pw, engine):
     # A mobile device may use separate storage for Home Screen and Safari.
     other = b.new_page()
     other.goto(site + auth["fragment"])
-    expect(other.locator("#pairNote")).to_contain_text("new code")
+    expect(other.locator("#connect")).to_be_visible()
+    expect(other.locator("#remote")).to_be_hidden()
+    expect(other.locator("#pair input")).to_have_count(0)
     other.close()
     flag = config / "mouse-off"
     flag.touch()
@@ -573,7 +602,7 @@ def routine(pw, engine):
     b.close()
     print(
         engine,
-        "passed pair, resume, QR expiration, permissions, HDMI, offline, reconnect and removal",
+        "passed pair, resume, QR reuse rejection, permissions, HDMI, offline, reconnect and removal",
     )
 
 

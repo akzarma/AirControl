@@ -234,31 +234,18 @@
       <section class="entry" id="pair" hidden>
         <div class="intro">
           <img class="logo" src="/icon-180.png" alt="" width="78" height="78" />
-          <h1>Pair with your Mac</h1>
-          <p>Enter the code shown in AirControl on your Mac.</p>
+          <h1 id="pairTitle">Nearby Macs</h1>
+          <p id="pairHint">Choose a Mac running AirControl.</p>
         </div>
-        <form id="pairForm" novalidate>
-          <div class="pin glass">
-            <input
-              id="code"
-              autocomplete="one-time-code"
-              inputmode="numeric"
-              enterkeyhint="go"
-              type="text"
-              pattern="[0-9]{6}"
-              maxlength="12"
-              aria-label="Six-digit pairing code"
-              placeholder="000000"
-              required
-            />
-          </div>
+        <div id="pairOptions">
+          <div id="macList" class="list macList"></div>
           <p id="pairNote" role="status"></p>
-          <button class="primary" id="connect" disabled>Connect</button>
-        </form>
-        <button class="tip" data-show="install">
-          <svg><use href="#i-share" /></svg>Add to Home Screen
-        </button>
-        <button class="tip subtle" data-show="help">Where’s my code?</button>
+          <button id="cancelJoin" class="tip" hidden>Cancel</button>
+          <button class="tip" data-show="install">
+            <svg><use href="#i-share" /></svg>Add to Home Screen
+          </button>
+          <button class="tip subtle" data-show="help">Connection help</button>
+        </div>
       </section>
       <section id="remote" hidden>
         <header>
@@ -266,7 +253,9 @@
             <svg><use href="#i-back" /></svg>
           </button>
           <button id="device" data-show="device">
-            <span class="dot"></span><span id="name">Mac</span><svg><use href="#i-chevron" /></svg>
+            <span class="dot"></span>
+            <span class="deviceName"><span id="name">Mac</span><span id="serviceLabel" hidden></span></span>
+            <svg><use href="#i-chevron" /></svg>
           </button>
           <button class="round glass" id="menu" data-show="settings" aria-label="More controls">
             <svg><use href="#i-menu" /></svg>

@@ -106,7 +106,6 @@ final class Controls {
   func state() -> Fields {
     let sound = Sound()
     var result: Fields = [
-      "name": Host.current().localizedName ?? "Mac",
       "permission": permission, "accessPane": Self.accessPane, "awake": awake, "locked": locked,
       "player": front?.localizedName ?? "",
     ]

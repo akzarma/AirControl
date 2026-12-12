@@ -3,6 +3,7 @@ import Foundation
 import Network
 import Security
 import SystemConfiguration
+import dnssd
 
 struct LAN: Equatable {
   let ip: String
@@ -76,6 +77,9 @@ final class LocalServer {
   var setupCertificate: Data?
   private var clients: [ObjectIdentifier: NWConnection] = [:]
   private var alive = true
+  private var discovery: NWBrowser?
+  private var registration: DNSServiceRef?
+  private static let serviceType = "_aircontrol._tcp"
   private var streams = [ObjectIdentifier: PointerStream]()
 
   init(lan: LAN, port: UInt16, web: URL, engine: Pairing, identity: SecIdentity? = nil) throws {
@@ -121,10 +125,16 @@ final class LocalServer {
   }
   func start(_ status: @escaping (String?) -> Void) {
     listener.stateUpdateHandler = { [weak self] state in
-      guard self?.alive == true else { return }
+      guard let self, self.alive else { return }
       switch state {
-      case .ready: status(nil)
-      case .failed(let e), .waiting(let e): status(e.localizedDescription)
+      case .ready:
+        #if !AIRCONTROL_TEST
+          if !self.secure && self.discovery == nil { self.discover() }
+        #endif
+        status(nil)
+      case .failed(let e), .waiting(let e):
+        self.stopDiscovery()
+        status(e.localizedDescription)
       default: break
       }
     }
@@ -154,8 +164,63 @@ final class LocalServer {
     }
     listener.start(queue: .main)
   }
+  // Only Macs explicitly publishing this service appear in the picker.
+  // No probing other hosts. Never use an advertisement as authorization.
+  private func discover() {
+    // The TCP listener is deliberately bound to one IPv4 address. Publish
+    // the matching port explicitly on that same interface. A wildcard
+    // listener would also accept traffic from unrelated interfaces.
+    let index = if_nametoindex(lan.interface)
+    guard index != 0 else { return }
+    let record = NWTXTRecord(["host": lan.host, "v": "1"]).data
+    var service: DNSServiceRef?
+    let result = record.withUnsafeBytes { bytes in
+      DNSServiceRegister(
+        &service, 0, index, engine.serviceName, Self.serviceType, "local.", nil,
+        UInt16(port).bigEndian, UInt16(bytes.count), bytes.baseAddress, nil, nil)
+    }
+    if result == kDNSServiceErr_NoError, let service {
+      if DNSServiceSetDispatchQueue(service, .main) == kDNSServiceErr_NoError {
+        registration = service
+      } else {
+        DNSServiceRefDeallocate(service)
+      }
+    }
+    let browser = NWBrowser(
+      for: .bonjourWithTXTRecord(type: Self.serviceType, domain: "local."), using: .tcp)
+    discovery = browser
+    browser.browseResultsChangedHandler = { [weak self] results, _ in
+      guard let self, self.alive else { return }
+      var found: [String: String] = [:]
+      for result in results {
+        guard result.interfaces.contains(where: { $0.name == self.lan.interface }),
+          case .service(let name, _, _, _) = result.endpoint,
+          case .bonjour(let info) = result.metadata, info.dictionary["v"] == "1",
+          let host = info.dictionary["host"]?.lowercased(),
+          Self.validHost(host), host != self.lan.host
+        else { continue }
+        found[host] = name
+      }
+      self.engine.nearby = found.keys.sorted().prefix(32).map {
+        ["host": $0, "name": found[$0] ?? $0]
+      }
+    }
+    browser.start(queue: .main)
+  }
+  static func validHost(_ host: String) -> Bool {
+    host.range(of: #"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local\z"#, options: .regularExpression)
+      != nil
+  }
+  private func stopDiscovery() {
+    if let registration { DNSServiceRefDeallocate(registration) }
+    registration = nil
+    discovery?.cancel()
+    discovery = nil
+    if !secure { engine.nearby = [] }
+  }
   func stop() {
     alive = false
+    stopDiscovery()
     listener.cancel()
     for c in clients.values { c.cancel() }
     clients.removeAll()
@@ -271,16 +336,23 @@ final class LocalServer {
       var cookie: String?
       let name = "__Host-AirControlSetup="
       var home: String?
-      var install: ((String, Int) -> Void)?
+      var install: ((String) -> Void)?
       if self.secure {
         home = h["cookie"]?.components(separatedBy: ";")
           .map { $0.trimmingCharacters(in: .whitespaces) }
           .first(where: { $0.hasPrefix(name) }).map { String($0.dropFirst(name.count)) }
-        install = { token, lifetime in
-          cookie = name + token + "; Max-Age=\(lifetime); Secure; HttpOnly; SameSite=Strict; Path=/"
+        install = { token in
+          // This single-use installation cookie has no bearing on a saved key.
+          let age = token.isEmpty ? "0" : "34560000"
+          cookie = name + token + "; Max-Age=" + age + "; Secure; HttpOnly; SameSite=Strict; Path=/"
         }
       }
-      let result = self.engine.handle(body, home: home, install: install)
+      guard case .hostPort(.ipv4(let address), _) = c.endpoint else {
+        self.send(c, 403)
+        return
+      }
+      let result = self.engine.handle(
+        body, address: address.debugDescription, home: home, install: install)
       self.send(c, result.0, result.1, cookie: cookie)
     }
   }
