@@ -22,18 +22,34 @@ The QR code uses the Mac’s Bonjour hostname, which can survive a change of DHC
 | --- | --- |
 | `GET /` | Bundled HTML, with local styles, icons, JavaScript and a standalone manifest. |
 | `GET /hello` | Protocol version, public key, launch salt and clock for the next connection. |
-| `POST /control` | Pairing, status, media, volume, display timer, lock confirmation and removal. |
+| `POST /control` | Pairing, status, media, seeking, volume, brightness, display timer, text, special keys, lock confirmation and removal. |
 | `WS /pointer` | Ordered, encrypted pointer and scroll deltas, clicks and liveness probes. |
 
 The web remote opens the pointer socket as soon as the device has mouse access and the Mac reports Accessibility permission. Small movements use lower gain for precision. A faster sweep can cross an external display. Normal pointer samples send immediately, while close bursts are combined. The socket allows up to ten outstanding messages, drops stale movement, and never replays a click after reconnecting. The Mac uses TCP_NODELAY and validates each pointer message before posting a Core Graphics event. It skips the audio and application-state queries on that path.
 
 One finger moves, a tap clicks, and the Mac’s double-click interval groups taps. Two fingers scroll, or tap together for secondary click. A secondary panel holds Return and the arrows. Supported browser and player shortcuts target the foreground app and avoid detected text fields or modal dialogs. macOS media keys control the system player. Core Audio reads the current output device and exposes volume or mute only where supported. A timed IOKit assertion prevents idle display sleep. Lock requires a second tap and a short-lived confirmation from the host.
 
-The phone refreshes state about every 3.5 seconds while visible. This is independent of the pointer stream. When the phone goes to the background it clears outstanding gestures. A locked Mac must be unlocked in person.
+The phone refreshes state roughly every 2.5 seconds while visible and every 1.15 seconds during playback. This is independent of the pointer stream. When the phone goes to the background it clears outstanding gestures. A locked Mac must be unlocked in person.
+
+## Playback and level controls
+
+[Playback.swift](../Host/Playback.swift) checks the focused window of an allowed player or browser only while a paired client requests state. A background queue looks for a writable, labeled media slider with a finite duration. Two readings must show playback advancing. Generic percentages, stationary sliders and expired readings are discarded. Only position, duration, rate and an opaque identifier reach the remote. Titles and URLs stay off the wire.
+
+[The timeline](../Web/playback.js) interpolates between samples. Dragging previews the destination locally. The Mac rechecks the foreground process, focused window, slider and timing before applying a single seek on release. Some players expose no writable slider or use unsupported labels. A missing timeline leaves the media keys available.
+
+[Brightness.swift](../Host/Brightness.swift) loads the optional private DisplayServices framework at runtime. Support can change in future macOS versions. The host prefers an awake built-in display, then the main display, and accepts 1–100%. The web app coalesces volume and brightness changes and drops pending adjustments on disconnect. A fixed audio or display output gets a short explanation instead of an inactive slider.
+
+## Typing, touch feedback and installation
+
+[The keyboard sheet](../Web/keyboard.js) keeps the draft in memory until the user taps Send or closes it. An encrypted request carries up to 4,096 UTF-8 bytes and an identifier for the selected foreground app. [The Mac](../Host/Keyboard.swift) requires mouse and keyboard access, checks supported apps, focus and protected input, then inserts into a normal editable selection. Compatible single-line fields can receive Unicode events if selection replacement is unsupported. This does not use the clipboard. The host accepts a fixed set of twelve special keys. A new connection never retries a previous submission.
+
+The page suppresses pinch and double-tap zoom while retaining selection and paste in the composer. Direct taps on supported Safari touch controls can provide [WebKit switch feedback](https://webkit.org/blog/15865/webkit-features-in-safari-18-0/). Physical feedback depends on iOS settings and hardware. Browsers with the Vibration API receive sparse 3–7 ms pulses on level changes, separated by at least 115 ms. Safari has no custom slider vibration control. Users can turn off feedback in Trackpad settings.
+
+[The Home Screen guide](../Web/install.js) counts successful actions locally. Polls, motion packets and intermediate drag samples never qualify as separate uses. The animation waits for seven actions and a quiet moment, with a one-week cooldown after dismissal and a permanent opt-out in that browser’s site storage. It stays hidden in standalone mode. The two GitHub links only open on request.
 
 ## Trust boundary
 
-Use only on a network you trust. The app serves its own page over HTTP, so the web page itself lacks authenticated delivery. Encryption of the control packets does not protect against an altered client. A party able to replace the page could read local storage or send commands as a paired device. This preview does not provide forward secrecy or separately protected key storage. A paired phone can click anywhere the Mac allows, including outside media apps. Disable Mouse control if you only want the media buttons. Pause or quit AirControl before using shared Wi-Fi. Never forward its port to the internet.
+Use only on a network you trust. The app serves its own page over HTTP, so the web page itself lacks authenticated delivery. Encryption of the control packets does not protect against an altered client. A party able to replace the page could read local storage or send commands as a paired device. This preview does not provide forward secrecy or separately protected key storage. A paired phone can click anywhere the Mac allows, including outside media apps. Disable **Mouse and keyboard** to restrict a device to the other controls. Pause or quit AirControl before using shared Wi-Fi. Never forward its port to the internet.
 
 ## Source map and checks
 

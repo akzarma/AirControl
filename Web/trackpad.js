@@ -2,7 +2,8 @@
 // packet on a normal swipe. Bound the queue and drop old input on reconnect.
 const encode = new TextEncoder();
 export class PointerLink {
-  constructor(error) {
+  constructor(error, used) {
+    this.used = used;
     this.error = error;
     this.pending = [];
     this.retryAt = 0;
@@ -38,6 +39,7 @@ export class PointerLink {
         this.error(reply.error);
         return;
       }
+      if (packet.op === "click" || packet.op === "secondary") this.used();
       this.ready = true;
     };
     ws.onclose = () => {
@@ -69,13 +71,103 @@ export class PointerLink {
       return false;
     this.last = performance.now();
     const packet = this.channel.pack(op, extra);
-    this.pending.push({ ...packet, at: this.last });
+    this.pending.push({ ...packet, op, at: this.last });
     this.socket.send(encode.encode(packet.body));
     return true;
   }
 }
 
-export function trackpad(area, link, authorize, speed, notice) {
+// Keep click feedback on the phone. The click packet never waits for animation
+// or a host response. WebKit supplies its own tick for a direct switch tap.
+export function clickFeedback(area, enabled) {
+  const press = area.querySelector("#padPress");
+  const vibration = typeof navigator.vibrate === "function";
+  const useSwitch =
+    !vibration &&
+    (navigator.maxTouchPoints > 0 || matchMedia("(pointer: coarse)").matches) &&
+    "switch" in press;
+  let acceptedUntil = 0;
+  let release;
+  // Short, sparse slider detents. Browsers without the Vibration API still
+  // have a visual detent and WebKit can tick on a direct step-button tap.
+  const levels = new WeakMap();
+  let lastPulse = -Infinity;
+  function levelStart(field) {
+    levels.set(field, Number(field.value));
+  }
+  function pulse(value) {
+    if (!enabled() || performance.now() - lastPulse < 115) return;
+    lastPulse = performance.now();
+    if (vibration) {
+      try {
+        navigator.vibrate(3 + Math.round(value * 0.04));
+      } catch {}
+    }
+  }
+  function level(field) {
+    const previous = levels.get(field);
+    const current = Number(field.value);
+    if (previous === undefined) {
+      levelStart(field);
+      return;
+    }
+    if (Math.abs(previous - current) < 4 && current !== 100 && current > 1) return;
+    levels.set(field, current);
+    if (previous === current || !enabled()) return;
+    if (current === 100 || current <= 1 || Math.floor(current / 20) !== Math.floor(previous / 20)) {
+      pulse(current);
+      field.parentElement.classList.add("detent");
+      setTimeout(() => field.parentElement?.classList.remove("detent"), 90);
+    }
+  }
+  function step(button, value) {
+    if (useSwitch) {
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.setAttribute("switch", "");
+      input.setAttribute("aria-hidden", "true");
+      input.tabIndex = -1;
+      input.className = "stepTouch";
+      // The button has one accessible action. Its touch surface bubbles
+      // one click to that same action. Never simulate a switch interaction.
+      button.classList.add("tactile");
+      button.append(input);
+    }
+    button.addEventListener("click", () => pulse(value()));
+  }
+  function sync() {
+    press.hidden = !useSwitch || !enabled();
+    press.disabled = press.hidden;
+    for (const el of document.querySelectorAll(".stepTouch")) {
+      el.hidden = !enabled() || el.parentElement.disabled;
+      el.disabled = el.hidden;
+    }
+  }
+  function reset() {
+    acceptedUntil = 0;
+  }
+  function tick(secondary = false) {
+    acceptedUntil = performance.now() + 360;
+    clearTimeout(release);
+    area.classList.add("pressed");
+    release = setTimeout(() => area.classList.remove("pressed"), 110);
+    if (enabled() && vibration) {
+      try {
+        navigator.vibrate(secondary ? 12 : 8);
+      } catch {}
+    }
+  }
+  // Swipes, rejected commands, and long presses are never treated as clicks.
+  press.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!enabled() || performance.now() > acceptedUntil) e.preventDefault();
+    reset();
+  });
+  sync();
+  return { sync, reset, tick, levelStart, level, step, supported: useSwitch || vibration };
+}
+
+export function trackpad(area, link, authorize, speed, notice, feedback) {
   let points = new Map();
   let fingers = 0,
     began = 0,
@@ -113,7 +205,8 @@ export function trackpad(area, link, authorize, speed, notice) {
     area.classList.remove("tracking");
   }
   function click(secondary) {
-    if (!link.send(secondary ? "secondary" : "click")) notice("Trackpad is reconnecting. Tap again.");
+    if (!link.send(secondary ? "secondary" : "click")) return notice("Trackpad is reconnecting. Tap again.");
+    feedback.tick(secondary);
   }
   function locate(e) {
     const r = area.getBoundingClientRect();
@@ -122,8 +215,12 @@ export function trackpad(area, link, authorize, speed, notice) {
   area.oncontextmenu = (e) => e.preventDefault();
   area.onpointerdown = (e) => {
     if (e.button !== 0) return;
-    e.preventDefault();
-    if (!authorize()) return;
+    feedback.reset();
+    if (!authorize()) {
+      e.preventDefault();
+      return;
+    }
+    if (e.target === area) e.preventDefault();
     if (!points.size) {
       clear();
       moved = false;
@@ -133,7 +230,7 @@ export function trackpad(area, link, authorize, speed, notice) {
       clear();
       return;
     }
-    area.setPointerCapture(e.pointerId);
+    e.target.setPointerCapture(e.pointerId);
     points.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY });
     fingers = points.size;
     dx = dy = 0;
@@ -145,6 +242,7 @@ export function trackpad(area, link, authorize, speed, notice) {
     if (!p || end) return;
     if (!moved && Math.hypot(e.clientX - p.startX, e.clientY - p.startY) < 2.5) return;
     moved = true;
+    if (e.cancelable) e.preventDefault();
     const x = e.clientX - p.x,
       y = e.clientY - p.y;
     p.x = e.clientX;

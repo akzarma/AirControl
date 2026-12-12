@@ -26,15 +26,37 @@ for arch in $archs; do
   slices+=("$scratch/$arch")
 done
 xcrun lipo -create "${slices[@]}" -output "$app/Contents/MacOS/AirControl"
-if [ -n "${SIGN_IDENTITY:-}" ]; then
-  codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp "$app"
-else
-  codesign --force --sign - --options runtime --timestamp=none "$app"
+# Local identity selection stays in this checkout's .git/config. Distribution
+# builds opt out and use only an explicit Developer ID or an ad hoc signature.
+identity="${SIGN_IDENTITY:-}"
+timestamp=--timestamp
+if [ -z "$identity" ]; then
+  timestamp=--timestamp=none
+  if [ "${AIRCONTROL_DISTRIBUTION:-0}" != 1 ] && [ "$(git rev-parse --show-toplevel 2>/dev/null || true)" = "$PWD" ]; then
+    identity="$(git config --local --get aircontrol.developmentIdentity || true)"
+  fi
 fi
-codesign --verify --strict --deep "$app"
-if [ -e "$out/AirControl.app" ]; then
-    echo "Moving the previous build to $scratch/Previous.app"
-    mv "$out/AirControl.app" "$scratch/Previous.app"
+if [ -z "$identity" ]; then
+  echo "Ad hoc build. Changing the binary can require new Accessibility approval." >&2
+  identity=-
 fi
-mv "$app" "$out/AirControl.app"
-echo "Built $out/AirControl.app"
+codesign --force --sign "$identity" --options runtime "$timestamp" "$app"
+codesign --verify --all-architectures --strict --deep "$app"
+
+previous="$out/AirControl.app"
+if [ -e "$previous" ]; then
+  # A valid signature alone does not ensure macOS recognizes this as an update.
+  # Check the old app's designated requirement before replacing a signed build.
+  old_requirement="$(codesign -dr - "$previous" 2>&1 | sed -n 's/^designated => //p')"
+  if [ -n "$old_requirement" ] && [[ "$old_requirement" != cdhash* ]]; then
+    if ! codesign --verify --all-architectures -R="$old_requirement" "$app"; then
+      echo "Signing identity changed. Keeping the existing app to preserve its permissions." >&2
+      echo "Use the previous certificate or choose a different output folder." >&2
+      exit 1
+    fi
+  fi
+  echo "Moving the previous build to $scratch/Previous.bundle"
+  mv "$previous" "$scratch/Previous.bundle"
+fi
+mv "$app" "$previous"
+echo "Built $previous"

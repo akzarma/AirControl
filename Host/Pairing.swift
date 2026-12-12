@@ -36,6 +36,9 @@ struct Message: Decodable {
   var device: String?
   var value: Int?
   var confirmation: String?
+  var text: String?
+  var special: String?
+  var target: String?
   var x: Int?
   var y: Int?
   var pointer: Bool { ["move", "click", "secondary", "scroll", "probe"].contains(op) }
@@ -64,6 +67,7 @@ final class Pairing {
   var change: () -> Void = {}
   var available = true
   var state: () -> Fields = { [:] }
+  var keyboardTarget: () -> Fields = { [:] }
   var perform: (Message) -> String? = { _ in "Not available." }
   var now: Double { ProcessInfo.processInfo.systemUptime }
   var publicKey: String { identity.publicKey.rawRepresentation.base64EncodedString() }
@@ -201,6 +205,14 @@ final class Pairing {
     }
     guard let phone = phones.first(where: { $0.id == id }) else { return ["error": "unpaired"] }
     lastSeen[id] = now
+    if m.op == "keyboardTarget" || m.op == "type" {
+      guard phone.pointer == true else {
+        return ["error": "Enable mouse and keyboard for this iPhone on your Mac."]
+      }
+      if m.op == "keyboardTarget" { return keyboardTarget() }
+      if let issue = perform(m) { return ["error": issue] }
+      return ["ok": true]
+    }
     if m.pointer {
       guard phone.pointer == true else { return ["error": "pointer"] }
       if m.op != "probe", let error = perform(m) { return ["error": error] }

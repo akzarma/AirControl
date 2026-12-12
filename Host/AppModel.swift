@@ -40,6 +40,7 @@ final class AppModel: ObservableObject {
     }
     web = website
     session.state = { [weak self] in self?.controls.state() ?? [:] }
+    session.keyboardTarget = { [weak self] in self?.controls.keyboardTarget() ?? [:] }
     session.perform = { [weak self] m in self?.controls.run(m) }
     session.change = { [weak self] in self?.refresh() }
     phones = session.phones
@@ -108,6 +109,7 @@ final class AppModel: ObservableObject {
     server = nil
     running = false
     session.available = false
+    controls.playback.reset()
     session.resetConnection()
     issue = nil
     if paused { return }

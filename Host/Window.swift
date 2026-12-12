@@ -58,8 +58,8 @@ struct AirWindow: View {
         Text("Edit Device").font(.title2.bold())
         TextField(phone.name, text: $alias).textFieldStyle(.roundedBorder)
           .font(.body).controlSize(.large).accessibilityLabel("Device name")
-        Toggle("Mouse control", isOn: $pointer).toggleStyle(.switch)
-        Text("Allow this device to move the pointer, click and scroll on this Mac.")
+        Toggle("Mouse and keyboard", isOn: $pointer).toggleStyle(.switch)
+        Text("Allow this device to move the pointer and send text and special keys to this Mac.")
           .foregroundStyle(.secondary)
         HStack {
           Button("Remove…", role: .destructive) {
@@ -78,6 +78,14 @@ struct AirWindow: View {
     .sheet(isPresented: $help) {
       VStack(alignment: .leading, spacing: 17) {
         Text("Connecting to this Mac").font(.title2.bold())
+        if !model.permission {
+          Text(
+            "For mouse and playback, check AirControl under Privacy & Security → \(Controls.accessPane). If the switch is already on after an update, remove the old entry and add the running app again."
+          )
+          Button("Show This Copy in Finder") {
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+          }
+        }
         Text(
           "Keep AirControl running. Use your home network, with both devices on the same Wi-Fi or your Mac connected by Ethernet. Guest Wi-Fi can block nearby devices."
         )
@@ -121,7 +129,7 @@ struct AirWindow: View {
         !model.running
           ? "Your Mac and iPhone connect directly over your home network."
           : (connecting
-            ? "On the same Wi-Fi, scan this code with Camera to allow mouse and playback control."
+            ? "On the same Wi-Fi, scan this code with Camera to allow typing, mouse and playback control."
             : "Use your iPhone as a trackpad and media remote. Edit a saved device to change its access.")
       )
       .font(.system(size: 15)).lineSpacing(2)
@@ -169,15 +177,17 @@ struct AirWindow: View {
               ? Color.green : Color.orange
           ).font(.system(size: 18))
         VStack(alignment: .leading, spacing: 3) {
-          Text("Accessibility").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-          Text(model.permission ? "Mouse and playback enabled" : "For mouse and playback").font(
-            .caption
-          ).foregroundStyle(.white.opacity(0.65))
+          Text("Mac controls").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+          Text(model.permission ? "Mouse, typing and playback enabled" : Controls.accessPane)
+            .lineLimit(2)
+            .font(
+              .caption
+            ).foregroundStyle(.white.opacity(0.65))
         }
         Spacer()
         if !model.permission {
           Button("Enable") { Controls.askPermission() }.capsuleButton().help(
-            "Open Accessibility settings for AirControl")
+            "Open \(Controls.accessPane) for AirControl")
         }
       }.padding(14).insetPanel(radius: 20)
     }.frame(height: 337)
@@ -301,7 +311,7 @@ struct AirWindow: View {
               }.capsuleButton().help("Edit device").accessibilityLabel("Edit " + phone.displayName)
             }.padding(.top, 4)
             Toggle(
-              "Mouse control",
+              "Mouse and keyboard",
               isOn: Binding(
                 get: { phone.pointer == true },
                 set: { model.edit(phone, alias: phone.alias ?? "", pointer: $0) }

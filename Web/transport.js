@@ -21,6 +21,7 @@ export class Channel {
     this.pin = old?.host;
     this.name = old?.name;
     this.speed = old?.speed ?? 1;
+    this.haptics = old?.haptics !== false;
     this.trusted = Boolean(this.pin);
     this.persistent = true;
   }
@@ -31,7 +32,13 @@ export class Channel {
     try {
       localStorage.setItem(
         store,
-        JSON.stringify({ host: this.pin, name, speed: this.speed, secret: b64(this.privateKey) }),
+        JSON.stringify({
+          host: this.pin,
+          name,
+          speed: this.speed,
+          haptics: this.haptics,
+          secret: b64(this.privateKey),
+        }),
       );
     } catch {
       this.persistent = false;

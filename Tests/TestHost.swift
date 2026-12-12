@@ -10,26 +10,48 @@ import Foundation
     let test = LAN(ip: "127.0.0.1", mask: 0xff00_0000, interface: "lo0", host: "localhost")
     let server = try LocalServer(lan: test, port: 18427, web: web, engine: engine)
     var level = 46
+    var brightness = 61
     var silent = false
     var minutes = 0
     let dir = folder.appendingPathComponent("params.json")
     engine.state = {
       var f: Fields = [
         "name": "Living Room Mac", "volume": level, "muted": silent,
+        "brightness": brightness, "displayName": "Built-in display",
+        "accessPane": "Device Control and Data Access",
         "permission": !FileManager.default.fileExists(
           atPath: folder.appendingPathComponent("denied").path),
         "player": "Safari", "awake": minutes * 60, "locked": false,
       ]
       if FileManager.default.fileExists(atPath: folder.appendingPathComponent("fixed").path) {
+        f["brightness"] = nil
+        f["displayName"] = nil
         f["volume"] = nil
         f["muted"] = nil
       }
+      if FileManager.default.fileExists(atPath: folder.appendingPathComponent("playing").path) {
+        f["playback"] = ["id": "track-1", "duration": 5437, "position": 2174, "rate": 1] as Fields
+      }
       return f
     }
+    engine.keyboardTarget = { ["target": "test-app", "targetName": "Safari"] }
     engine.perform = { req in
       switch req.op {
+      case "type":
+        guard req.target == "test-app" else { return "Wrong target" }
+        if let special = req.special {
+          precondition(req.text == nil)
+          print("Special", special)
+        } else {
+          precondition(
+            req.text == "Movie night 🎬\nनमस्ते" || req.text == String(repeating: "🪴", count: 900))
+          print("Text delivered")
+        }
+      case "seek":
+        precondition(req.target == "track-1" && (0...5437).contains(req.value ?? -1))
       case "mute": silent.toggle()
       case "volume": level = req.value ?? level
+      case "brightness": brightness = req.value ?? brightness
       case "awake": minutes = req.value ?? 0
       default: break
       }

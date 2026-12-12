@@ -66,6 +66,7 @@ struct Sound {
 }
 
 final class Controls {
+  let playback = Playback()
   private var awakeID = IOPMAssertionID(0)
   private var awakeUntil: Date?
   private var busyUntil: Double = 0
@@ -84,6 +85,12 @@ final class Controls {
     if let until = awakeUntil { return max(0, Int(ceil(until.timeIntervalSinceNow))) }
     return 0
   }
+  // Apple used this combined pane before separating Accessibility again in 27.3.
+  static let accessPane: String = {
+    let version = ProcessInfo.processInfo.operatingSystemVersion
+    return version.majorVersion == 27 && version.minorVersion < 3
+      ? "Device Control and Data Access" : "Accessibility"
+  }()
   var permission: Bool { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
   private var front: NSRunningApplication? {
     guard let app = NSWorkspace.shared.frontmostApplication,
@@ -100,9 +107,18 @@ final class Controls {
     let sound = Sound()
     var result: Fields = [
       "name": Host.current().localizedName ?? "Mac",
-      "permission": permission, "awake": awake, "locked": locked,
+      "permission": permission, "accessPane": Self.accessPane, "awake": awake, "locked": locked,
       "player": front?.localizedName ?? "",
     ]
+    if permission && !locked {
+      result["playback"] = playback.state(for: front)
+    } else {
+      playback.reset()
+    }
+    if let screen = Brightness() {
+      result["brightness"] = screen.percent
+      result["displayName"] = screen.label
+    }
     if let level = sound.level { result["volume"] = level }
     if let mute = sound.muted { result["muted"] = mute }
     return result
@@ -114,7 +130,10 @@ final class Controls {
     }
     awakeUntil = nil
   }
-  func tick() { if awakeID != 0 && awake == 0 { endAwake() } }
+  func tick() {
+    if awakeID != 0 && awake == 0 { endAwake() }
+    playback.tick(permission && !locked ? front : nil)
+  }
   private func stayOn(_ minutes: Int) -> String? {
     guard [0, 30, 60, 120, 180].contains(minutes) else { return "Unsupported timer." }
     endAwake()
@@ -143,11 +162,18 @@ final class Controls {
   func run(_ msg: Message) -> String? {
     if locked { return "Unlock your Mac in person to continue." }
     if msg.pointer {
-      guard permission else { return "Enable Accessibility for AirControl on your Mac." }
+      guard permission else {
+        return "Check AirControl in Privacy & Security → \(Self.accessPane) on your Mac."
+      }
       return pointer(msg)
     }
     let sound = Sound()
     switch msg.op {
+    case "brightness":
+      guard let value = msg.value, let panel = Brightness(), panel.set(percent: value) else {
+        return "Use the brightness controls on your display."
+      }
+      return nil
     case "volume":
       guard let v = msg.value, sound.setLevel(v) else {
         return "Use your TV or speaker to change volume."
@@ -158,11 +184,19 @@ final class Controls {
     case "awake": return stayOn(msg.value ?? -1)
     default: break
     }
-    guard permission else { return "Enable Accessibility for AirControl on your Mac." }
+    guard permission else {
+      return "Check AirControl in Privacy & Security → \(Self.accessPane) on your Mac."
+    }
     let now = ProcessInfo.processInfo.systemUptime
     guard now >= busyUntil else { return "Try again in a moment." }
     busyUntil = now + 0.055
     switch msg.op {
+    case "type":
+      guard let app = keyboardApp, app.isActive, !app.isTerminated, msg.target == keyboardID else {
+        return "The active Mac app changed. Reopen the keyboard."
+      }
+      return KeyboardInput.send(msg, to: app)
+    case "seek": return playback.seek(msg, in: front)
     case "play": return mediaKey(16)
     case "previous": return mediaKey(20)
     case "next": return mediaKey(19)
@@ -185,6 +219,24 @@ final class Controls {
         pid: active.processIdentifier)
     default: return "Unknown control."
     }
+  }
+  private var keyboardApp: NSRunningApplication?
+  private var keyboardID = UUID().uuidString
+  func keyboardTarget() -> Fields {
+    guard permission, !locked else {
+      return ["error": "Check Mac permissions and unlock your Mac."]
+    }
+    guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier,
+      mediaApps.contains(id) || KeyboardInput.editors.contains(id)
+    else {
+      keyboardApp = nil
+      return ["error": "Open a text editor, browser or player on your Mac."]
+    }
+    if keyboardApp != app {
+      keyboardApp = app
+      keyboardID = UUID().uuidString
+    }
+    return ["target": keyboardID, "targetName": app.localizedName ?? "Mac"]
   }
   private var lastClick: (time: Double, point: CGPoint)?
   private var cachedDisplays = [CGRect]()

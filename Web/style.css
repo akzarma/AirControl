@@ -55,11 +55,13 @@ button {
     background-color 0.18s,
     opacity 0.18s;
 }
-button:focus-visible,
-input:focus-visible,
-#pad:focus-visible {
-  outline: 3px solid var(--blue);
+.usingKeys :is(button, input, a, #pad):focus-visible {
+  outline: 2px solid #fff;
   outline-offset: 2px;
+}
+#sheetTitle:focus,
+html:not(.usingKeys) :focus {
+  outline: none;
 }
 button:disabled {
   opacity: 0.38;
@@ -117,7 +119,6 @@ p {
 }
 header,
 .context,
-.volume,
 .transport,
 .dock {
   display: flex;
@@ -329,95 +330,6 @@ header .round svg {
 .mainKey svg {
   width: 53px;
   height: 51px;
-}
-.volume {
-  gap: 2px;
-  position: relative;
-  color: var(--dim);
-}
-.volume button svg {
-  width: 21px;
-  height: 21px;
-}
-#mute[aria-pressed="false"] svg {
-  width: 14px;
-}
-#fixed {
-  flex: 1;
-  color: var(--dim);
-  font-size: 15px;
-  text-align: center;
-  padding-right: 35px;
-}
-.slide {
-  position: relative;
-  height: 44px;
-  flex: 1;
-  display: flex;
-  align-items: center;
-}
-#volume {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 44px;
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-  touch-action: pan-y;
-  z-index: 1;
-}
-#volume::-webkit-slider-thumb {
-  appearance: none;
-  -webkit-appearance: none;
-  width: 4px;
-  height: 44px;
-  background: none;
-}
-#volume::-moz-range-thumb {
-  width: 0;
-  height: 44px;
-  background: none;
-  border: 0;
-}
-#volume::-moz-range-track {
-  background: transparent;
-}
-.rail {
-  width: 100%;
-  height: 7px;
-  border-radius: 20px;
-  background: #ffffff35;
-  overflow: hidden;
-  transition: transform 0.17s;
-}
-.rail span {
-  width: var(--level, 0%);
-  height: 100%;
-  background: #f3f3f8d6;
-  display: block;
-  border-radius: inherit;
-}
-.silent .rail span {
-  opacity: 0.48;
-}
-.slide:active .rail {
-  transform: scaleY(1.52);
-}
-#level {
-  position: absolute;
-  bottom: 41px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 14px;
-  color: white;
-  font-variant-numeric: tabular-nums;
-  opacity: 0;
-  transition: opacity 0.1s;
-}
-.slide:active ~ #level,
-.slide:focus-within ~ #level {
-  opacity: 1;
 }
 .dock {
   gap: 13px;
@@ -658,7 +570,7 @@ dialog::backdrop {
   gap: 10px;
   padding: 0 0 0 24px;
 }
-#sheetBody input {
+#sheetBody input[type="range"] {
   width: 100%;
   min-height: 44px;
   accent-color: #fff;
@@ -672,7 +584,7 @@ dialog::backdrop {
   background: #ffffff10;
   overflow: hidden;
 }
-.list button {
+.list :is(button, a) {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -685,7 +597,7 @@ dialog::backdrop {
   letter-spacing: -0.3px;
   overflow-wrap: anywhere;
 }
-.list button + button {
+.list :is(button, a) + :is(button, a) {
   border-top: 0.5px solid var(--hair);
 }
 .list svg {
@@ -864,7 +776,590 @@ dialog::backdrop {
   .panel {
     outline: 1px solid #fff8;
   }
-  .rail {
-    background: #777;
+}
+
+/* The touch target and its native switch have the same clipped hit area.
+   Pointer events still reach the trackpad and are sent on pointerup. */
+#pad {
+  clip-path: inset(0 round clamp(26px, 8vw, 39px));
+  isolation: isolate;
+}
+#pad #padPress {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(36);
+  margin: 0;
+  opacity: 0;
+  width: auto;
+  height: auto;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+  z-index: 1;
+}
+#pad.pressed {
+  background: #ffffff0e;
+  box-shadow: inset 0 3px 15px #0002;
+}
+#pad.pressed .hint {
+  transform: scale(0.94);
+}
+.hint {
+  transition:
+    opacity 0.18s,
+    transform 0.09s;
+}
+.lightHeader,
+.toggleRow,
+.levelBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.toggleRow {
+  background: #ffffff10;
+  padding: 12px 16px;
+  border-radius: 19px;
+  font-size: 16px;
+  min-height: 54px;
+  cursor: pointer;
+}
+#haptics {
+  accent-color: #34c759;
+  flex: none;
+}
+#haptics.fallback {
+  width: 24px;
+  height: 24px;
+}
+.lightHeader output {
+  font-size: 17px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.levelBar svg {
+  width: 23px;
+  height: 23px;
+  color: var(--dim);
+}
+#dimmer svg {
+  width: 16px;
+  height: 16px;
+}
+#sheetBody .levelBar input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+#sheetBody .levelNote {
+  font-size: 14px;
+}
+
+html,
+body,
+main,
+dialog {
+  touch-action: pan-x pan-y;
+}
+#keyboard {
+  margin-left: auto;
+}
+.context > div:first-child {
+  min-width: 0;
+  margin-right: 3px;
+}
+.context #keyboard svg {
+  width: 22px;
+}
+#subhead {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+#sheet.keyboardSheet {
+  bottom: var(--lift, 0px);
+  max-height: calc(var(--visibleHeight, 100dvh) - 8px);
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+.keyboardSheet #sheetBody {
+  gap: 10px;
+}
+.keyTarget {
+  color: var(--dim);
+  font-size: 15px;
+  letter-spacing: -0.3px;
+  margin: 0 4px 1px;
+  overflow-wrap: anywhere;
+}
+.compose {
+  position: relative;
+  background: #12121595;
+  border-radius: 22px;
+  box-shadow: inset 0 0 0 0.7px #ffffff30;
+  display: flex;
+  padding: 13px 54px 13px 16px;
+}
+.compose textarea {
+  width: 100%;
+  min-height: 66px;
+  height: 66px;
+  resize: none;
+  font: inherit;
+  font-size: 17px;
+  line-height: 22px;
+  outline: none;
+  background: none;
+  border: 0;
+  color: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+  touch-action: pan-y;
+  padding: 0;
+  overscroll-behavior: contain;
+}
+.compose textarea::placeholder {
+  color: var(--dim);
+}
+.compose:focus-within {
+  box-shadow: inset 0 0 0 1px #ffffff54;
+}
+#sendText {
+  position: absolute;
+  bottom: 5px;
+  right: 5px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #0a84ff 57%, transparent 60%);
+  width: 44px;
+  height: 44px;
+}
+#sendText svg {
+  width: 22px;
+}
+.keyStatus {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 17px;
+  min-height: 17px;
+  margin-inline: 4px;
+}
+.specialHeading {
+  font-weight: 600;
+  font-size: 18px;
+  letter-spacing: -0.4px;
+  margin: 3px 0 0 3px;
+}
+.specialKeys {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.specialKeys button {
+  font-size: 15px;
+  background: #ffffff16;
+  border-radius: 13px;
+  font-weight: 500;
+  letter-spacing: -0.2px;
+}
+.specialKeys button.symbolKey {
+  font-size: 21px;
+}
+@media (max-height: 540px) {
+  .keyboardSheet .sheetHead {
+    padding-block: 16px;
+  }
+  .keyboardSheet #sheetBody {
+    gap: 7px;
+  }
+}
+@media (max-width: 365px) {
+  .specialKeys button {
+    font-size: 14px;
+  }
+  .context #subhead {
+    font-size: 13px;
+  }
+}
+
+.tactile {
+  position: relative;
+  overflow: hidden;
+  clip-path: inset(0 round 22px);
+}
+.tactile input.stepTouch {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(4);
+  opacity: 0;
+  margin: 0;
+  touch-action: manipulation;
+}
+.levelBar {
+  gap: 2px;
+  margin-inline: -10px;
+}
+#seek,
+#sheetBody input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 44px;
+  background: linear-gradient(to right, #fff 0 var(--fill, 50%), #ffffff38 var(--fill, 50%) 100%) no-repeat
+    center / 100% 6px;
+  border-radius: 12px;
+  touch-action: pan-y;
+}
+#seek::-webkit-slider-thumb,
+#sheetBody input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 5px #0004;
+}
+.levels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px;
+}
+.levels button {
+  height: 53px;
+  padding: 0 16px;
+  border-radius: 26px;
+  background: #ffffff12;
+  box-shadow: inset 0 0.5px #ffffff14;
+  font-size: 15px;
+  letter-spacing: -0.28px;
+  font-weight: 540;
+  gap: 8px;
+}
+.levels button svg {
+  width: 22px;
+  height: 22px;
+  overflow: visible;
+}
+.levels #sound svg {
+  width: 25px;
+}
+.levels output {
+  color: var(--dim);
+  margin-left: auto;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.levels output:empty {
+  display: none;
+}
+.levelPanel {
+  display: grid;
+  gap: 8px;
+  padding: 6px 5px 12px;
+}
+.levelPanel #louder svg {
+  width: 27px;
+}
+.levelPanel #mute[aria-pressed="false"] svg {
+  width: 16px;
+}
+.levelBar.detent svg {
+  color: #fff;
+}
+.list a {
+  color: inherit;
+  text-decoration: none;
+  touch-action: manipulation;
+}
+.list a svg:last-child {
+  transform: none;
+}
+.list a:active {
+  background: #ffffff10;
+}
+#scrubber {
+  padding-inline: 8px;
+  margin-bottom: -9px;
+}
+#seek {
+  width: 100%;
+  display: block;
+  cursor: pointer;
+  background-size: 100% 5px;
+}
+#seek::-webkit-slider-thumb {
+  background: transparent;
+  width: 5px;
+  height: 24px;
+  box-shadow: none;
+}
+#seek:active {
+  background-size: 100% 9px;
+}
+#scrubber div {
+  margin-top: -8px;
+  display: flex;
+  justify-content: space-between;
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 520;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 405px), (orientation: landscape) {
+  .levels button {
+    padding: 0 12px;
+    gap: 6px;
+    font-size: 14px;
+  }
+  .levels output {
+    font-size: 13px;
+  }
+  .levels {
+    gap: 8px;
+  }
+}
+@media (max-width: 365px), (orientation: landscape) and (max-width: 835px) {
+  .levels button {
+    padding: 0 8px;
+    gap: 4px;
+    font-size: 13px;
+  }
+  .levels output {
+    display: none;
+  }
+}
+@media (max-height: 730px) {
+  .levels button {
+    height: 45px;
+  }
+}
+@media (max-height: 620px) {
+  #scrubber {
+    margin-block: -5px -8px;
+  }
+  #scrubber div {
+    font-size: 12px;
+  }
+}
+@media (orientation: landscape) and (max-height: 420px) {
+  .controls {
+    gap: 4px;
+  }
+  .levels output {
+    display: none;
+  }
+  #scrubber {
+    margin-block: -9px -5px;
+  }
+  .transport {
+    height: 48px;
+  }
+}
+.installGuide {
+  display: grid;
+  gap: 15px;
+}
+#sheetBody .installGuide ol {
+  gap: 8px;
+}
+.installGuide li b {
+  font-weight: 575;
+  color: white;
+}
+#sheetBody .installGuide p {
+  font-size: 14px;
+}
+#noInstall {
+  margin-top: -9px;
+  color: var(--dim);
+  font-size: 15px;
+}
+.demo {
+  position: relative;
+  overflow: hidden;
+  height: clamp(154px, 23dvh, 200px);
+  background: radial-gradient(ellipse at 40% 10%, #49566a, #1a1f27 85%);
+  border-radius: 23px;
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 0.5px 0 #ffffff24;
+  font-size: 14px;
+  letter-spacing: -0.25px;
+}
+.demoFrame {
+  position: absolute;
+  width: min(91%, 306px);
+  display: grid;
+  gap: 10px;
+  will-change: transform, opacity;
+  animation: tourFrame 10.5s ease-in-out infinite both;
+}
+.demoFrame img {
+  width: 52px;
+  border-radius: 13px;
+  box-shadow: 0 3px 9px #0004;
+}
+.safari {
+  justify-items: center;
+  gap: 7px;
+  animation-delay: -0.4s;
+}
+.address,
+.demoOption,
+.demoNav,
+.demoBrand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.address {
+  width: 100%;
+  border-radius: 25px;
+  background: #ffffff27;
+  padding: 11px 15px;
+  margin-top: 5px;
+  box-shadow: inset 0 0.75px #ffffff55;
+  position: relative;
+}
+.address svg {
+  width: 20px;
+  height: 20px;
+}
+.share,
+.add {
+  padding: 14px;
+  background: #36383df5;
+  border-radius: 24px;
+  box-shadow:
+    inset 0 0.7px #ffffff4f,
+    0 4px 15px #0003;
+}
+.share {
+  animation-delay: 3.1s;
+}
+.add {
+  animation-delay: 6.6s;
+  gap: 7px;
+}
+.demoBrand {
+  justify-content: start;
+  gap: 10px;
+  font-weight: 620;
+  padding-inline: 3px;
+}
+.demoBrand img {
+  width: 33px;
+  border-radius: 8px;
+}
+.demoOption {
+  border-radius: 14px;
+  background: #ffffff14;
+  padding: 11px;
+  position: relative;
+}
+.demoOption svg {
+  width: 19px;
+  height: 19px;
+}
+.demoNav {
+  font-size: 13px;
+}
+.demoNav span {
+  color: #d1d1d6;
+}
+.demoNav em {
+  font-style: normal;
+  color: white;
+  font-weight: 630;
+  background: #087bee;
+  padding: 5px 12px;
+  border-radius: 22px;
+  position: relative;
+}
+.demoSwitch {
+  display: block;
+  width: 30px;
+  background: #32d74b;
+  border-radius: 18px;
+  padding: 2px;
+}
+.demoSwitch:after {
+  display: block;
+  content: "";
+  height: 15px;
+  width: 15px;
+  background: white;
+  border-radius: 50%;
+  margin-left: auto;
+}
+.demoFrame i {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  margin-top: -14px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #ffffff60;
+  border: 1.8px solid white;
+  box-shadow:
+    0 0 0 6px #fff3,
+    0 1px 8px #0004;
+  animation: tourTap 10.5s ease-out infinite both;
+}
+.safari i {
+  animation-delay: -0.4s;
+}
+.share i {
+  right: 6px;
+  animation-delay: 3.1s;
+}
+.add i {
+  animation-delay: 6.6s;
+}
+@keyframes tourFrame {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  3.5%,
+  33% {
+    opacity: 1;
+    transform: none;
+  }
+  37%,
+  100% {
+    opacity: 0;
+    transform: translateY(-9px) scale(0.98);
+  }
+}
+@keyframes tourTap {
+  0%,
+  9% {
+    opacity: 0;
+    transform: translate(-20px, 20px) scale(1.2);
+  }
+  16%,
+  21% {
+    opacity: 1;
+    transform: none;
+  }
+  23% {
+    opacity: 1;
+    transform: scale(0.68);
+  }
+  30%,
+  100% {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .demoFrame:not(.share),
+  .demoFrame i {
+    display: none;
   }
 }

@@ -206,7 +206,7 @@ final class LocalServer {
       guard req[0] == "POST", path == "/control",
         h["origin"]?.lowercased() == "http://" + host,
         h["content-type"]?.lowercased() == "application/json",
-        let length = Int(h["content-length"] ?? ""), (1...3072).contains(length)
+        let length = Int(h["content-length"] ?? ""), (1...12288).contains(length)
       else {
         self.send(c, 403)
         return

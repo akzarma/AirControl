@@ -1,7 +1,45 @@
-import { PointerLink, trackpad } from "./trackpad.js";
+import { levels } from "./levels.js";
+import { installGuide } from "./install.js";
+import { timeline } from "./playback.js";
+import { composer } from "./keyboard.js";
+import { PointerLink, trackpad, clickFeedback } from "./trackpad.js";
 import { Channel } from "./transport.js";
 const $ = (id) => document.getElementById(id);
 const dialog = $("sheet");
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key === "Tab") document.documentElement.classList.add("usingKeys");
+  },
+  true,
+);
+document.addEventListener("pointerdown", () => document.documentElement.classList.remove("usingKeys"), true);
+
+// Keep two-finger gestures local to the trackpad. Ordinary text selection
+// and the system paste menu still work inside the composer.
+for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
+  document.addEventListener(type, (event) => event.preventDefault(), { passive: false });
+}
+document.addEventListener(
+  "touchmove",
+  (event) => {
+    if (event.touches.length > 1 && event.cancelable) event.preventDefault();
+  },
+  { passive: false },
+);
+function visibleKeyboard() {
+  const viewport = window.visualViewport;
+  const active = dialog.open && dialog.classList.contains("keyboardSheet") && viewport;
+  dialog.style.setProperty("--visibleHeight", active ? Math.round(viewport.height) + "px" : "100dvh");
+  dialog.style.setProperty(
+    "--lift",
+    active
+      ? Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop)) + "px"
+      : "0px",
+  );
+}
+window.visualViewport?.addEventListener("resize", visibleKeyboard);
+window.visualViewport?.addEventListener("scroll", visibleKeyboard);
 const pin = $("code");
 const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
 const label = /iPhone/.test(navigator.userAgent)
@@ -24,10 +62,17 @@ let toastTimer,
   heldTimer,
   heldKey,
   pendingLock,
-  dragging = false,
-  adjusting = 0,
   revision = 0,
   latest = 0;
+const tour = installGuide(
+  !standalone &&
+    ["iPhone", "iPad"].includes(label) &&
+    /Safari/.test(navigator.userAgent) &&
+    !/CriOS|EdgiOS|FxiOS|OPiOS/.test(navigator.userAgent),
+  () => view === "remote" && !dialog.open && !model.locked && !connecting && !heldKey,
+  () => show("install"),
+);
+const playhead = timeline(send);
 const link = new PointerLink((reason) => {
   if (view !== "remote" || document.hidden) return;
   resetPad();
@@ -44,7 +89,7 @@ const link = new PointerLink((reason) => {
   setTimeout(() => {
     if (view === "remote" && !document.hidden && !connecting && !link.socket) void connect();
   }, 1350);
-});
+}, tour.used);
 let arrows = false;
 function authorize() {
   if (view !== "remote" || arrows || dialog.open) return false;
@@ -67,7 +112,10 @@ function authorize() {
   }
   return true;
 }
-const resetPad = trackpad($("pad"), link, authorize, () => channel.speed, notice);
+const feedback = clickFeedback($("pad"), () => channel.haptics);
+const sound = levels("volume", send, feedback, tour.used);
+const light = levels("brightness", send, feedback, tour.used);
+const resetPad = trackpad($("pad"), link, authorize, () => channel.speed, notice, feedback);
 function setMode() {
   $("pad").hidden = arrows;
   document.querySelector(".wheelArea").hidden = !arrows;
@@ -80,7 +128,7 @@ function setMode() {
   $("subhead").textContent = arrows
     ? model.player || "Open a player on your Mac"
     : !model.permission
-      ? "Allow Accessibility on Mac"
+      ? "Check Mac permissions"
       : !model.pointer
         ? "Enable mouse control on Mac"
         : "Two fingers to scroll";
@@ -96,9 +144,6 @@ $("switch").onclick = () => {
   arrows = !arrows;
   setMode();
 };
-$("louder").onclick = () => {
-  if (Number.isInteger(model.volume)) void send("volume", { value: Math.min(model.volume + 6, 100) });
-};
 const page = (id) => {
   if (view !== id) {
     cancelHold();
@@ -106,6 +151,9 @@ const page = (id) => {
     $("notice").hidden = true;
   }
   if (id !== "remote") {
+    light.cancel();
+    sound.cancel();
+    playhead.clear();
     link.close();
     resetPad();
     arrows = false;
@@ -143,18 +191,33 @@ function lost(e) {
   page("offline");
   $("retry").textContent = "Try Again";
 }
-function drawVolume(v) {
-  $("volume").value = String(v);
-  $("volume").parentNode.style.setProperty("--level", v + "%");
-  $("level").textContent = v + "%";
+// Offer setup once per visit. A disabled trackpad still opens help on demand.
+let offeredSetup = false;
+function offerSetupOnce() {
+  if (offeredSetup) return false;
+  offeredSetup = true;
+  try {
+    if (sessionStorage.getItem("aircontrol.setup")) return false;
+    sessionStorage.setItem("aircontrol.setup", "shown");
+  } catch {}
+  return true;
 }
 function paint(s, seq) {
   if (seq < latest) return;
   latest = seq;
   const previous = model;
   model = s;
+  if (s.permission && !previous.permission) {
+    offeredSetup = false;
+    try {
+      sessionStorage.removeItem("aircontrol.setup");
+    } catch {}
+  }
   if (channel.trusted && channel.name !== s.name) channel.remember(s.name);
   setMode();
+  sound.update(s);
+  light.update(s);
+  playhead.update(s);
   if (s.pointer && s.permission && !s.locked && !document.hidden) link.open(channel);
   else {
     link.close();
@@ -162,26 +225,14 @@ function paint(s, seq) {
   }
   $("name").textContent = s.name;
   $("device").setAttribute("aria-label", "Connected to " + s.name + ". Device details.");
-  const hasVolume = Number.isInteger(s.volume);
-  $("fixed").hidden = hasVolume;
-  $("louder").hidden = !hasVolume;
-  $("level").hidden = !hasVolume;
-  $("volume").parentNode.hidden = !hasVolume;
-  $("mute").disabled = typeof s.muted !== "boolean";
-  $("mute").setAttribute("aria-label", s.muted ? "Unmute" : "Mute");
-  $("mute").setAttribute("aria-pressed", String(Boolean(s.muted)));
-  $("mute")
-    .querySelector("use")
-    .setAttribute("href", s.muted ? "#i-muted" : "#i-low");
-  $("mute").parentNode.classList.toggle("silent", !!s.muted);
-  if (hasVolume && !dragging && Date.now() > adjusting) drawVolume(s.volume);
-  $("awake").classList.toggle("on", s.awake > 0);
+  feedback.sync();
+  $("timer").classList.toggle("on", s.awake > 0);
   $("awakeLabel").textContent = s.awake > 0 ? Math.ceil(s.awake / 60) + " min left" : "Stay awake";
   const fresh = view !== "remote";
   page("remote");
   if (s.locked && (!previous.locked || fresh)) show("locked");
   else if (!s.locked && sheet === "locked" && dialog.open) dialog.close();
-  else if (!s.permission && fresh) show("permission");
+  else if (!s.permission && !s.locked && fresh && offerSetupOnce()) show("permission");
   else if (s.permission && !previous.permission && dialog.open && sheet === "permission") {
     dialog.close();
     notice("Controls enabled");
@@ -268,7 +319,7 @@ $("pairForm").onsubmit = async (e) => {
 $("retry").onclick = () => connect();
 
 const navOps = ["select", "up", "down", "left", "right", "back", "full", "space"];
-const free = ["mute", "volume", "awake", "forget", "state"];
+const free = ["mute", "volume", "brightness", "awake", "forget", "state"];
 async function send(op, extra = {}) {
   if (view !== "remote" || connecting) return;
   if (!free.includes(op)) {
@@ -305,7 +356,10 @@ async function send(op, extra = {}) {
       return pairing("Disconnected from your Mac.");
     }
     if (s.name) paint(s, seq);
+    if (!s.error && ["mute", "play", "previous", "next", "awake", "seek", "type", ...navOps].includes(op))
+      tour.used();
     if (s.error) {
+      if (op === "type" || op === "keyboardTarget") return s;
       cancelHold();
       notice(
         s.error === "confirm"
@@ -362,46 +416,11 @@ for (const el of document.querySelectorAll(".wheel button:not([data-op=select])"
     }
   });
 }
-let volumeTimer,
-  volumeBusy = false,
-  desired;
-async function sendVolume() {
-  clearTimeout(volumeTimer);
-  volumeTimer = null;
-  if (volumeBusy || desired === undefined) return;
-  if (view !== "remote" || document.hidden) {
-    desired = undefined;
-    return;
-  }
-  volumeBusy = true;
-  const target = desired;
-  desired = undefined;
-  await send("volume", { value: target });
-  volumeBusy = false;
-  if (desired !== undefined) volumeTimer = setTimeout(sendVolume, 75);
+function fillSlider(element) {
+  const fraction =
+    (Number(element.value) - Number(element.min)) / (Number(element.max) - Number(element.min));
+  element.style.setProperty("--fill", Math.round(fraction * 100) + "%");
 }
-$("volume").oninput = (e) => {
-  dragging = true;
-  desired = Number(e.target.value);
-  drawVolume(desired);
-  adjusting = Date.now() + 900;
-  if (!volumeTimer)
-    volumeTimer = setTimeout(() => {
-      volumeTimer = null;
-      void sendVolume();
-    }, 95);
-};
-$("volume").onchange = $("volume").onpointerup = () => {
-  dragging = false;
-  clearTimeout(volumeTimer);
-  volumeTimer = null;
-  void sendVolume();
-};
-$("volume").onpointercancel = () => {
-  dragging = false;
-  desired = undefined;
-};
-
 function button(text, attr, icon, arrow = false, danger = false) {
   const b = document.createElement("button");
   Object.assign(b.dataset, attr);
@@ -421,6 +440,13 @@ function button(text, attr, icon, arrow = false, danger = false) {
   return b;
 }
 function show(which) {
+  if (which === "keyboard") {
+    if (model.locked) return show("locked");
+    if (!model.permission) return show("permission");
+    if (!model.pointer) return show("pointer");
+  }
+  let editor;
+  dialog.classList.toggle("keyboardSheet", which === "keyboard");
   resetPad();
   cancelHold();
   $("notice").hidden = true;
@@ -463,20 +489,26 @@ function show(which) {
   const titles = {
     settings: "More controls",
     device: "Saved Mac",
-    pointer: "Enable mouse control",
+    pointer: "Enable mouse and keyboard",
+    keyboard: "Keyboard",
     tune: "Trackpad settings",
-    awake: "Stay awake",
+    awake: "Brightness",
+    sound: "Volume",
+    timer: "Stay awake",
     lock: "Lock this Mac?",
     forget: "Forget this Mac?",
     offlineForget: "Forget saved Mac?",
     help: "Connection help",
-    install: "Add to Home Screen",
+    install: "Use it like an app",
     permission: "Allow controls",
     guide: "Using the remote",
     locked: "Mac locked",
   };
   $("sheetTitle").textContent = titles[which];
   switch (which) {
+    case "keyboard":
+      editor = composer(box, send);
+      break;
     case "settings":
       list(
         row("Saved Mac", "device", "mac"),
@@ -488,6 +520,25 @@ function show(which) {
         row("Using the remote", "guide", "code"),
         row("Connection help", "help", "wifi"),
       );
+      {
+        const external = (label, icon, suffix) => {
+          const a = document.createElement("a");
+          a.href = "https://github.com/akzarma/AirControl" + suffix;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.innerHTML =
+            '<svg aria-hidden="true"><use href="#i-' +
+            icon +
+            '"/></svg>' +
+            label +
+            '<svg aria-hidden="true"><use href="#i-out"/></svg>';
+          return a;
+        };
+        list(
+          external("Star on GitHub", "star", ""),
+          external("Contribute to AirControl", "codework", "#contribute"),
+        );
+      }
       p(
         model.player
           ? "Active app · " + model.player
@@ -502,11 +553,17 @@ function show(which) {
         "Play and pause works like the media key on your Mac. Choose Send Space bar in More controls if a website ignores it.",
       );
       p("Use Arrows to navigate a player or browser. Hold to repeat. OK sends Return and Back sends Escape.");
+      p(
+        "Use the keyboard button to type or paste. Only Send inserts your draft. Special keys act immediately.",
+      );
+      p(
+        "A timeline appears when the active player exposes a seekable, advancing track. Drag and release to jump.",
+      );
       p("Full screen uses Control-Command-F. For fixed HDMI audio, use your TV remote.");
       break;
     case "pointer":
       p(
-        "Open AirControl on your Mac. In Saved Devices, turn on Mouse control for " +
+        "Open AirControl on your Mac. In Saved Devices, turn on Mouse and keyboard for " +
           (model.device || "this device") +
           ".",
       );
@@ -524,6 +581,7 @@ function show(which) {
       range.setAttribute("aria-label", "Tracking speed");
       const speedCaption = append("p", "");
       const update = () => {
+        fillSlider(range);
         speedCaption.textContent =
           Number(range.value).toFixed(2) + "×" + (range.value === "1" ? " · Default" : "");
       };
@@ -533,6 +591,21 @@ function show(which) {
         channel.speed = Number(range.value);
         channel.remember(model.name);
       };
+      const toggle = append("label", "Haptic feedback");
+      toggle.className = "toggleRow";
+      const toggleInput = document.createElement("input");
+      toggleInput.type = "checkbox";
+      toggleInput.setAttribute("switch", "");
+      toggleInput.id = "haptics";
+      if (!("switch" in toggleInput)) toggleInput.className = "fallback";
+      toggleInput.checked = channel.haptics;
+      toggleInput.onchange = () => {
+        channel.haptics = toggleInput.checked;
+        channel.remember(model.name);
+        feedback.sync();
+      };
+      toggle.append(toggleInput);
+      if (!feedback.supported) p("This browser can show a press but can’t provide physical feedback.");
       p(
         "Tap to click. Tap twice to double-click. Use two fingers to scroll or tap with both to right-click.",
       );
@@ -560,14 +633,23 @@ function show(which) {
       break;
     case "permission":
       p(
-        "On your Mac, open AirControl from the menu bar and click Enable. Turn on AirControl under Privacy & Security → Accessibility.",
+        "On your Mac, click Enable in AirControl. Check the AirControl switch in Privacy & Security → " +
+          (model.accessPane || "Accessibility") +
+          ".",
       );
       p(
-        "Mouse control, playback, navigation and lock need permission. Volume and Stay awake work independently.",
+        "Already on after an update? Open Help in the Mac app to locate the current copy. Remove the old permission entry and add that copy again.",
       );
+      p("Volume, brightness and Stay awake work without this permission.");
       primary("Got It", { dismiss: "yes" });
       break;
     case "awake":
+      light.mount(box);
+      break;
+    case "sound":
+      sound.mount(box);
+      break;
+    case "timer":
       p(
         model.awake
           ? "About " + Math.ceil(model.awake / 60) + " minutes left. Choose a new duration or end the timer."
@@ -613,12 +695,7 @@ function show(which) {
       primary("Cancel", { dismiss: "yes" });
       break;
     case "install":
-      steps(
-        "In Safari, tap Share. You may need to open the page menu first.",
-        "Choose Add to Home Screen, turn on Open as Web App and tap Add.",
-        "Open AirControl from your Home Screen. If asked, enter a fresh code from your Mac.",
-      );
-      p("Safari and the Home Screen app can save separate connections.");
+      tour.mount(box);
       break;
     case "help":
       steps(
@@ -633,9 +710,16 @@ function show(which) {
   }
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
-  $("close").focus({ preventScroll: true });
+  visibleKeyboard();
+  (editor || $("sheetTitle")).focus({ preventScroll: true });
 }
 dialog.addEventListener("close", () => {
+  if (dialog.open) return;
+  dialog.classList.remove("keyboardSheet");
+  if (sheet === "keyboard") $("sheetBody").replaceChildren();
+  visibleKeyboard();
+  if (["sound", "awake", "install"].includes(sheet)) $("sheetBody").replaceChildren();
+  tour.schedule();
   sheet = "";
   pendingLock = undefined;
 });
@@ -676,13 +760,17 @@ document.addEventListener("click", (e) => {
     pairing("Scan a fresh QR code or enter the code from your Mac.");
     return;
   }
+  if (d.special || b.id === "sendText") return;
   if (d.mouse) {
     dialog.close();
     if (arrows) {
       arrows = false;
       setMode();
     }
-    if (authorize() && !link.send(d.mouse)) notice("Try again.");
+    if (authorize()) {
+      if (link.send(d.mouse)) feedback.tick(d.mouse === "secondary");
+      else notice("Try again.");
+    }
     return;
   }
   if (d.show) return show(d.show);
@@ -699,21 +787,29 @@ async function poll() {
   if (document.hidden || polling || connecting) return;
   polling = true;
   try {
-    if (view === "remote" && !dragging && !heldKey) await send("state");
+    if (view === "remote" && !heldKey) await send("state");
     else if (view === "offline" && channel.trusted && !dialog.open) await connect();
   } finally {
     polling = false;
   }
 }
-setInterval(poll, 3500);
+function nextPoll() {
+  setTimeout(
+    async () => {
+      await poll();
+      nextPoll();
+    },
+    playhead.visible() ? 1150 : 2500,
+  );
+}
+nextPoll();
 function pause() {
+  light.cancel();
+  sound.cancel();
+  playhead.clear();
   link.close();
   resetPad();
   cancelHold();
-  desired = undefined;
-  dragging = false;
-  clearTimeout(volumeTimer);
-  volumeTimer = null;
   if (dialog.open && ["lock", "forget"].includes(sheet)) dialog.close();
 }
 document.addEventListener("visibilitychange", () => {

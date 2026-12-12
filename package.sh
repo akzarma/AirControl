@@ -6,9 +6,16 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 stage="$(mktemp -d "${TMPDIR:-/tmp}/AirControlDisk.XXXXXXXX")"
 export AIR_ARCHS="${AIR_ARCHS:-arm64 x86_64}"
-bash build.sh "$out"
+# Keep packaging separate from the user's locally signed, approved build.
+AIRCONTROL_DISTRIBUTION=1 bash build.sh "$stage/build"
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+  if ! codesign -dv --verbose=2 "$stage/build/AirControl.app" 2>&1 | grep '^Authority=Developer ID Application:' >/dev/null; then
+    echo "For distribution, use a Developer ID Application certificate." >&2
+    exit 1
+  fi
+fi
 mkdir -p "$stage/disk"
-ditto --noextattr --norsrc "$out/AirControl.app" "$stage/disk/AirControl.app"
+ditto --noextattr --norsrc "$stage/build/AirControl.app" "$stage/disk/AirControl.app"
 ln -s /Applications "$stage/disk/Applications"
 codesign --verify --strict --deep "$stage/disk/AirControl.app"
 hdiutil create -quiet -ov -fs HFS+ -format UDZO -volname AirControl -srcfolder "$stage/disk" "$stage/AirControl.dmg"
