@@ -52,6 +52,8 @@ Voice is an **experimental** option for macOS 15 or newer. It uses the [Wispr Fl
 
 Click a Mac text field. Tap the trackpad mic and allow access. Speak after **Listening…**, then tap Stop. **More → Voice typing** opens the editor silently. AirControl switches Flow’s microphone during dictation and restores the previous input when possible. Your Mac’s default input stays unchanged.
 
+**If you hear two falling notes**, dictation stopped unexpectedly or reached its two-minute limit. Check the text on your Mac, then tap the amber mic to try again. Stop and Close stay quiet. Supported phones also vibrate when Haptic feedback is on. If the phone suspends audio, AirControl asks the Mac to play its system alert when possible. Keep sound on to hear these alerts.
+
 **Edit in the voice sheet.** Select All and Return act in the current field. Return can send a message in a chat app. Clear All needs a second tap within four seconds in the same field. Paste Last Dictation sends [Flow’s default Control–Command–V shortcut](https://docs.wisprflow.ai/articles/7971211038-Fix-text-not-pasting-after-dictation). Let Flow finish first. This shortcut can cancel processing if used too early.
 
 **If you declined the microphone**, tap the large mic again. AirControl makes a fresh request on each attempt. If iOS remembers the denial, open the secure address in Safari, choose Page Menu → Website Settings → Microphone and choose Ask or Allow. [Apple’s site permission guide](https://support.apple.com/en-euro/guide/iphone/iphb01fc3c85/ios) covers these controls.
@@ -112,11 +114,12 @@ bash Tests/run.sh
 Tests cover the native timeline and text checks, plus a loopback simulator for pairing, saved settings, gestures, explicit Send, playback, the walkthrough, lock confirmation and reconnection. The remote tests use simulated actions. To check the audio path on macOS 15+, run the following with AirControl and Flow idle.
 
 ```sh
+bash Tests/voice.sh --interruptions
 VOICE_WEBKIT=1 bash Tests/voice.sh
 bash Tests/voice.sh
 ```
 
-These tests create a disposable virtual input, use a generated tone in WebKit and Chromium, and measure 20 arrivals in a second Mac process. They use a simulated Fn adapter and leave the physical microphone, system trust and your Flow account alone. A successful result covers the audio path on one Mac. Use **Test Wispr Flow** for actual dictation and a paired iPhone to measure your Wi-Fi experience.
+The interruption check simulates a silent stream, loss of input, connection errors and backgrounding without creating a virtual device. The two audio tests create a disposable virtual input, use a generated tone in WebKit and Chromium, and measure 20 arrivals in a second Mac process. They use a simulated Fn adapter and leave the physical microphone, system trust and your Flow account alone. A successful result covers the audio path on one Mac. Use **Test Wispr Flow** for actual dictation and a paired iPhone to measure your Wi-Fi experience.
 
 ## Contribute
 

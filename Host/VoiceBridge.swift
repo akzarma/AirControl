@@ -253,6 +253,7 @@ final class VoiceBridge {
   private var live = false, finishing = false, switching = false
   private var timer: Timer?
   var change: ((Bool) -> Void)?
+  var interruptionAlert: (() -> Void)?
   var active: Bool { owner != nil }
   var running: Bool { provider.running }
   var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -295,10 +296,14 @@ final class VoiceBridge {
     finishing = false
     timer = Timer.scheduledTimer(withTimeInterval: 0.20, repeats: true) { [weak self] _ in
       guard let self else { return }
-      if self.now - self.last > 1.25 || self.now - self.started > 120 || self.focusOK?() != true
+      let stalled = self.now - self.last > 1.25
+      if stalled || self.now - self.started > 120 || self.focusOK?() != true
         || !self.provider.running
       {
+        // A frozen phone may never get a chance to play its warning.
+        let warn = stalled && self.live && !self.finishing
         self.stop()
+        if warn { self.interruptionAlert?() }
       }
     }
     change?(true)
@@ -309,6 +314,12 @@ final class VoiceBridge {
       return ["error": "Voice stopped. Check the text field on your Mac."]
     }
     if msg.op == "voiceEnd" {
+      if live && msg.confirmation == "interrupted" {
+        // Only the owner of an active stream can request the fallback.
+        stop()
+        interruptionAlert?()
+        return ["ok": true]
+      }
       finishing = true
       // Let the final scheduled buffer reach the virtual input before Fn-up.
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in self?.disconnect(id) }

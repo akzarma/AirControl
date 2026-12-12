@@ -1,0 +1,235 @@
+"""Exercise live-session failures over the loopback bridge with silent fake audio."""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+root = Path(sys.argv[1]).resolve()
+# Neither the mic nor the chime uses a hardware device. Check the generated
+# wave in a private MediaStream and capture Mac alerts in the fixture's log.
+mock = """
+Object.defineProperty(navigator, "standalone", {value: true});
+window.buzz = [];
+window.notes = [];
+window.peak = 0;
+if (window.testVibration) Object.defineProperty(navigator, "vibrate", {
+  value: pattern => { buzz.push(pattern); return true; }
+});
+window.mockMic = MediaDevices.prototype.getUserMedia = async () => {
+  if (window.denied) throw new DOMException("Test denial", "NotAllowedError");
+  const ctx = new AudioContext();
+  const source = ctx.createConstantSource(), out = ctx.createMediaStreamDestination();
+  source.offset.value = 0;
+  source.connect(out);
+  source.start();
+  await ctx.resume();
+  window.track = out.stream.getAudioTracks()[0];
+  track.addEventListener("ended", () => ctx.close(), {once:true});
+  const stop = track.stop.bind(track);
+  track.stop = () => { stop(); if(ctx.state !== "closed") ctx.close(); };
+  return out.stream;
+};
+window.WebSocket = new Proxy(WebSocket, { construct(cls, args) {
+  const ws = new cls(...args);
+  if (args[0].endsWith("/voice")) window.socket = ws;
+  return ws;
+}});
+window.AudioWorkletNode = new Proxy(AudioWorkletNode, { construct(cls, args) {
+  window.worklet = new cls(...args);
+  return worklet;
+}});
+const interval = window.setInterval;
+window.setInterval = (callback, ms, ...args) =>
+  interval(() => { if (!window.frozen) callback(...args); }, ms);
+const start = OscillatorNode.prototype.start;
+OscillatorNode.prototype.start = function(when) {
+  notes.push([this.frequency.value, track.readyState]);
+  return start.call(this, when);
+};
+const connect = AudioNode.prototype.connect;
+AudioNode.prototype.connect = function(to, ...args) {
+  if (this instanceof GainNode && to === this.context.destination) {
+    const ctx = this.context;
+    const meter = ctx.createAnalyser();
+    connect.call(this,meter);
+    meter.connect(ctx.createMediaStreamDestination());
+    const buf = new Float32Array(2048);
+    const timer = setInterval(() => {
+      meter.getFloatTimeDomainData(buf);
+      window.peak = Math.max(window.peak,...buf);
+      if (ctx.state === "closed") clearInterval(timer);
+    }, 15);
+    return to;
+  }
+  return connect.call(this,to,...args);
+};
+window.background = hidden => {
+  Object.defineProperty(document, "hidden", {value: hidden, configurable: true});
+  document.dispatchEvent(new Event("visibilitychange"));
+};
+"""
+
+
+def check(browser, engine, folder, pin):
+    page = browser.new_page(
+        viewport={"width": 393, "height": 793},
+        is_mobile=True,
+        has_touch=True,
+        ignore_https_errors=True,
+    )
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.set_default_timeout(5500)
+    vibrate = engine == "chromium"
+    page.add_init_script("window.testVibration=" + json.dumps(vibrate) + ";\n" + mock)
+    page.goto("https://127.0.0.1:18429/?home=1")
+    assert page.evaluate(
+        "!!window.mockMic && navigator.mediaDevices.getUserMedia===mockMic"
+    )
+    page.fill("#code", pin)
+    page.tap("#connect")
+    expect(page.locator("#remote")).to_be_visible()
+    state = page.locator("#voiceState")
+    log = folder / "voice.log"
+
+    def start(selector="#talk"):
+        page.tap(selector)
+        expect(state).to_have_text("Listening…")
+        expect(page.locator(".voicePanel.interrupted")).to_have_count(0)
+
+    def stopped(count, extra_buzz=0):
+        expect(state).to_have_text("Dictation stopped", timeout=3000)
+        expect(state).to_have_attribute("aria-live", "assertive")
+        expect(page.locator("#talk")).to_have_attribute("aria-label", "Start dictation")
+        expect(page.locator("[data-edit=return]")).to_be_enabled()
+        for _ in range(30):
+            if page.evaluate("worklet.context.state === 'closed'"):
+                break
+            page.wait_for_timeout(50)
+        assert page.evaluate("worklet.context.state === 'closed'")
+        assert page.evaluate("notes") == [[880, "ended"], [554, "ended"]] * count
+        assert page.evaluate("buzz") == [[90, 65, 150]] * (
+            count + extra_buzz if vibrate else 0
+        )
+
+    page.evaluate("window.denied = true")
+    page.tap("#padMic")
+    expect(state).to_have_text("Tap to try again")
+    page.evaluate("window.denied = false")
+    start()
+    page.wait_for_timeout(1550)
+    expect(state).to_have_text("Listening…")
+    page.tap("#talk")
+    expect(state).to_have_text("Stopped")
+    start()
+    page.tap("#close")
+    page.wait_for_timeout(350)
+    assert page.evaluate(
+        "!buzz.length && !notes.length && track.readyState === 'ended'"
+    )
+    print(
+        engine,
+        "permission denial, silence, intentional Stop and dismissal stayed quiet",
+    )
+
+    start("#padMic")
+    page.evaluate("track.dispatchEvent(new Event('ended'));socket.close()")
+    stopped(1)
+    assert page.evaluate("peak") > 0.02, "no warning audio"
+    page.screenshot(path=folder / "interrupted.png")
+    start()
+    page.evaluate("socket.close()")
+    stopped(2)
+    start()
+    before = time.monotonic()
+    page.evaluate("worklet.port.onmessage=null")
+    while state.text_content() == "Listening…" and time.monotonic() - before < 2:
+        page.wait_for_timeout(25)
+    elapsed = time.monotonic() - before
+    print(engine, f"worklet stall detected in {elapsed:.2f}s")
+    assert elapsed < 1.5, (state.text_content(), errors, log.read_text())
+    stopped(3)
+    start()
+    (folder / "disconnected").touch()
+    stopped(4)
+    expect(page.locator("#micReady")).to_be_hidden()
+    (folder / "disconnected").unlink()
+    start()
+    page.evaluate("socket.onmessage=null")
+    stopped(5)
+    assert "Mac alert" not in log.read_text()
+    print(
+        engine,
+        "mic loss, simultaneous socket error, dropped connection, Mac reader and missed replies passed",
+    )
+
+    start()
+    page.evaluate("background(true)")
+    expect(page.locator("#sheet")).to_be_hidden()
+    page.wait_for_timeout(450)
+    page.evaluate("background(false)")
+    expect(page.locator("#notice")).to_have_text("Dictation stopped")
+    expect(page.locator("#notice")).to_be_visible()
+    page.wait_for_timeout(250)
+    assert log.read_text().count("Mac alert") == 1, log.read_text()
+    start("#padMic")
+    page.evaluate("worklet.context.suspend()")
+    stopped(5, extra_buzz=1)
+    page.wait_for_timeout(350)
+    assert log.read_text().count("Mac alert") == 2, log.read_text()
+    print(engine, "Mac fallback and return-to-app warning passed")
+
+    if os.environ.get("VOICE_FULL_LIMIT") and engine == "webkit":
+        start()
+        expect(state).to_have_text("Dictation stopped", timeout=121000)
+        expect(page.locator("#voiceDescription")).to_contain_text("Time limit")
+        stopped(6, extra_buzz=1)
+        print(engine, "automatic duration limit passed")
+
+    # No phone timer, no more frames, and no explicit end message.
+    start()
+    page.evaluate("window.frozen=true; worklet.port.onmessage=null")
+    page.wait_for_timeout(1850)
+    assert log.read_text().count("Mac alert") == 3, log.read_text()
+    page.tap("#close")
+    page.evaluate("window.frozen=false")
+    print(engine, "Mac watchdog released the frozen stream and signaled once")
+    assert not errors, errors
+    lines = log.read_text().splitlines()
+    assert lines.count("Pressed") == lines.count("Released"), lines
+    page.close()
+
+
+with sync_playwright() as pw:
+    for engine in ("webkit", "chromium"):
+        folder = root / engine
+        folder.mkdir()
+        (folder / "Site").symlink_to(root / "Site")
+        with (folder / "voice.log").open("w") as out:
+            host = subprocess.Popen([root / "Voice", folder], stdout=out, stderr=out)
+            try:
+                for _ in range(120):
+                    if (folder / "test.json").exists() or host.poll() is not None:
+                        break
+                    time.sleep(0.1)
+                cfg = json.loads((folder / "test.json").read_text())
+                local = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+                opts = (
+                    {"executable_path": local}
+                    if engine == "chromium" and Path(local).exists()
+                    else {}
+                )
+                browser = getattr(pw, engine).launch(**opts)
+                try:
+                    check(browser, engine, folder, cfg["pin"])
+                finally:
+                    browser.close()
+            finally:
+                (folder / "done").touch()
+                host.wait(timeout=5)
+print("PASS · interrupted voice and explicit stops")

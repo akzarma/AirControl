@@ -157,6 +157,7 @@ $("switch").onclick = () => {
 const page = (id) => {
   if (view !== id) {
     cancelHold();
+    interruptVoice();
     if (dialog.open) dialog.close();
     $("notice").hidden = true;
   }
@@ -467,7 +468,7 @@ function button(text, attr, icon, arrow = false, danger = false) {
 }
 let stopVoice;
 function show(which, direct = false) {
-  stopVoice?.();
+  const voiceInterrupted = stopVoice?.(dialog.open);
   stopVoice = undefined;
   if (which === "install" && isInstalled()) return;
   if (which === "keyboard" || which === "voice") {
@@ -536,6 +537,7 @@ function show(which, direct = false) {
     locked: "Mac locked",
   };
   $("sheetTitle").textContent = titles[which];
+  if (voiceInterrupted) p("Dictation stopped.");
   switch (which) {
     case "voice":
       stopVoice = microphone(box, model, channel, send, direct);
@@ -838,12 +840,19 @@ function nextPoll() {
   );
 }
 nextPoll();
+function interruptVoice() {
+  if (sheet !== "voice" || !$("talk")) return;
+  const interrupted = stopVoice?.(dialog.open);
+  stopVoice = undefined;
+  dialog.close();
+  if (!interrupted) return;
+  // The sheet has gone away. Keep a warning for the next visible frame.
+  const report = () => requestAnimationFrame(() => notice("Dictation stopped", 6000));
+  if (document.hidden) document.addEventListener("visibilitychange", report, { once: true });
+  else report();
+}
 function pause() {
-  if (sheet === "voice" && $("talk")) {
-    stopVoice?.();
-    stopVoice = undefined;
-    dialog.close();
-  }
+  interruptVoice();
   light.cancel();
   sound.cancel();
   playhead.clear();

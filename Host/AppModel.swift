@@ -1,3 +1,4 @@
+import AudioToolbox
 import Cocoa
 import CoreImage.CIFilterBuiltins
 import Network
@@ -95,6 +96,9 @@ final class AppModel: ObservableObject {
           let bridge = VoiceBridge(mic, provider: WisprFlow())
           mic.onFailure = { [weak bridge] in bridge?.stop() }
           bridge.change = { [weak self] value in self?.speaking = value }
+          bridge.interruptionAlert = {
+            AudioServicesPlayAlertSound(kSystemSoundID_UserPreferredAlert)
+          }
           self.voiceBridge = bridge
           self.voiceServer = endpoint
           self.publicCertificate = cert.certificate

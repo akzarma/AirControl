@@ -1,3 +1,4 @@
+import { silenceWarning, warnInterrupted } from "./voice-alert.js";
 import { voiceSetup } from "./voice-setup.js";
 
 const secure = location.protocol === "https:" && window.isSecureContext;
@@ -34,7 +35,9 @@ export function microphone(box, model, channel, send, direct = false) {
   const description = view.querySelector("#voiceDescription");
   const normal = "Tap to speak";
   const ready = "Click a text field on your Mac.";
-  function say(title, note) {
+  function say(title, note, interrupted = false) {
+    view.classList.toggle("interrupted", interrupted);
+    status.setAttribute("aria-live", interrupted ? "assertive" : "polite");
     status.textContent = title;
     description.textContent = note;
   }
@@ -126,22 +129,40 @@ export function microphone(box, model, channel, send, direct = false) {
     manual = true;
     say(normal, ready);
   };
-  function release(r) {
+  function release(r, interrupted = false) {
     clearTimeout(r.timeout);
     clearInterval(r.monitor);
     if (r.node) {
+      r.node.onprocessorerror = null;
       r.node.port.onmessage = null;
       r.node.disconnect();
     }
     r.input?.disconnect();
-    for (const track of r.stream?.getTracks() || []) track.stop();
-    if (r.context && r.context.state !== "closed") void r.context.close().catch(() => {});
+    for (const track of r.stream?.getTracks() || []) {
+      track.onended = null;
+      track.stop();
+    }
+    const context = r.context;
+    r.context = undefined;
+    if (interrupted) {
+      const played = warnInterrupted(context, channel.haptics);
+      // If the phone is suspended, request a system alert on this session's
+      // Mac before closing. A broken link must never prevent local cleanup.
+      try {
+        push(r, "voiceEnd", played ? {} : { confirmation: "interrupted" });
+      } catch {}
+      if (played) return; // The last note closes the context.
+    }
+    if (context && context.state !== "closed") void context.close().catch(() => {});
   }
   function reset(title = normal, note = ready) {
     const r = run;
+    // Only a session that reached Listening can be interrupted. Clear run
+    // before cleanup so simultaneous track and socket errors warn only once.
+    const interrupted = !!(r?.live && !r.finishing);
     run = undefined;
     if (r) {
-      release(r);
+      release(r, interrupted);
       r.socket?.close();
     }
     blockEdits(false);
@@ -149,7 +170,7 @@ export function microphone(box, model, channel, send, direct = false) {
     button.setAttribute("aria-label", "Start dictation");
     button.querySelector("use").setAttribute("href", "#i-mic");
     button.disabled = false;
-    say(title, note);
+    say(interrupted ? "Dictation stopped" : title, note, interrupted);
   }
   function push(r, op, extra) {
     if (r.socket?.readyState !== WebSocket.OPEN) return false;
@@ -172,6 +193,7 @@ export function microphone(box, model, channel, send, direct = false) {
   }
   async function begin() {
     if (busy || run || disposed || document.hidden || button.disabled) return;
+    silenceWarning();
     cancelClear();
     check.hidden = true;
     blockEdits(true);
@@ -195,8 +217,9 @@ export function microphone(box, model, channel, send, direct = false) {
             return;
           }
           r.stream = stream;
-          stream.getAudioTracks()[0].onended = () => {
-            if (run === r) reset("Microphone stopped", ready);
+          r.track = stream.getAudioTracks()[0];
+          r.track.onended = () => {
+            if (run === r) reset("Microphone stopped", "Mic disconnected. Tap to retry.");
           };
         });
       r.timeout = setTimeout(() => {
@@ -254,8 +277,11 @@ export function microphone(box, model, channel, send, direct = false) {
           return fail();
         }
         if (reply.error) {
-          reset("Voice stopped", reply.error);
-          if (reply.manualInput || reply.checkInput) {
+          reset(
+            "Voice stopped",
+            r.live && reply.checkInput ? "Flow stopped listening. Tap the mic to retry." : reply.error,
+          );
+          if (!r.live && (reply.manualInput || reply.checkInput)) {
             check.hidden = false;
             say(
               "Check Wispr Flow",
@@ -276,11 +302,19 @@ export function microphone(box, model, channel, send, direct = false) {
           r.accepted = true;
           r.input.connect(r.node);
           r.node.connect(ctx.destination);
+          r.lastAudio = performance.now();
           r.monitor = setInterval(() => {
-            if (r.waiting.length && performance.now() - r.waiting[0].at > 850) fail();
-            else if (r.since && performance.now() - r.since > 117000) finish();
-          }, 200);
+            if (run !== r || r.finishing) return;
+            const now = performance.now();
+            if (r.waiting.length && now - r.waiting[0].at > 850) return fail();
+            if (r.track.readyState === "ended" || now - r.lastAudio > 850)
+              return reset("Audio stopped", "Mic interrupted. Tap the mic to retry.");
+            if (r.live && now - r.since >= 117000)
+              reset("Time limit reached", "Time limit reached. Tap the mic to continue.");
+          }, 150);
         }
+        if (r.live && reply.listening === false)
+          return reset("Voice stopped", "Flow stopped listening. Tap the mic to retry.");
         if (reply.listening && !r.live) {
           clearTimeout(r.timeout);
           r.live = true;
@@ -292,11 +326,17 @@ export function microphone(box, model, channel, send, direct = false) {
       };
       r.node.port.onmessage = ({ data }) => {
         if (run !== r || r.finishing || !r.accepted) return;
-        if (document.hidden) return finish();
+        if (document.hidden) return reset("Voice stopped", "Keep AirControl open while speaking.");
         if (r.live) button.style.setProperty("--peak", Math.min(1, data.peak * 4).toFixed(2));
         if (r.waiting.length >= 6 || ws.bufferedAmount > 8000) return;
         const pcm = r.live ? new Uint8Array(data.pcm) : new Uint8Array(data.pcm.byteLength);
-        push(r, "voiceAudio", { audio: btoa(String.fromCharCode(...pcm)) });
+        // Silent PCM is valid. Watch delivery of frames, never speech level.
+        if (
+          push(r, "voiceAudio", { audio: btoa(String.fromCharCode(...pcm)) }) &&
+          !r.track.muted &&
+          ctx.state === "running"
+        )
+          r.lastAudio = performance.now();
       };
     } catch (error) {
       if (run !== r) return;
@@ -313,9 +353,12 @@ export function microphone(box, model, channel, send, direct = false) {
   button.onclick = () => (run ? finish() : void begin());
   // Start in the original trusted tap, before any network work or animation.
   if (direct && canDictate(model)) void begin();
-  return () => {
+  return (forced = false) => {
     disposed = true;
     cancelClear();
+    const interrupted = forced && (view.classList.contains("interrupted") || (run?.live && !run.finishing));
+    if (run && !forced) run.finishing = true;
     reset();
+    return interrupted;
   };
 }

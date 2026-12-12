@@ -1505,6 +1505,14 @@ dialog {
   box-shadow: 0 0 0 calc(8px + var(--peak) * 16px) #ff3b302b;
   transition: box-shadow 0.1s ease;
 }
+.voicePanel.interrupted #talk {
+  background: #ffb457;
+  color: #291900;
+  box-shadow: 0 0 0 9px #ffac3d20;
+}
+.voicePanel.interrupted #voiceState {
+  color: #ffbd69;
+}
 #voiceState {
   font-size: 22px;
   font-weight: 645;

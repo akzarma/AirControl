@@ -17,12 +17,34 @@ private final class FakePush: DictationProvider {
     fflush(stdout)
   }
 }
+#if INTERRUPTIONS
+  // Simulate the receiver disappearing without touching Core Audio.
+  private final class MemoryMic: MicrophoneSink {
+    let uid = "stub"
+    let disconnected: URL
+    init(_ folder: URL) { disconnected = folder.appendingPathComponent("disconnected") }
+    var receiving: Bool { !FileManager.default.fileExists(atPath: disconnected.path) }
+    func start() throws {}
+    func write(_ data: Data) -> Bool { true }
+    func stop() {}
+    func invalidate() {}
+  }
+#endif
+
 @main struct VoiceTest {
   static func main() throws {
     let folder = URL(fileURLWithPath: CommandLine.arguments[1])
-    let mic = try PhoneMicrophone()
+    #if INTERRUPTIONS
+      let mic = MemoryMic(folder)
+    #else
+      let mic = try PhoneMicrophone()
+    #endif
     let provider = FakePush()
     let bridge = VoiceBridge(mic, provider: provider)
+    bridge.interruptionAlert = {
+      print("Mac alert")
+      fflush(stdout)
+    }
     let session = try Pairing(folder: folder.appendingPathComponent("Fixture"))
     let identity = try VoiceIdentity(host: "aircontrol-test.local", folder: folder)
     try identity.certificate.write(to: folder.appendingPathComponent("fixture.cer"))
