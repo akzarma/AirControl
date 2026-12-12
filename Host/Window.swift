@@ -60,7 +60,8 @@ struct AirWindow: View {
       Button("Remove", role: .destructive) { model.forget(phone) }
     } message: { _ in
       Text(
-        "This disconnects the device and its linked Home Screen app. You can allow it again later.")
+        "This disconnects the device and its Home Screen app. Turn off automatic connections to require approval if it rejoins."
+      )
     }
     .alert("Couldn’t save changes", isPresented: $model.failure) { Button("OK") {} }
     .sheet(item: $editing) { phone in
@@ -105,7 +106,7 @@ struct AirWindow: View {
           "Keep AirControl running. Use your home network, with both devices on the same Wi-Fi or your Mac connected by Ethernet. Guest Wi-Fi can block nearby devices."
         )
         Text(
-          "Open the Mac’s address in Safari, tap your Mac and choose Allow here. You can also scan the QR with Camera to connect in one step."
+          "Tap this Mac in Nearby Macs. Turn off automatic connections to review new requests here. Scanning your QR also connects directly."
         )
         Text(
           "Choose Share → Add to Home Screen in Safari. Saved devices reconnect automatically. Tap the Mac name on your phone to see nearby AirControl Macs."
@@ -194,6 +195,21 @@ struct AirWindow: View {
         }.capsuleButton()
       }
       Spacer()
+      VStack(alignment: .leading, spacing: 3) {
+        Toggle(
+          "Auto-connect nearby devices",
+          isOn: Binding(
+            get: { model.automaticNearby }, set: { model.setAutomaticNearby($0) }
+          )
+        ).toggleStyle(.checkbox).font(.system(size: 13, weight: .medium))
+        Text(
+          model.automaticNearby
+            ? "Anyone on this network can control this Mac."
+            : "Approve new nearby devices on this Mac."
+        )
+        .font(.caption).foregroundStyle(.white.opacity(0.7))
+        .fixedSize(horizontal: false, vertical: true)
+      }.padding(.bottom, 12)
       HStack(spacing: 11) {
         Image(systemName: model.permission ? "checkmark.circle.fill" : "hand.raised.fill")
           .foregroundStyle(

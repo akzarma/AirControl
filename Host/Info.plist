@@ -4,8 +4,8 @@
 <key>CFBundleName</key><string>AirControl</string>
 <key>CFBundleDisplayName</key><string>AirControl</string>
 <key>CFBundleIdentifier</key><string>app.aircontrol.local.mac</string>
-<key>CFBundleVersion</key><string>8</string>
-<key>CFBundleShortVersionString</key><string>0.5.0</string>
+<key>CFBundleVersion</key><string>9</string>
+<key>CFBundleShortVersionString</key><string>0.6.0</string>
 <key>CFBundleExecutable</key><string>AirControl</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AirControl.icns</string>

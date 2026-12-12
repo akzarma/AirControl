@@ -7,6 +7,14 @@ import Foundation
     defer { try? FileManager.default.removeItem(at: root) }
     let firstMac = try! Pairing(folder: root)
     let secondMac = try! Pairing(folder: root.appendingPathComponent("Second"))
+    precondition(firstMac.automaticNearby)
+    try! firstMac.setAutomaticNearby(false)
+    let manual = try! Pairing(folder: root)
+    precondition(!manual.automaticNearby && manual.publicKey == firstMac.publicKey)
+    try! manual.setAutomaticNearby(true)
+    let automatic = try! Pairing(folder: root)
+    precondition(automatic.automaticNearby && automatic.publicKey == firstMac.publicKey)
+    print("PASS · Nearby connections default to automatic and the checkbox survives a restart")
     firstMac.computerName = "Living Room MacBook"
     secondMac.computerName = firstMac.computerName
     precondition(firstMac.serviceName.hasPrefix("Living Room MacBook · Air Control "))
@@ -89,7 +97,56 @@ import Foundation
     let moving = PlayingTrack(advanced, at: 21, previous: first)
     precondition(moving.state(at: 21.5)?["position"] as? Double == 2175.5)
     precondition(moving.state(at: 24) == nil)
-    precondition(PlayingTrack(advanced, at: 22, previous: moving).state(at: 22) == nil)
+    let repeated = PlayingTrack(advanced, at: 22, previous: moving)
+    precondition(repeated.state(at: 22)?["id"] as? String == moving.id)
+    let resumed = PlayingTrack(
+      MediaPosition(value: 2177, maximum: 5437, duration: 5437), at: 23, previous: repeated)
+    precondition(resumed.id == moving.id && resumed.rate == 1)
+    let stalled = PlayingTrack(advanced, at: 23, previous: repeated)
+    precondition(stalled.state(at: 23.6) == nil)
+    precondition(PlayingTrack(advanced, at: 24, previous: stalled).state(at: 24) == nil)
+    precondition(PlayingTrack(full, at: 22, previous: moving).state(at: 22) == nil)
+    let frozen = YouTubePlayer.position("0 Minutes 2 Seconds of 10 Minutes 34 Seconds")!
+    precondition(frozen.seconds == 2 && frozen.duration == 634)
+    precondition(
+      YouTubePlayer.position("1 Minute 1 Second of 1 Hour 3 Minutes 1 Second")?.duration == 3781)
+    precondition(YouTubePlayer.position("1:01 / 1:03:01")?.seconds == 61)
+    for bad in [
+      "Live", "2 of 10", "100%", "2:00 of 1:00", "1:65 / 3:00", "0:01 of 26:00:00",
+      "2 minutes of LIVE",
+    ] {
+      precondition(YouTubePlayer.position(bad) == nil)
+    }
+    for mode in ["paused-mode", "ended-mode", "unstarted-mode", "ad-showing", "ytp-live"] {
+      precondition(YouTubePlayer.motion(["playing-mode", mode]) == .stopped)
+    }
+    let buffering = YouTubePlayer.motion(["playing-mode", "buffering-mode"])
+    precondition(buffering == .buffering)
+    precondition(
+      PlayingTrack(frozen, at: 22, previous: nil, motion: buffering).state(at: 22) == nil)
+    precondition(
+      PlayingTrack(advanced, at: 22, previous: moving, motion: buffering).id == moving.id)
+    precondition(
+      PlayingTrack(advanced, at: 24, previous: moving, motion: buffering).state(at: 24) == nil)
+    let hidden = YouTubePlayer.motion(["playing-mode", "ytp-autohide", "ytp-livebadge-color"])
+    precondition(hidden == .hiddenControls && YouTubePlayer.motion([]) == .stopped)
+    var yt = PlayingTrack(frozen, at: 20, previous: nil, motion: .playing)
+    let videoID = yt.id
+    for time in 21...65 where time != 42 {
+      yt = PlayingTrack(frozen, at: Double(time), previous: yt, motion: hidden)
+      precondition(yt.state(at: Double(time))?["id"] as? String == videoID)
+      precondition(yt.state(at: Double(time))?["position"] as? Double == Double(time - 18))
+    }
+    precondition(yt.state(at: 68) == nil)
+    precondition(PlayingTrack(frozen, at: 66, previous: yt, motion: .stopped).state(at: 66) == nil)
+    let updated = YouTubePlayer.position("0 Minutes 50 Seconds of 10 Minutes 34 Seconds")!
+    let visible = PlayingTrack(updated, at: 66, previous: yt, motion: .playing)
+    precondition(visible.id == videoID && visible.state(at: 66)?["position"] as? Double == 50)
+    precondition(PlayingTrack(frozen, at: 69, previous: yt, motion: hidden).id != videoID)
+    precondition(PlayingTrack(full, at: 66, previous: yt, motion: .playing).id != videoID)
+    print(
+      "PASS · Chrome spoken time, auto-hidden controls, missed polls, pause, ad and stale video rejection"
+    )
     precondition(PlayingTrack(unit, at: 22, previous: moving).state(at: 22) == nil)
     precondition(moving.destination(120, target: moving.id, latest: advanced, now: 21.2) == 120)
     precondition(moving.destination(120, target: "changed", latest: advanced, now: 21.2) == nil)

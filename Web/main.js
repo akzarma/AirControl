@@ -366,7 +366,7 @@ async function connect(ticket, expectedKey, action) {
         declined: "Request closed. Tap your Mac to try again.",
         limit: "Remove an old device on your Mac first.",
         storage: "Couldn’t save this device on the Mac.",
-      }[result?.error] || (channel.trusted ? "Tap your Mac to request access again." : ""),
+      }[result?.error] || (channel.trusted ? "Tap your Mac to reconnect." : ""),
     );
   } catch (e) {
     if (generation === epoch) lost(e);
@@ -773,7 +773,7 @@ function show(which, direct = false) {
       steps(
         "Join the same private Wi-Fi as your Mac. Guest networks can block nearby devices.",
         "Open AirControl on the Mac. Choose Add Device if you already have a saved phone.",
-        "Scan with Camera, or tap your Mac and choose Allow on the Mac.",
+        "Scan with Camera or tap your Mac. If asked, choose Allow on the Mac.",
       );
       p("Allow Local Network access if asked. Saved devices reconnect automatically.");
       break;
@@ -943,7 +943,7 @@ async function installVoice(invite) {
     if (s.name) channel.remember(s.name);
     installPrepared = true;
   } catch {
-    next.textContent = "If prompted, tap your Mac and choose Allow there.";
+    next.textContent = "Tap your Mac to connect if asked.";
   }
   use.disabled = false;
   use.onclick = () => {

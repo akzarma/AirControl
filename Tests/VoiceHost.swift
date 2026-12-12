@@ -83,6 +83,11 @@ private final class FakePush: DictationProvider {
     }
     let _ = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
       #if MEMORY_MIC
+        let review = folder.appendingPathComponent("review")
+        if FileManager.default.fileExists(atPath: review.path) {
+          try! session.setAutomaticNearby(false)
+          try! FileManager.default.removeItem(at: review)
+        }
         if let request = session.request,
           FileManager.default.fileExists(atPath: folder.appendingPathComponent("allow").path)
         {

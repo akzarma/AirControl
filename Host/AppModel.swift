@@ -20,6 +20,7 @@ final class AppModel: ObservableObject {
   @Published var issue: String?
   @Published var qr: NSImage?
   @Published var request: JoinRequest?
+  @Published private(set) var automaticNearby: Bool
   @Published var phones: [Peer] = []
   @Published var active: Set<String> = []
   @Published var awake = 0
@@ -65,6 +66,7 @@ final class AppModel: ObservableObject {
     voiceStarting = false
     publicCertificate = nil
     server?.setupCertificate = nil
+    server?.voiceCertificateName = nil
     fingerprint = ""
     voiceStatus = ""
   }
@@ -110,6 +112,7 @@ final class AppModel: ObservableObject {
               self.voiceStatus = issue
             } else {
               UserDefaults.standard.set(true, forKey: "voiceEnabled")
+              self.server?.voiceCertificateName = cert.name
               self.voiceReady = true
               self.voiceStatus = "AirControl Mic (Virtual)"
               if self.setupOpen { self.voicePair() } else { self.refresh() }
@@ -182,6 +185,7 @@ final class AppModel: ObservableObject {
       for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
     support = root.appendingPathComponent("AirControl", isDirectory: true)
     session = try Pairing(folder: support)
+    automaticNearby = session.automaticNearby
     session.computerName = Host.current().localizedName ?? "Mac"
     guard let website = Bundle.main.resourceURL?.appendingPathComponent("Site") else {
       throw CocoaError(.fileNoSuchFile)
@@ -243,6 +247,10 @@ final class AppModel: ObservableObject {
   func devices() {
     picture = false
     session.close()
+  }
+  func setAutomaticNearby(_ value: Bool) {
+    do { try session.setAutomaticNearby(value) } catch { failure = true }
+    automaticNearby = session.automaticNearby
   }
   func decide(_ item: JoinRequest, allow: Bool) {
     do { try session.decide(item, allow: allow) } catch { failure = true }

@@ -14,8 +14,10 @@
 
 1. **On your Mac**, open [AirControl.dmg](https://github.com/akzarma/AirControl/releases/latest/download/AirControl.dmg), drag AirControl to Applications and open it. Look for the remote icon in the menu bar.
 2. **Allow controls** using Enable in the Mac window. macOS asks for Accessibility so AirControl can move the pointer, insert text and send media shortcuts. Allow Local Network access if asked.
-3. **On your iPhone**, join the same trusted Wi-Fi. For dictation, [enable Voice first](#voice-with-wispr-flow). Scan the Mac’s QR with Camera, or open its address in Safari, tap the Mac and choose **Allow** in AirControl on the Mac. Check that the addresses match before approving a new device.
+3. **On your iPhone**, join the same trusted Wi-Fi. For dictation, [enable Voice first](#voice-with-wispr-flow). Scan the QR with Camera or open the address in Safari and tap your Mac in **Nearby Macs**.
 4. **For one-tap access**, choose Share → Add to Home Screen in Safari. Turn on Open as Web App when offered. Saved devices reconnect automatically. There’s no PIN or inactivity deadline.
+
+> **Use a trusted network.** **Auto-connect nearby devices** is on by default. Anyone on your local network can control this Mac, including the mouse and keyboard. Uncheck it in the Mac window to review new nearby requests. This keeps saved devices connected. Remove any you no longer trust.
 
 > **First launch** · The preview is ad hoc signed and has no Apple notarization. macOS may block it. Check the download source and checksum. If you trust the app, follow [Apple’s first-open instructions](https://support.apple.com/en-us/102445) under System Settings → Privacy & Security → Open Anyway. You can also [build from source](#build-from-source).
 
@@ -27,7 +29,7 @@
 | Click, double-click or right-click | Tap once, twice or with two fingers. |
 | Scroll | Slide two fingers vertically or horizontally. |
 | Play or pause | Use the large center control. If a website ignores it, click the video and choose **… → Send Space bar**. |
-| Change tracks or seek | Use Previous and Next. When the foreground player exposes a writable, advancing timeline, drag the playhead and release to jump. The timeline disappears on pause. |
+| Change tracks or seek | Use Previous and Next. Keep the video in front. Tap the timeline or drag and release to jump. The timeline disappears on pause. |
 | Adjust volume | Swipe **Volume** left or right, or tap for the full slider. Tap the left speaker to mute or unmute. Fixed HDMI outputs need the TV remote. |
 | Adjust brightness | Swipe **Brightness** left or right, or tap for the full slider. The MacBook display takes priority when connected to a TV. Other monitors may need their own controls. |
 | Type or paste | Click a regular text field on the Mac. Open the keyboard next to Trackpad settings, type or paste, check the destination and tap the up arrow to send. Expand **Special keys** for Copy, Paste, Cut, Select All, Undo, Redo and navigation. These act immediately. |
@@ -49,6 +51,8 @@ Voice is an **experimental** option for macOS 15 or newer. It uses the [Wispr Fl
 1. On the Mac, open Wispr Flow with [Push to talk](https://docs.wisprflow.ai/articles/6409258247-starting-your-first-dictation) set to **Fn**. In AirControl, choose **Set Up Voice → Enable Voice**. If it’s already on, choose **Voice**.
 2. Scan once. If asked, download the certificate. In **Settings → Profile Downloaded → More Details**, match the entire SHA-256 with your Mac before installing. Under **General → About → Certificate Trust Settings**, trust only that certificate. [Apple explains this device-wide setting](https://support.apple.com/en-ie/102390). Stop if the fingerprint differs or Safari warns about the connection.
 3. Return to Safari and choose **Share → Add to Home Screen**. Keep **Open as Web App** on. The secure app can use your Safari approval even after the Mac restarts. An older HTTP icon can’t access the [microphone](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
+
+**Why trust a certificate?** Safari requires a secure connection for live microphone access. This Mac serves Voice locally over HTTPS. Each iPhone needs to trust its certificate once, until renewal. Installing the profile and enabling full trust are separate steps. If you already trust the matching certificate, tap **Check again** or **Open secure address**. Stop if Safari shows a certificate warning.
 
 Click a Mac text field. Tap the trackpad mic and allow access. Speak after **Listening…**, then tap Stop. **More → Voice typing** opens the editor silently. AirControl switches Flow’s microphone during dictation and restores the previous input when possible. Your Mac’s default input stays unchanged.
 
@@ -72,9 +76,9 @@ Tap the Mac name at the top of the remote to open **Nearby Macs**. Each Mac has 
 
 AirControl shows this Mac and others advertising AirControl on the same network. Choosing another Mac opens its local remote. A different address may open in Safari. The current Mac must be reachable to supply this list. If it’s offline, open the other Mac’s address directly or scan its QR.
 
-The Mac remembers up to 12 approved devices. Use **Saved Devices** to rename one, toggle mouse and keyboard access or remove it. A linked Safari and Home Screen pair shares one permission and one removal. To add another phone, select **Add Device**. New devices can control the mouse and keyboard, so only approve requests you started.
+The Mac remembers up to 12 approved devices. Use **Saved Devices** to rename one, toggle mouse and keyboard access or remove it. A linked Safari and Home Screen pair shares one permission and one removal. To add another phone, select **Add Device**. With automatic connections off, check the phone’s address before choosing **Allow** on the Mac. A QR scan still connects directly.
 
-Opening the same icon after sleep, a Wi-Fi drop or a Mac restart reconnects using the saved keys. The ten-second online indicator only shows recent activity. If you clear website data, reinstall, switch addresses or lose the stored key, tap the Mac and choose **Allow** once. The regular HTTP remote and secure Voice remote use separate storage. Use the same Bonjour hostname to survive local IP changes. A browser with storage disabled can only remember this visit.
+Opening the same icon after sleep, a Wi-Fi drop or a Mac restart reconnects using the saved keys. The ten-second online indicator only shows recent activity. If you clear website data, reinstall, switch addresses or lose the stored key, tap the Mac again. The regular HTTP remote and secure Voice remote use separate storage. Use the same Bonjour hostname to survive local IP changes. A browser with storage disabled can only remember this visit.
 
 Close the Mac window to keep AirControl in the menu bar. Right-click the icon to pause all access or quit.
 
@@ -86,7 +90,8 @@ After an ad hoc update, macOS can show the old copy as enabled while refusing th
 
 <p align="center"><img src="Docs/Playback.png" width="226" alt="An active playback timeline with elapsed and remaining time"> &nbsp; <img src="Docs/Keyboard.png" width="226" alt="A draft and the separate special keys"> &nbsp; <img src="Docs/HomeScreen.png" width="226" alt="Home Screen walkthrough in Safari"></p>
 
-- **Playback** depends on the foreground app. Live streams, hidden controls and some browser players have no usable timeline. Keep the player in front. AirControl checks for movement for a few seconds before showing a seek bar. Play and pause still use your Mac’s media key.
+- **YouTube in Chrome** keeps the timeline visible when the video controls fade. AirControl estimates progress at normal speed until Chrome updates its timer. If you opened the remote midway through a video or changed playback speed, move the pointer over the video to refresh the time. Select the video before seeking. Jumps use [YouTube’s shortcuts](https://support.google.com/youtube/answer/7631406?hl=en) and may land a few seconds from the target. The remote supports English spoken times and clock timestamps. Live streams, ads and some other players have no usable timeline.
+- **Other players** need a writable timeline that advances in the foreground. Allow a few seconds for detection. Play and pause still use your Mac’s media key.
 - **Typing** follows the active Mac window and focused element while the sheet is open. Most fields that expose macOS Accessibility information work. The draft stays on the phone until Send. Close the sheet to discard it. The limit is 4 KB of UTF-8 per send. Password fields and dialogs are excluded. Some fields accept only one line.
 - **Home Screen** launches use a monochrome logo, and versioned assets are cached in the background. Reload to pick up a Mac update. If iOS retains an old launch screen, add the updated address to the Home Screen again. The installation guide stays hidden in the installed app. A separate Safari data store may be unable to see that installation. The guide appears in iPhone or iPad Safari after seven successful actions and an idle pause. Choose **Do not show me again** to silence it for this site, or open it manually from **… → Add to Home Screen**. [Apple’s Safari walkthrough](https://support.apple.com/guide/iphone/iphea86e5236/ios) covers toolbar variations.
 
@@ -126,7 +131,7 @@ VOICE_WEBKIT=1 bash Tests/voice.sh
 bash Tests/voice.sh
 ```
 
-The connection check covers three host restarts, the secure Home Screen handoff, explicit removal and an interrupted approval. The interruption check simulates a silent stream, loss of input, connection errors and backgrounding without creating a virtual device. The two audio tests create a disposable virtual input, use a generated tone in WebKit and Chromium, and measure 20 arrivals in a second Mac process. They use a simulated Fn adapter and leave the physical microphone, system trust and your Flow account alone. A successful result covers the audio path on one Mac. Use **Test Wispr Flow** for actual dictation and a paired iPhone to measure your Wi-Fi experience.
+The connection check covers automatic and reviewed connections, three host restarts, Voice setup errors, the secure Home Screen handoff, explicit removal and an interrupted approval. The interruption check simulates a silent stream, loss of input, connection errors and backgrounding without creating a virtual device. The two audio tests create a disposable virtual input, use a generated tone in WebKit and Chromium, and measure 20 arrivals in a second Mac process. They use a simulated Fn adapter and leave the physical microphone, system trust and your Flow account alone. A successful result covers the audio path on one Mac. Use **Test Wispr Flow** for actual dictation and a paired iPhone to measure your Wi-Fi experience.
 
 ## Contribute
 

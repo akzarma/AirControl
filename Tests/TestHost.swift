@@ -7,6 +7,8 @@ import Foundation
     let folder = URL(fileURLWithPath: CommandLine.arguments[1])
     let web = URL(fileURLWithPath: CommandLine.arguments[2])
     let engine = try Pairing(folder: folder)
+    // Exercise opt-in approval here. Connections.py also tests the automatic default.
+    try engine.setAutomaticNearby(false)
     let test = LAN(ip: "127.0.0.1", mask: 0xff00_0000, interface: "lo0", host: "localhost")
     let server = try LocalServer(lan: test, port: 18427, web: web, engine: engine)
     engine.computerName = "Living Room Mac"

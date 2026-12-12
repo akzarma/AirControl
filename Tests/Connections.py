@@ -34,6 +34,45 @@ def serve(folder):
             server.wait(timeout=5)
 
 
+def voice_setup(context, engine):
+    # Only the trust probe is simulated. No certificate is added to the OS.
+    page = context.new_page()
+    base = "http://aircontrol-test.local:8427/"
+    secure = "https://aircontrol-test.local:8428/"
+    health = {"enabled": True, "download": True, "name": "AirControl Voice A1B2C3"}
+    requests = []
+
+    def respond(route):
+        url = route.request.url
+        requests.append(url)
+        if url == secure + "voice-ready":
+            route.abort("failed")
+        elif url == base + "voice-status":
+            route.fulfill(json=health)
+        elif url.startswith(base):
+            path = url[len(base):].split("?")[0]
+            route.fulfill(path=root / "Site" / (path or "index.html"))
+        else:
+            route.abort()
+
+    page.route("**/*", respond)
+    page.goto(base + "#voice." + "a" * 43 + "." + "b" * 32)
+    panel = page.locator("#voiceStart")
+    expect(panel.locator("a.primary")).to_be_visible()
+    panel.locator(".trustSteps button").tap()
+    expect(panel.locator("ol")).to_contain_text(health["name"])
+    expect(panel.get_by_text("Open secure address")).to_have_attribute("href", secure)
+    assert all("#" not in url for url in requests)
+    page.screenshot(path=root / (engine + "-trust.png"))
+    health.update(enabled=False, download=False)
+    panel.locator(".trustSteps button").tap()
+    expect(panel).to_contain_text("Enable Voice")
+    expect(panel.locator(".trustSteps a").first).to_be_hidden()
+    expect(panel.get_by_text("Open secure address")).to_be_hidden()
+    page.close()
+    print(engine, "untrusted Voice setup, direct HTTPS fallback and disabled Voice passed")
+
+
 def exercise(browser, engine):
     folder = root / engine
     folder.mkdir()
@@ -50,6 +89,7 @@ def exercise(browser, engine):
         "page",
         lambda page: page.on("pageerror", lambda error: errors.append(str(error))),
     )
+    voice_setup(context, engine)
     with serve(folder) as config:
         safari = context.new_page()
         safari.goto(site + "#install." + config["key"] + "." + config["ticket"])
@@ -92,6 +132,23 @@ def exercise(browser, engine):
         app.reload()
         expect(app.locator("#connect")).to_be_visible()
         expect(app.locator("#pair input")).to_have_count(0)
+
+        # Seeing the Mac is passive. Tapping it connects with no Mac prompt.
+        app.tap("#connect")
+        expect(app.locator("#remote")).to_be_visible()
+        expect(app.locator("#cancelJoin")).to_be_hidden()
+        app.reload()
+        expect(app.locator("#remote")).to_be_visible()
+        (folder / "review").touch()
+        app.wait_for_timeout(350)
+        assert not (folder / "review").exists()
+        app.reload()
+        expect(app.locator("#remote")).to_be_visible()
+        app.tap("#device")
+        app.tap('[data-show="forget"]')
+        app.tap('[data-op="forget"]')
+        expect(app.locator("#connect")).to_be_visible()
+        print(engine, "automatic Nearby join, saved device and opt-in review passed")
 
         # Simulate the PWA being torn down during approval, before it can
         # receive the response. Relaunching must use the very same key.

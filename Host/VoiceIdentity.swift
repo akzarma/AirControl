@@ -10,6 +10,12 @@ struct VoiceIdentity {
   let identity: SecIdentity
   let certificate: Data
   let expires: Date
+  var name: String {
+    guard let root = SecCertificateCreateWithData(nil, certificate as CFData),
+      let name = SecCertificateCopySubjectSummary(root)
+    else { return "AirControl Voice" }
+    return name as String
+  }
   var fingerprint: String {
     SHA256.hash(data: certificate).map { String(format: "%02X", $0) }.joined(separator: ":")
   }

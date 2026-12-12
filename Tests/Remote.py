@@ -479,12 +479,34 @@ def routine(pw, engine):
     visible("#seek")
     expect(page.locator("#seek")).to_have_attribute("max", "5437")
     capture("playing")
-    page.locator("#seek").press("ArrowRight")
-    page.wait_for_timeout(120)
-    assert "Simulated seek" in runtime.read_text()
+    seeker = page.locator("#seek")
+    seeks = runtime.read_text().count("Simulated seek")
+    rect = seeker.bounding_box()
+    y = rect["y"] + rect["height"] / 2
+    x = rect["x"]
+    w = rect["width"]
+    page.touchscreen.tap(x + w * 0.35, y)
+    page.wait_for_timeout(240)
+    assert runtime.read_text().count("Simulated seek") == seeks + 1
+    page.mouse.move(x + w * 0.1, y)
+    page.mouse.down()
+    page.mouse.move(x + w * 0.7, y, steps=6)
+    page.wait_for_timeout(1350)  # a state poll cannot reset the preview
+    assert abs(int(seeker.input_value()) - 5437 * 0.7) < 20
+    assert runtime.read_text().count("Simulated seek") == seeks + 1
+    page.mouse.up()
+    page.wait_for_timeout(240)
+    assert runtime.read_text().count("Simulated seek") == seeks + 2
+    seeker.press("ArrowRight")
+    page.wait_for_timeout(240)
+    assert runtime.read_text().count("Simulated seek") == seeks + 3
+    page.mouse.down()
     playing.rename(config / (engine + "-paused"))
     hidden("#seek")
-    print("Seek only during active playback passed")
+    page.mouse.up()
+    page.wait_for_timeout(180)
+    assert runtime.read_text().count("Simulated seek") == seeks + 3
+    print("Single seek on tap, drag and keyboard, cancelled on pause passed")
     click("#menu")
     assert (
         page.evaluate("getComputedStyle(document.getElementById('close')).outlineStyle")
@@ -637,11 +659,11 @@ with open(runtime, "w") as log:
             "full",
             "mute",
             "space",
-            "seek",
             "awake",
             "lock",
         ]:
             assert events.count("Simulated " + op) == 2, (op, events)
+        assert events.count("Simulated seek") == 6  # tap, drag, keyboard in each browser
         assert events.count("Simulated volume") == 8
         assert events.count("Simulated brightness") == 8
         for op in ["click", "secondary"]:

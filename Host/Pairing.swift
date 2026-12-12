@@ -18,6 +18,7 @@ struct Peer: Codable, Equatable, Identifiable {
 struct Approval: Codable {
   var key: Data
   var phones: [Peer]
+  var automaticNearby: Bool?
 }
 
 struct Invite {
@@ -68,6 +69,7 @@ final class Pairing {
   private let identity: Curve25519.KeyAgreement.PrivateKey
   private let salt = Data((0..<32).map { _ in UInt8.random(in: .min ... .max) })
   private(set) var phones: [Peer]
+  private(set) var automaticNearby = true
   private(set) var invite: Invite?
   var computerName = "Mac"
   // This label is scoped to our Bonjour service. Never pass a nil service
@@ -123,17 +125,31 @@ final class Pairing {
       let saved = try JSONDecoder().decode(Approval.self, from: Data(contentsOf: path))
       identity = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: saved.key)
       phones = saved.phones
+      automaticNearby = saved.automaticNearby ?? true
     } else {
       identity = Curve25519.KeyAgreement.PrivateKey()
       phones = []
       try commit([])
     }
   }
-  private func commit(_ list: [Peer]) throws {
-    let data = try JSONEncoder().encode(Approval(key: identity.rawRepresentation, phones: list))
+  private func commit(_ list: [Peer], automatic: Bool? = nil) throws {
+    let enabled = automatic ?? automaticNearby
+    let data = try JSONEncoder().encode(
+      Approval(key: identity.rawRepresentation, phones: list, automaticNearby: enabled))
     try data.write(to: path, options: [.atomic])
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
     phones = list
+    automaticNearby = enabled
+  }
+  // Only the Mac can change this policy. Existing devices keep their grants.
+  func setAutomaticNearby(_ enabled: Bool) throws {
+    guard enabled != automaticNearby else { return }
+    refreshRequest()
+    try commit(phones, automatic: enabled)
+    if enabled, let pending = request {
+      try decide(pending, allow: true)
+    }
+    change()
   }
   func begin() {
     guard available else { return }
@@ -293,6 +309,15 @@ final class Pairing {
       guard m.op == "join" else { return ["error": "declined"] }
       guard request == nil else { return ["error": "pending"] }
       guard phones.count < 12 else { return ["error": "limit"] }
+      // LocalServer validated the peer on this interface and subnet. A
+      // discovery advertisement, status poll or unknown command never enrolls.
+      if automaticNearby && !address.isEmpty {
+        do {
+          try commit(phones + [Peer(id: id, name: label, added: Date(), pointer: true)])
+        } catch { return ["error": "storage"] }
+        close()
+        return ["ok": true, "name": displayName]
+      }
       request = JoinRequest(id: id, name: label, address: address)
       requestSeen = now
       change()

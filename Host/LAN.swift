@@ -75,6 +75,7 @@ final class LocalServer {
   private let secure: Bool
   private var origin: String { secure ? "https://" : "http://" }
   var setupCertificate: Data?
+  var voiceCertificateName: String?
   private var clients: [ObjectIdentifier: NWConnection] = [:]
   private var alive = true
   private var discovery: NWBrowser?
@@ -297,6 +298,16 @@ final class LocalServer {
             return
           }
           self.send(c, 200, Data("ready".utf8), setupOrigin: source)
+        } else if path == "/voice-status", !self.secure {
+          // Diagnostics on the setup page still work if the phone can't yet
+          // establish TLS. The certificate itself needs an open setup panel.
+          self.send(
+            c, 200,
+            json([
+              "enabled": self.voiceCertificateName != nil,
+              "name": self.voiceCertificateName ?? "",
+              "download": self.setupCertificate != nil,
+            ]), "application/json")
         } else if path == "/aircontrol.cer", !self.secure, let cert = self.setupCertificate {
           self.send(c, 200, cert, "application/x-x509-ca-cert")
         } else if path == "/hello" {

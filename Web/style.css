@@ -1229,13 +1229,15 @@ dialog {
   background: #ffffff10;
 }
 #scrubber {
+  touch-action: none;
+  cursor: pointer;
   padding-inline: 8px;
   margin-bottom: -9px;
 }
 #seek {
+  pointer-events: none;
   width: 100%;
   display: block;
-  cursor: pointer;
   background-size: 100% 5px;
 }
 #seek::-webkit-slider-thumb {
@@ -1244,7 +1246,7 @@ dialog {
   height: 24px;
   box-shadow: none;
 }
-#seek:active {
+#scrubber:active #seek {
   background-size: 100% 9px;
 }
 #scrubber div {
@@ -1690,6 +1692,15 @@ dialog {
   padding-left: 25px;
   margin: 0 0 22px;
 }
+.trustSteps ol.installed,
+#sheetBody .trustSteps ol.installed {
+  list-style: none;
+  padding-left: 0;
+  text-align: center;
+}
+.trustSteps ol.installed li {
+  margin-top: 0;
+}
 .trustSteps li + li {
   margin-top: 14px;
 }
@@ -1703,7 +1714,7 @@ dialog {
   place-items: center;
   min-height: 44px;
 }
-.trustSteps a.tip {
+.trustSteps a.subtle {
   order: 1;
 }
 .trustSteps a.primary {
