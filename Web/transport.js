@@ -61,6 +61,7 @@ export class Channel {
     const host = h.key.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
     if ((expectedKey && host !== expectedKey) || (this.pin && host !== this.pin)) throw Error("changed");
     this.host = host;
+    this.ui = h.ui;
     const secret = x25519.getSharedSecret(this.privateKey, bytes(h.key));
     const context = join(utf("AirControl/v1"), bytes(h.key), this.key);
     const derive = (dir) => hkdf(sha256, secret, bytes(h.salt), join(context, utf(dir)), 32);

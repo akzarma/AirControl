@@ -38,6 +38,7 @@ struct Message: Decodable {
   var confirmation: String?
   var text: String?
   var special: String?
+  var audio: String?
   var target: String?
   var x: Int?
   var y: Int?
@@ -62,12 +63,16 @@ final class Pairing {
   private var purgeAt = 0.0
   private var buckets = [String: (start: Double, count: Int)]()
   private var derived = [String: (command: SymmetricKey, reply: SymmetricKey)]()
+  private var clears: [String: (code: String, target: String, until: Double)] = [:]
   private var locks: [String: (code: String, until: Double)] = [:]
   private(set) var lastSeen: [String: Double] = [:]
   var change: () -> Void = {}
   var available = true
   var state: () -> Fields = { [:] }
   var keyboardTarget: () -> Fields = { [:] }
+  var voice: (Message, UUID, String) -> Fields = { _, _, _ in ["error": "Voice is off on your Mac."]
+  }
+  var voiceEnded: (UUID) -> Void = { _ in }
   var perform: (Message) -> String? = { _ in "Not available." }
   var now: Double { ProcessInfo.processInfo.systemUptime }
   var publicKey: String { identity.publicKey.rawRepresentation.base64EncodedString() }
@@ -111,6 +116,7 @@ final class Pairing {
     guard let i = list.firstIndex(where: { $0.id == id }) else { return }
     let name = String(alias.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
     list[i].alias = name.isEmpty ? nil : name
+    clears[id] = nil
     list[i].pointer = pointer
     try commit(list)
     change()
@@ -119,22 +125,24 @@ final class Pairing {
     try commit(phones.filter { $0.id != id })
     derived[id] = nil
     buckets[id] = nil
+    clears[id] = nil
     locks[id] = nil
     lastSeen[id] = nil
     change()
   }
   func resetConnection() {
+    clears.removeAll()
     locks.removeAll()
     lastSeen.removeAll()
     close()
   }
-  func hello() -> Data {
-    json(["key": publicKey, "salt": salt.base64EncodedString(), "clock": now, "v": 1])
+  func hello(ui: String) -> Data {
+    json(["key": publicKey, "salt": salt.base64EncodedString(), "clock": now, "v": 1, "ui": ui])
   }
 
   // Every command and response has its own direction key, fresh nonce and
   // authenticated request nonce. A fresh salt at each launch separates epochs.
-  func handle(_ input: Data, stream: Bool = false) -> (Int, Data) {
+  func handle(_ input: Data, stream: Bool = false, voiceID: UUID? = nil) -> (Int, Data) {
     let tick = now
     guard available else { return (503, Data()) }
     do {
@@ -175,11 +183,23 @@ final class Pairing {
         tried = tried.filter { $0.value > tick }
         purgeAt = tick + 1
       }
-      guard msg.pointer == stream else { return (400, Data()) }
+      let audio = ["voiceStart", "voiceAudio", "voiceEnd"].contains(msg.op)
+      guard stream == (msg.pointer || audio), audio == (voiceID != nil) else {
+        return (400, Data())
+      }
       let skew = stream ? 0.45 : 6.0
       guard abs(tick - msg.t) <= skew, tried[raw + nonce] == nil else { return (409, Data()) }
       tried[raw + nonce] = tick + 2 * skew + 0.1
-      let reply = route(msg, wire.key)
+      let reply: Fields
+      if let voiceID {
+        guard let phone = phones.first(where: { $0.id == wire.key }), phone.pointer == true else {
+          return (403, Data())
+        }
+        lastSeen[wire.key] = now
+        reply = voice(msg, voiceID, wire.key)
+      } else {
+        reply = route(msg, wire.key)
+      }
       let sealed = try ChaChaPoly.seal(json(reply), using: keys.reply, authenticating: nonce)
       return (200, sealed.combined)
     } catch { return (400, Data()) }
@@ -210,6 +230,21 @@ final class Pairing {
         return ["error": "Enable mouse and keyboard for this iPhone on your Mac."]
       }
       if m.op == "keyboardTarget" { return keyboardTarget() }
+      let pending = clears.removeValue(forKey: id)
+      if m.special == "clearAll" {
+        let current = keyboardTarget()
+        guard m.text == nil, let target = m.target, target == current["target"] as? String,
+          current["editable"] as? Bool == true
+        else { return ["error": "Click the same text field on your Mac."] }
+        if m.confirmation == nil {
+          let code = UUID().uuidString
+          clears[id] = (code, target, now + 4)
+          return ["confirmation": code]
+        }
+        guard let pending, pending.code == m.confirmation, pending.target == target,
+          pending.until >= now
+        else { return ["error": "Clear canceled. Tap Clear All twice to try again."] }
+      }
       if let issue = perform(m) { return ["error": issue] }
       return ["ok": true]
     }

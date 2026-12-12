@@ -15,3 +15,7 @@ params.json
 __pycache__/
 .venv/
 .ruff_cache/
+VoiceIdentity.json
+*.crt
+*.cer
+*.pfx

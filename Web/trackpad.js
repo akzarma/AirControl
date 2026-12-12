@@ -13,7 +13,9 @@ export class PointerLink {
   open(channel) {
     if (this.socket || performance.now() < this.retryAt || document.hidden) return;
     this.channel = channel;
-    const ws = new WebSocket("ws://" + location.host + "/pointer");
+    const ws = new WebSocket(
+      (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/pointer",
+    );
     this.socket = ws;
     ws.binaryType = "arraybuffer";
     ws.onopen = () => {

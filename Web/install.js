@@ -85,12 +85,12 @@ export function installGuide(eligible, canShow, present) {
     demo.className = "installGuide";
     demo.innerHTML =
       '<div class="demo" aria-hidden="true">' +
-      '<div class="demoFrame safari"><img src="/icon-180.png" alt=""><b>AirControl</b>' +
+      '<div class="demoFrame safari"><img alt=""><b>AirControl</b>' +
       '<div class="address"><svg><use href="#i-mac"/></svg>AirControl<svg><use href="#i-share"/></svg><i></i></div></div>' +
-      '<div class="demoFrame share"><div class="demoBrand"><img src="/icon-180.png" alt="">AirControl</div>' +
+      '<div class="demoFrame share"><div class="demoBrand"><img alt="">AirControl</div>' +
       '<div class="demoOption">Add to Home Screen <svg><use href="#i-add"/></svg><i></i></div></div>' +
       '<div class="demoFrame add"><div class="demoNav"><span>Cancel</span><b>Home Screen</b><em>Add<i></i></em></div>' +
-      '<div class="demoBrand"><img src="/icon-180.png" alt="">AirControl</div><div class="demoOption">Open as Web App <span class="demoSwitch"></span></div></div>' +
+      '<div class="demoBrand"><img alt="">AirControl</div><div class="demoOption">Open as Web App <span class="demoSwitch"></span></div></div>' +
       "</div>" +
       "<ol><li>In Safari, tap <b>Share</b>. It may be under <b>More</b>.</li>" +
       "<li>Choose <b>Add to Home Screen</b>. Tap <b>View More</b> if needed.</li>" +
@@ -99,6 +99,8 @@ export function installGuide(eligible, canShow, present) {
       '<button class="primary" data-dismiss="yes">Got It</button>' +
       '<button id="noInstall" data-dismiss="yes">Do not show me again</button>';
     demo.querySelector("#noInstall").onclick = () => shown(true);
+    for (const img of demo.querySelectorAll("img"))
+      img.src = document.querySelector('link[rel="apple-touch-icon"]').href;
     box.append(demo);
   }
   return { used, schedule, mount };

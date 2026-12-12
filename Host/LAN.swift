@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Network
+import Security
 import SystemConfiguration
 
 struct LAN: Equatable {
@@ -56,7 +57,8 @@ struct LAN: Equatable {
 }
 
 private let mime = [
-  "/": "text/html; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
+  "/": "text/html; charset=utf-8", "/mic-worklet.js": "text/javascript; charset=utf-8",
+  "/app.js": "text/javascript; charset=utf-8",
   "/style.css": "text/css; charset=utf-8",
   "/icon-180.png": "image/png", "/icon-192.png": "image/png", "/icon-512.png": "image/png",
   "/app.webmanifest": "application/manifest+json", "/licenses.txt": "text/plain; charset=utf-8",
@@ -67,17 +69,40 @@ final class LocalServer {
   private let port: UInt16
   private let engine: Pairing
   private var files: [String: Data] = [:]
+  private let revision: String
+  private let styleHash: String
+  private let secure: Bool
+  private var origin: String { secure ? "https://" : "http://" }
+  var setupCertificate: Data?
   private var clients: [ObjectIdentifier: NWConnection] = [:]
   private var alive = true
   private var streams = [ObjectIdentifier: PointerStream]()
 
-  init(lan: LAN, port: UInt16, web: URL, engine: Pairing) throws {
+  init(lan: LAN, port: UInt16, web: URL, engine: Pairing, identity: SecIdentity? = nil) throws {
+    let spec = try String(contentsOf: web.appendingPathComponent("revision.txt"), encoding: .utf8)
+      .components(separatedBy: "\n")
+    guard spec.count == 2, spec[0].count == 24, spec[0].allSatisfy({ $0.isHexDigit }),
+      Data(base64Encoded: spec[1])?.count == 32
+    else { throw CocoaError(.fileReadCorruptFile) }
+    revision = spec[0]
+    styleHash = spec[1]
     self.lan = lan
     self.port = port
     self.engine = engine
     let tcp = NWProtocolTCP.Options()
     tcp.noDelay = true
-    let params = NWParameters(tls: nil, tcp: tcp)
+    secure = identity != nil
+    var tls: NWProtocolTLS.Options?
+    if let identity {
+      guard let local = sec_identity_create(identity) else {
+        throw URLError(.serverCertificateUntrusted)
+      }
+      let options = NWProtocolTLS.Options()
+      sec_protocol_options_set_local_identity(options.securityProtocolOptions, local)
+      sec_protocol_options_set_min_tls_protocol_version(options.securityProtocolOptions, .TLSv12)
+      tls = options
+    }
+    let params = NWParameters(tls: tls, tcp: tcp)
     guard let address = IPv4Address(lan.ip), let portNumber = NWEndpoint.Port(rawValue: port) else {
       throw URLError(.badURL)
     }
@@ -85,6 +110,10 @@ final class LocalServer {
     params.allowLocalEndpointReuse = true
     params.includePeerToPeer = false
     listener = try NWListener(using: params)
+    for name in try FileManager.default.contentsOfDirectory(atPath: web.path)
+    where name.hasPrefix("launch-") && name.hasSuffix(".png") {
+      files["/" + name] = try Data(contentsOf: web.appendingPathComponent(name))
+    }
     for path in mime.keys {
       let file = web.appendingPathComponent(path == "/" ? "index.html" : String(path.dropFirst()))
       files[path] = try Data(contentsOf: file)
@@ -178,8 +207,8 @@ final class LocalServer {
       }
       let path = req[1].components(separatedBy: "?")[0]
       if req[0] == "GET" {
-        if path == "/pointer" {
-          guard self.streams.count < 16, h["origin"]?.lowercased() == "http://" + host,
+        if path == "/pointer" || (self.secure && path == "/voice") {
+          guard self.streams.count < 16, h["origin"]?.lowercased() == self.origin + host,
             h["upgrade"]?.lowercased() == "websocket",
             h["connection"]?.lowercased().split(separator: ",").contains(where: {
               $0.trimmingCharacters(in: .whitespaces) == "upgrade"
@@ -191,20 +220,30 @@ final class LocalServer {
             self.send(c, 403)
             return
           }
-          let pipe = PointerStream(c, engine)
+          let pipe = PointerStream(c, engine, voice: path == "/voice")
           self.streams[ObjectIdentifier(c)] = pipe
           pipe.start(key)
+        } else if path == "/aircontrol.cer", !self.secure, let cert = self.setupCertificate {
+          self.send(c, 200, cert, "application/x-x509-ca-cert")
         } else if path == "/hello" {
-          self.send(c, 200, self.engine.hello(), "application/json")
-        } else if let page = self.files[path], let type = mime[path] {
-          self.send(c, 200, page, type)
+          self.send(c, 200, self.engine.hello(ui: self.revision), "application/json")
+        } else if let page = self.files[path] {
+          let type = mime[path] ?? "image/png"
+          // Only content-addressed static resources are immutable. Revalidate
+          // the page on every navigation so an update takes effect on reload.
+          let immutable = path != "/" && req[1] == path + "?v=" + self.revision
+          let policy = immutable ? "private, max-age=31536000, immutable" : "private, no-cache"
+          let tag = "\"" + self.revision + "\""
+          let unchanged = h["if-none-match"] == tag
+          self.send(
+            c, unchanged ? 304 : 200, unchanged ? Data() : page, type, cache: policy, tag: tag)
         } else {
           self.send(c, 404)
         }
         return
       }
       guard req[0] == "POST", path == "/control",
-        h["origin"]?.lowercased() == "http://" + host,
+        h["origin"]?.lowercased() == self.origin + host,
         h["content-type"]?.lowercased() == "application/json",
         let length = Int(h["content-length"] ?? ""), (1...12288).contains(length)
       else {
@@ -225,18 +264,23 @@ final class LocalServer {
     }
   }
   private func send(
-    _ c: NWConnection, _ code: Int, _ body: Data = Data(), _ type: String = "text/plain"
+    _ c: NWConnection, _ code: Int, _ body: Data = Data(), _ type: String = "text/plain",
+    cache: String = "no-store", tag: String? = nil
   ) {
-    let line = "\(code) \(code == 200 ? "OK" : "Error")"
-    let cache = type == "image/png" ? "private, max-age=86400" : "no-store"
-    let headers = [
-      "HTTP/1.1 " + line, "Content-Type: " + type, "Content-Length: \(body.count)",
+    let line = String(code) + " " + (code == 200 ? "OK" : code == 304 ? "Not Modified" : "Error")
+    let socket = secure ? "wss" : "ws"
+    let microphone = secure ? "(self)" : "()"
+    var headers = [
+      "HTTP/1.1 " + line, "Content-Type: " + type,
       "Connection: close", "Cache-Control: " + cache, "X-Content-Type-Options: nosniff",
       "Referrer-Policy: no-referrer", "X-Frame-Options: DENY",
       "Cross-Origin-Resource-Policy: same-origin",
-      "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' ws://\(lan.ip):\(port) ws://\(lan.host):\(port); manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-      "Permissions-Policy: camera=(), microphone=(), geolocation=()", "", "",
+      "Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'sha256-\(styleHash)'; img-src 'self'; connect-src 'self' \(socket)://\(lan.ip):\(port) \(socket)://\(lan.host):\(port); manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      "Permissions-Policy: camera=(), microphone=\(microphone), geolocation=()",
     ]
+    if let tag { headers.append("ETag: " + tag) }
+    if code != 304 { headers.append("Content-Length: \(body.count)") }
+    headers += ["", ""]
     c.send(
       content: Data(headers.joined(separator: "\r\n").utf8) + body,
       completion: .contentProcessed { _ in c.cancel() })

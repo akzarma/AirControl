@@ -3,6 +3,54 @@ import Foundation
 // Pure value tests. No calls to a user's player, screen, keyboard or clipboard.
 @main struct NativeChecks {
   static func main() {
+    var selected = "Built-in mic"
+    var choices = [
+      "Auto-detect (Default)", "Built-in mic", "AirControl Mic (Virtual) (Aggregate)", "USB",
+    ]
+    var attempts = [String]()
+    var routing = FlowInput {
+      choices.map { name in
+        FlowInput.Choice(
+          name: name, checked: selected == name, enabled: true,
+          choose: {
+            attempts.append(name)
+            selected = name
+            return true
+          })
+      }
+    }
+    precondition(routing.begin() == .switching && routing.ready())
+    precondition(routing.restore() && selected == "Built-in mic")
+    selected = choices[0]
+    precondition(routing.begin() == .switching && routing.ready())
+    choices[0] = "Auto-detect (New device)"
+    precondition(routing.restore() && selected == choices[0])
+    precondition(routing.begin() == .switching && routing.ready())
+    selected = "USB"
+    precondition(routing.restore() && selected == "USB")
+    selected = choices[2]
+    let previousCount = attempts.count
+    precondition(routing.begin() == .ready && routing.restore() && attempts.count == previousCount)
+    choices.remove(at: 2)
+    precondition(routing.begin() == .unavailable && attempts.count == previousCount)
+    var delayedDevice = "Local"
+    var nextChoice = ""
+    var slow = FlowInput {
+      ["Local", "AirControl Mic (Virtual)"].map { name in
+        FlowInput.Choice(
+          name: name, checked: name == delayedDevice, enabled: true,
+          choose: {
+            nextChoice = name
+            return true
+          })
+      }
+    }
+    precondition(slow.begin() == .switching && !slow.ready())
+    delayedDevice = nextChoice
+    precondition(slow.ready() && !slow.restore() && nextChoice == "Local")
+    delayedDevice = nextChoice
+    precondition(slow.restore() && slow.prior == nil)
+    print("PASS · Temporary Flow input, restore, manual override and missing device")
     let invalid = [
       "Volume", "Zoom", "Live seek", "Brightness", "Download progress", "Playback speed",
     ]
@@ -40,7 +88,13 @@ import Foundation
     precondition(!KeyboardInput.validText(String(repeating: "🪴", count: 1025)))
     precondition(!KeyboardInput.validText("test\u{1b}"))
     precondition(!KeyboardInput.validText(""))
-    precondition(KeyboardInput.keys.count == 12)
+    precondition(KeyboardInput.keys.count == 18)
+    precondition(
+      KeyboardInput.keys["copy"]?.code == 8 && KeyboardInput.keys["copy"]?.flags == .maskCommand)
+    precondition(
+      KeyboardInput.keys["paste"]?.code == 9 && KeyboardInput.keys["paste"]?.needsField == true)
+    precondition(KeyboardInput.keys["redo"]?.flags == [.maskCommand, .maskShift])
+    precondition(KeyboardInput.keys["command"] == nil)
     print("PASS · Only moving timelines, fresh playback targets, seek bounds and Unicode drafts.")
   }
 }

@@ -5,6 +5,7 @@ final class AirDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var item: NSStatusItem!
   var window: NSWindow!
   var model: AppModel!
+  private var termination: DispatchSourceSignal?
   func applicationDidFinishLaunching(_ notification: Notification) {
     do { model = try AppModel() } catch {
       let alert = NSAlert(error: error)
@@ -13,6 +14,12 @@ final class AirDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       NSApp.terminate(nil)
       return
     }
+    // Normal process termination should also release Fn and the audio device.
+    signal(SIGTERM, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    source.setEventHandler { NSApp.terminate(nil) }
+    source.resume()
+    termination = source
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     item.button?.target = self
     item.button?.action = #selector(statusClick)
@@ -40,7 +47,8 @@ final class AirDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     show()
   }
   func updateIcon() {
-    let name = model.paused ? "pause.circle" : "appletvremote.gen4.fill"
+    let name =
+      model.speaking ? "mic.fill" : model.paused ? "pause.circle" : "appletvremote.gen4.fill"
     if item.button?.image?.name() != name {
       item.button?.image =
         NSImage(systemSymbolName: name, accessibilityDescription: "AirControl")

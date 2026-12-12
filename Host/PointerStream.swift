@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Network
 
-// A deliberately small same-port WebSocket for one ordered pointer stream.
+// A deliberately small same-port WebSocket for ordered pointer or voice records.
 // The browser sends short, masked binary records. No extensions or fragmentation.
 final class PointerStream {
   private let connection: NWConnection
@@ -11,7 +11,12 @@ final class PointerStream {
   private var lastActivity: Double
   private var writes = 0
   private var closing = false
-  init(_ connection: NWConnection, _ engine: Pairing) {
+  private let voiceID: UUID?
+  deinit {
+    if let voiceID { engine.voiceEnded(voiceID) }
+  }
+  init(_ connection: NWConnection, _ engine: Pairing, voice: Bool = false) {
+    voiceID = voice ? UUID() : nil
     self.connection = connection
     self.engine = engine
     lastActivity = engine.now
@@ -72,7 +77,7 @@ final class PointerStream {
       if n == 126 && opcode == 0x82 {
         guard buffer.count - i >= 2 else { break }
         n = Int(buffer[i]) * 256 + Int(buffer[i + 1])
-        guard (126...1024).contains(n) else { return false }
+        guard (126...(voiceID == nil ? 1024 : 4096)).contains(n) else { return false }
         i += 2
       } else if n > 125 {
         return false
@@ -88,7 +93,7 @@ final class PointerStream {
       case 0x89: send(body, 0x8A)
       case 0x8A: break
       default:
-        let result = engine.handle(body, stream: true)
+        let result = engine.handle(body, stream: true, voiceID: voiceID)
         guard result.0 == 200 else { return false }
         lastActivity = engine.now
         send(result.1, 0x82)

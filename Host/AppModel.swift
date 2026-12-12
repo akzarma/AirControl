@@ -30,16 +30,179 @@ final class AppModel: ObservableObject {
   var stableAddress: String { (local?.host ?? "") + ":\(Self.port)" }
   var code: String? { ticketTime > 0 ? session.invite?.pin : nil }
   var accessURL: String { "http://" + stableAddress }
+  private let support: URL
+  private var voiceServer: LocalServer?
+  private var voiceBridge: VoiceBridge?
+  private var setupOpen = false
+  private var publicCertificate: Data?
+  @Published var voiceStatus = ""
+  @Published var fingerprint = ""
+  @Published var voiceReady = false
+  @Published var speaking = false
+  @Published var voiceStarting = false
+  @Published var secureQR: NSImage?
+  @Published var certQR: NSImage?
+  var voiceURL: String { "https://" + (local?.host ?? "") + ":8428" }
+  var certURL: String { accessURL + "/aircontrol.cer" }
+  var voiceWanted: Bool { UserDefaults.standard.bool(forKey: "voiceEnabled") }
+
+  func voiceSetup(_ show: Bool) {
+    setupOpen = show
+    server?.setupCertificate = show ? publicCertificate : nil
+    if !show {
+      session.close()
+      secureQR = nil
+    }
+  }
+  func voicePair() {
+    guard setupOpen, voiceReady else { return }
+    session.begin()
+    if let invite = session.invite {
+      secureQR = Self.qrCode(voiceURL + "/#v1." + session.advertisedKey + "." + invite.ticket)
+    }
+  }
+  private func closeVoice() {
+    voiceBridge?.stop()
+    voiceBridge = nil
+    voiceServer?.stop()
+    voiceServer = nil
+    voiceReady = false
+    voiceStarting = false
+    publicCertificate = nil
+    server?.setupCertificate = nil
+    secureQR = nil
+    certQR = nil
+    fingerprint = ""
+    voiceStatus = ""
+  }
+  func disableVoice() {
+    UserDefaults.standard.set(false, forKey: "voiceEnabled")
+    closeVoice()
+  }
+  func stopSpeaking() { voiceBridge?.stop() }
+  func enableVoice(renew: Bool = false) {
+    guard !voiceStarting, !voiceReady, let lan = local, running else { return }
+    guard #available(macOS 15.0, *) else {
+      voiceStatus = "Voice needs macOS 15 or later."
+      return
+    }
+    voiceStarting = true
+    voiceStatus = "Preparing the secure address…"
+    let folder = support
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let result = Result { try VoiceIdentity(host: lan.host, folder: folder, renew: renew) }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.voiceStarting, self.local == lan, self.running else { return }
+        do {
+          let cert = try result.get()
+          let endpoint = try LocalServer(
+            lan: lan, port: 8428, web: self.web, engine: self.session, identity: cert.identity)
+          let mic = try PhoneMicrophone()
+          let bridge = VoiceBridge(mic, provider: WisprFlow())
+          mic.onFailure = { [weak bridge] in bridge?.stop() }
+          bridge.change = { [weak self] value in self?.speaking = value }
+          self.voiceBridge = bridge
+          self.voiceServer = endpoint
+          self.publicCertificate = cert.certificate
+          self.fingerprint = cert.fingerprint
+          self.certQR = Self.qrCode(self.certURL)
+          self.server?.setupCertificate = self.setupOpen ? cert.certificate : nil
+          endpoint.start { [weak self, weak endpoint] issue in
+            guard let self, let endpoint, self.voiceServer === endpoint else { return }
+            self.voiceStarting = false
+            if let issue {
+              self.closeVoice()
+              self.voiceStatus = issue
+            } else {
+              UserDefaults.standard.set(true, forKey: "voiceEnabled")
+              self.voiceReady = true
+              self.voiceStatus = "AirControl Mic (Virtual)"
+            }
+          }
+        } catch {
+          self.closeVoice()
+          self.voiceStatus = error.localizedDescription
+        }
+      }
+    }
+  }
+  // This check can only be initiated from the local Mac setup sheet. Use the
+  // same reader check, Fn press/release and audio pacing as a paired phone.
+  @MainActor func testVoice(_ audio: Data, validate: @escaping () -> Bool) async throws -> String? {
+    guard voiceReady, let bridge = voiceBridge, audio.count % VoicePCM.byteCount == 0 else {
+      return "Enable Voice before testing."
+    }
+    let id = UUID()
+    let phone = "local-sample"
+    let answer = bridge.start(id: id, phone: phone) { [weak self] in
+      guard let self, self.permission, self.setupOpen else { return false }
+      return validate()
+    }
+    if let error = answer["error"] as? String { return error }
+    defer { bridge.disconnect(id) }
+    var offset = 0
+    var ready = false
+    var deadline = bridge.now
+    while offset < audio.count {
+      try Task.checkCancellation()
+      let packet =
+        ready
+        ? audio.subdata(in: offset..<(offset + VoicePCM.byteCount))
+        : Data(count: VoicePCM.byteCount)
+      let result = bridge.handle(
+        Message(t: bridge.now, op: "voiceAudio", audio: packet.base64EncodedString()), id: id,
+        phone: phone)
+      if let issue = result["error"] as? String { return issue }
+      if ready { offset += VoicePCM.byteCount }
+      ready = result["listening"] as? Bool == true
+      deadline = max(deadline + VoicePCM.duration, bridge.now)
+      let delay = deadline - bridge.now
+      if delay > 0 { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+    }
+    return nil
+  }
+  private func voice(_ message: Message, _ stream: UUID, _ phone: String) -> Fields {
+    guard let bridge = voiceBridge, voiceReady, running, !paused else {
+      return ["error": "Enable Voice on the Mac first."]
+    }
+    if message.op == "voiceStart" {
+      guard let check = controls.voiceFocus(message.target) else {
+        return ["error": "Click a normal text field on your Mac, then tap the mic again."]
+      }
+      return bridge.start(id: stream, phone: phone, manual: message.confirmation == "manualInput") {
+        [weak self] in
+        guard let self,
+          self.session.phones.contains(where: { $0.id == phone && $0.pointer == true })
+        else { return false }
+        return check()
+      }
+    }
+    return bridge.handle(message, id: stream, phone: phone)
+  }
+
   private let web: URL
   init() throws {
     let root = try FileManager.default.url(
       for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-    session = try Pairing(folder: root.appendingPathComponent("AirControl", isDirectory: true))
+    support = root.appendingPathComponent("AirControl", isDirectory: true)
+    session = try Pairing(folder: support)
     guard let website = Bundle.main.resourceURL?.appendingPathComponent("Site") else {
       throw CocoaError(.fileNoSuchFile)
     }
     web = website
-    session.state = { [weak self] in self?.controls.state() ?? [:] }
+    session.state = { [weak self] in
+      guard let self else { return [:] }
+      var result = self.controls.state()
+      result["voiceEnabled"] = self.voiceReady
+      if self.voiceReady, let bridge = self.voiceBridge {
+        result["flowRunning"] = bridge.running
+      }
+      return result
+    }
+    session.voice = { [weak self] message, stream, phone in
+      self?.voice(message, stream, phone) ?? ["error": "Voice off"]
+    }
+    session.voiceEnded = { [weak self] stream in self?.voiceBridge?.disconnect(stream) }
     session.keyboardTarget = { [weak self] in self?.controls.keyboardTarget() ?? [:] }
     session.perform = { [weak self] m in self?.controls.run(m) }
     session.change = { [weak self] in self?.refresh() }
@@ -59,6 +222,7 @@ final class AppModel: ObservableObject {
   }
   func stop() {
     timer?.invalidate()
+    closeVoice()
     server?.stop()
     controls.endAwake()
   }
@@ -105,6 +269,7 @@ final class AppModel: ObservableObject {
   func network(force: Bool = false) {
     let lan = paused ? nil : LAN.current()
     if !force && local == lan && (server != nil || paused || issue != nil) { return }
+    closeVoice()
     server?.stop()
     server = nil
     running = false
@@ -125,6 +290,7 @@ final class AppModel: ObservableObject {
         self.running = problem == nil
         self.issue = problem
         self.session.available = self.running
+        if self.running && self.voiceWanted { self.enableVoice() }
         if self.running && self.picture && self.opened { self.newInvite() } else { self.refresh() }
       }
     } catch { issue = error.localizedDescription }
@@ -141,6 +307,7 @@ final class AppModel: ObservableObject {
     if active != online { active = online }
     let left = session.invite?.remaining ?? 0
     if ticketTime != left { ticketTime = left }
+    if left == 0 && secureQR != nil { secureQR = nil }
     if let invite = session.invite, left > 0 {
       if invite.ticket != imageTicket {
         imageTicket = invite.ticket

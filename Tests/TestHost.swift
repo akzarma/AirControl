@@ -34,7 +34,12 @@ import Foundation
       }
       return f
     }
-    engine.keyboardTarget = { ["target": "test-app", "targetName": "Safari"] }
+    engine.keyboardTarget = {
+      if FileManager.default.fileExists(atPath: folder.appendingPathComponent("inactive").path) {
+        return ["error": "Click a regular text field.", "targetName": "Pages"]
+      }
+      return ["target": "test-app", "targetName": "Safari", "editable": true]
+    }
     engine.perform = { req in
       switch req.op {
       case "type":

@@ -1,3 +1,5 @@
+import { microphone } from "./voice.js";
+import { isInstalled, watchInstallation, ready, warmAssets, sizeStandalone } from "./startup.js";
 import { levels } from "./levels.js";
 import { installGuide } from "./install.js";
 import { timeline } from "./playback.js";
@@ -41,7 +43,6 @@ function visibleKeyboard() {
 window.visualViewport?.addEventListener("resize", visibleKeyboard);
 window.visualViewport?.addEventListener("scroll", visibleKeyboard);
 const pin = $("code");
-const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
 const label = /iPhone/.test(navigator.userAgent)
   ? "iPhone"
   : /iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
@@ -65,11 +66,11 @@ let toastTimer,
   revision = 0,
   latest = 0;
 const tour = installGuide(
-  !standalone &&
+  !isInstalled() &&
     ["iPhone", "iPad"].includes(label) &&
     /Safari/.test(navigator.userAgent) &&
     !/CriOS|EdgiOS|FxiOS|OPiOS/.test(navigator.userAgent),
-  () => view === "remote" && !dialog.open && !model.locked && !connecting && !heldKey,
+  () => !isInstalled() && view === "remote" && !dialog.open && !model.locked && !connecting && !heldKey,
   () => show("install"),
 );
 const playhead = timeline(send);
@@ -159,8 +160,10 @@ const page = (id) => {
     arrows = false;
   }
   view = id;
+  document.documentElement.classList.add("remoteReady");
+  document.querySelector('meta[name="theme-color"]').content = "#1c1d20";
   for (const v of ["loading", "remote", "pair", "offline"]) $(v).hidden = v !== id;
-  for (const el of document.querySelectorAll('.tip[data-show="install"]')) el.hidden = standalone;
+  for (const el of document.querySelectorAll('.tip[data-show="install"]')) el.hidden = isInstalled();
 };
 function notice(text, duration = 2400) {
   clearTimeout(toastTimer);
@@ -247,6 +250,7 @@ async function connect(ticket, expectedKey) {
     link.close();
     resetPad();
     await channel.open(expectedKey);
+    warmAssets(channel.ui);
     if (generation !== epoch) return;
     if (channel.trusted) {
       const seq = ++revision;
@@ -356,7 +360,11 @@ async function send(op, extra = {}) {
       return pairing("Disconnected from your Mac.");
     }
     if (s.name) paint(s, seq);
-    if (!s.error && ["mute", "play", "previous", "next", "awake", "seek", "type", ...navOps].includes(op))
+    if (
+      !s.error &&
+      !s.confirmation &&
+      ["mute", "play", "previous", "next", "awake", "seek", "type", ...navOps].includes(op)
+    )
       tour.used();
     if (s.error) {
       if (op === "type" || op === "keyboardTarget") return s;
@@ -439,8 +447,12 @@ function button(text, attr, icon, arrow = false, danger = false) {
   if (danger) b.className = "danger";
   return b;
 }
+let stopVoice;
 function show(which) {
-  if (which === "keyboard") {
+  stopVoice?.();
+  stopVoice = undefined;
+  if (which === "install" && isInstalled()) return;
+  if (which === "keyboard" || which === "voice") {
     if (model.locked) return show("locked");
     if (!model.permission) return show("permission");
     if (!model.pointer) return show("pointer");
@@ -491,6 +503,7 @@ function show(which) {
     device: "Saved Mac",
     pointer: "Enable mouse and keyboard",
     keyboard: "Keyboard",
+    voice: "Voice typing",
     tune: "Trackpad settings",
     awake: "Brightness",
     sound: "Volume",
@@ -506,6 +519,9 @@ function show(which) {
   };
   $("sheetTitle").textContent = titles[which];
   switch (which) {
+    case "voice":
+      stopVoice = microphone(box, model, channel, send);
+      break;
     case "keyboard":
       editor = composer(box, send);
       break;
@@ -516,7 +532,7 @@ function show(which) {
         button("Send Space bar", { op: "space" }, "play"),
       );
       list(
-        ...(!standalone ? [row("Add to Home Screen", "install", "share")] : []),
+        ...(!isInstalled() ? [row("Add to Home Screen", "install", "share")] : []),
         row("Using the remote", "guide", "code"),
         row("Connection help", "help", "wifi"),
       );
@@ -716,7 +732,9 @@ function show(which) {
 dialog.addEventListener("close", () => {
   if (dialog.open) return;
   dialog.classList.remove("keyboardSheet");
-  if (sheet === "keyboard") $("sheetBody").replaceChildren();
+  stopVoice?.();
+  stopVoice = undefined;
+  if (sheet === "keyboard" || sheet === "voice") $("sheetBody").replaceChildren();
   visibleKeyboard();
   if (["sound", "awake", "install"].includes(sheet)) $("sheetBody").replaceChildren();
   tour.schedule();
@@ -804,6 +822,11 @@ function nextPoll() {
 }
 nextPoll();
 function pause() {
+  if (sheet === "voice") {
+    stopVoice?.();
+    stopVoice = undefined;
+    dialog.close();
+  }
   light.cancel();
   sound.cancel();
   playhead.clear();
@@ -826,4 +849,13 @@ window.addEventListener("pageshow", (e) => {
 window.addEventListener("hashchange", () => {
   if (location.hash.startsWith("#v1.")) location.reload();
 });
-void connect(qr?.[2], qr?.[1]);
+watchInstallation(() => {
+  if (dialog.open && sheet === "install") dialog.close();
+  for (const node of document.querySelectorAll('[data-show="install"]')) node.hidden = true;
+});
+ready().then((ok) => {
+  if (ok) {
+    sizeStandalone();
+    void connect(qr?.[2], qr?.[1]);
+  }
+});

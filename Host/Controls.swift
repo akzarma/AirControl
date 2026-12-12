@@ -192,10 +192,16 @@ final class Controls {
     busyUntil = now + 0.055
     switch msg.op {
     case "type":
-      guard let app = keyboardApp, app.isActive, !app.isTerminated, msg.target == keyboardID else {
-        return "The active Mac app changed. Reopen the keyboard."
+      guard let destination = keyboardFocus, msg.target == keyboardID else {
+        return KeyboardInput.changed
       }
-      return KeyboardInput.send(msg, to: app)
+      if msg.special == "pasteLast" && msg.text == nil {
+        guard destination.editable, voiceFocus(msg.target)?() == true else {
+          return KeyboardInput.changed
+        }
+        return WisprFlow.pasteLast()
+      }
+      return KeyboardInput.send(msg, to: destination)
     case "seek": return playback.seek(msg, in: front)
     case "play": return mediaKey(16)
     case "previous": return mediaKey(20)
@@ -220,23 +226,38 @@ final class Controls {
     default: return "Unknown control."
     }
   }
-  private var keyboardApp: NSRunningApplication?
+  private var keyboardFocus: KeyboardInput.Focus?
   private var keyboardID = UUID().uuidString
   func keyboardTarget() -> Fields {
     guard permission, !locked else {
+      keyboardFocus = nil
       return ["error": "Check Mac permissions and unlock your Mac."]
     }
-    guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier,
-      mediaApps.contains(id) || KeyboardInput.editors.contains(id)
-    else {
-      keyboardApp = nil
-      return ["error": "Open a text editor, browser or player on your Mac."]
+    guard let app = KeyboardInput.active else {
+      keyboardFocus = nil
+      return ["error": "Switch to a text field in a document or browser on your Mac."]
     }
-    if keyboardApp != app {
-      keyboardApp = app
-      keyboardID = UUID().uuidString
+    let name = app.localizedName ?? "Mac"
+    guard let focus = KeyboardInput.focus(in: app) else {
+      keyboardFocus = nil
+      return [
+        "targetName": name,
+        "error": "Click a regular text field in " + name + ". Close any dialogs first.",
+      ]
     }
-    return ["target": keyboardID, "targetName": app.localizedName ?? "Mac"]
+    if keyboardFocus?.matches(focus) != true { keyboardID = UUID().uuidString }
+    keyboardFocus = focus
+    return ["target": keyboardID, "targetName": name, "editable": focus.editable]
+  }
+  func voiceFocus(_ target: String?) -> (() -> Bool)? {
+    guard permission, !locked, target == keyboardID, let field = keyboardFocus, field.editable
+    else { return nil }
+    return { [weak self] in
+      guard let self, self.permission, !self.locked,
+        let current = KeyboardInput.focus(in: field.app)
+      else { return false }
+      return field.matches(current) && current.editable
+    }
   }
   private var lastClick: (time: Double, point: CGPoint)?
   private var cachedDisplays = [CGRect]()

@@ -7,19 +7,76 @@
       name="viewport"
       content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#191a1e" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="aircontrol-revision" content="AIRCONTROL_REVISION" />
+    <style id="launchStyle">
+      html,
+      body {
+        background: #000;
+        color-scheme: dark;
+        margin: 0;
+      }
+      [hidden],
+      .symbols {
+        display: none !important;
+      }
+      #statusSurface {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: max(12px, env(safe-area-inset-top, 0px));
+        background-color: #000;
+        z-index: 11;
+      }
+      #loading {
+        position: fixed;
+        inset: 0;
+        background: #000;
+        display: grid;
+        place-items: center;
+        color: white;
+        z-index: 10;
+      }
+      #loading svg {
+        width: 116px;
+        height: 116px;
+        stroke: none;
+        fill: white;
+      }
+      #loading p {
+        position: absolute;
+        top: calc(50% + 68px);
+        margin: 0;
+        color: #b6b6bb;
+        font:
+          15px -apple-system,
+          sans-serif;
+        animation: launchHint 0.2s 0.85s both;
+      }
+      @keyframes launchHint {
+        from {
+          opacity: 0;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+    </style>
     <meta name="color-scheme" content="dark" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="AirControl" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="/app.webmanifest" />
     <link rel="apple-touch-icon" href="/icon-180.png" />
     <link rel="icon" href="/icon-192.png" />
-    <link rel="stylesheet" href="/style.css" />
+    <link rel="preload" href="/style.css" as="style" />
+    <link rel="stylesheet" id="remoteStyle" href="/style.css" media="print" />
     <script src="/app.js" defer></script>
+    <!-- iOS launch screens -->
   </head>
   <body>
+    <div id="statusSurface" aria-hidden="true"></div>
     <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <symbol id="i-menu" viewBox="0 0 24 24">
@@ -55,6 +112,13 @@
             fill="currentColor"
             stroke="none"
           />
+        </symbol>
+        <symbol id="i-mic" viewBox="0 0 24 24">
+          <rect x="8" y="1.5" width="8" height="13" rx="4" fill="currentColor" stroke="none" />
+          <path d="M4.8 10.5a7.2 7.2 0 0 0 14.4 0M12 18v4.2m-3.8 0h7.6" stroke-width="1.75" />
+        </symbol>
+        <symbol id="i-stop" viewBox="0 0 24 24">
+          <rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor" stroke="none" />
         </symbol>
         <symbol id="i-keyboard" viewBox="0 0 28 24">
           <rect x="1.5" y="4" width="25" height="16" rx="3" stroke-width="1.8" />
@@ -158,9 +222,11 @@
     </svg>
 
     <main>
-      <section class="entry" id="loading" aria-live="polite">
-        <img class="logo" src="/icon-180.png" alt="" width="84" height="84" />
-        <h1>AirControl</h1>
+      <section id="loading" aria-live="polite">
+        <svg viewBox="0 0 1024 1024" role="img" aria-label="AirControl">
+          <circle cx="512" cy="512" r="307" fill="none" stroke="white" stroke-width="68" />
+          <path d="M419 381 Q419 335 460 357L682 485 Q726 511 682 538L460 667Q419 689 419 642Z" />
+        </svg>
         <p>Connecting to your Mac…</p>
       </section>
       <section class="entry" id="pair" hidden>
@@ -241,6 +307,9 @@
               <h1 id="mode">Trackpad</h1>
               <div id="subhead">Two fingers to scroll</div>
             </div>
+            <button class="round" id="mic" data-show="voice" aria-label="Voice typing">
+              <svg><use href="#i-mic" /></svg>
+            </button>
             <button class="round" id="keyboard" data-show="keyboard" aria-label="Keyboard">
               <svg><use href="#i-keyboard" /></svg>
             </button>

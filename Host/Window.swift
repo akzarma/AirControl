@@ -19,6 +19,7 @@ struct AirWindow: View {
   @ObservedObject var model: AppModel
   @State private var removing: Peer?
   @State private var help = false
+  @State private var voiceSetup = false
   @State private var editing: Peer?
   @State private var alias = ""
   @State private var pointer = false
@@ -74,6 +75,11 @@ struct AirWindow: View {
           }.keyboardShortcut(.defaultAction)
         }
       }.frame(width: 340).padding(24)
+    }
+    .sheet(isPresented: $voiceSetup) {
+      VoiceSetup(model: model)
+        .onAppear { model.voiceSetup(true) }
+        .onDisappear { model.voiceSetup(false) }
     }
     .sheet(isPresented: $help) {
       VStack(alignment: .leading, spacing: 17) {
@@ -207,6 +213,15 @@ struct AirWindow: View {
       Spacer()
       if model.picture && !model.phones.isEmpty {
         Button("Devices") { model.devices() }.capsuleButton()
+      }
+      if model.speaking {
+        Button("Stop voice") { model.stopSpeaking() }.capsuleButton().foregroundStyle(.red)
+      } else if model.running {
+        Button {
+          voiceSetup = true
+        } label: {
+          Label("Voice", systemImage: "mic.fill")
+        }.capsuleButton().help("Voice Setup")
       }
       Button {
         help = true

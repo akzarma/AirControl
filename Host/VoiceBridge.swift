@@ -1,0 +1,380 @@
+import AVFAudio
+import Cocoa
+import CoreAudio
+
+// The output is a standard Core Audio input. Only this thin adapter knows
+// about the dictation application or its push-to-talk shortcut.
+protocol DictationProvider: AnyObject {
+  var running: Bool { get }
+  func prepareInput() -> FlowInput.State
+  func inputReady() -> Bool
+  func press() -> Bool
+  func release()
+}
+
+final class WisprFlow: DictationProvider {
+  private static let bundle = "com.electron.wispr-flow"
+  private var releaseEvent: CGEvent?
+  private var route = FlowInput()
+  private var restoreID = UUID()
+  func prepareInput() -> FlowInput.State {
+    restoreID = UUID()
+    if route.prior != nil, route.ready() { return .ready }
+    return route.begin()
+  }
+  func inputReady() -> Bool { route.ready() }
+  private func restore(_ id: UUID, _ attempt: Int = 0) {
+    guard restoreID == id, !route.restore(), attempt < 6 else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+      self?.restore(id, attempt + 1)
+    }
+  }
+  static var installed: Bool {
+    NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) != nil
+  }
+  var running: Bool {
+    !NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundle).isEmpty
+  }
+  func press() -> Bool {
+    guard running, releaseEvent == nil,
+      !CGEventSource.flagsState(.combinedSessionState).contains(.maskSecondaryFn),
+      let down = CGEvent(keyboardEventSource: nil, virtualKey: 63, keyDown: true),
+      let up = CGEvent(keyboardEventSource: nil, virtualKey: 63, keyDown: false)
+    else { return false }
+    down.type = .flagsChanged
+    down.flags = .maskSecondaryFn
+    up.type = .flagsChanged
+    up.flags = []
+    releaseEvent = up
+    down.post(tap: .cghidEventTap)
+    return true
+  }
+  func release() {
+    releaseEvent?.post(tap: .cghidEventTap)
+    releaseEvent = nil
+    restoreID = UUID()
+    restore(restoreID)
+  }
+  deinit {
+    releaseEvent?.post(tap: .cghidEventTap)
+    _ = route.restore()
+  }
+
+  // Flow's documented global Paste Last Transcript shortcut. The transcript
+  // remains in Flow, and the phone never receives it or the Mac pasteboard.
+  static func pasteLast() -> String? {
+    guard !NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty else {
+      return "Open Wispr Flow on your Mac first."
+    }
+    let mods: CGEventFlags = [
+      .maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn,
+    ]
+    guard CGEventSource.flagsState(.combinedSessionState).intersection(mods).isEmpty else {
+      return "Release the Mac modifier keys and try again."
+    }
+    let sequence: [(CGKeyCode, Bool, CGEventFlags)] = [
+      (59, true, .maskControl), (55, true, [.maskControl, .maskCommand]),
+      (9, true, [.maskControl, .maskCommand]), (9, false, [.maskControl, .maskCommand]),
+      (55, false, .maskControl), (59, false, []),
+    ]
+    var events = [CGEvent]()
+    for (code, down, flags) in sequence {
+      guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
+        return "Shortcut unavailable."
+      }
+      if code != 9 { event.type = .flagsChanged }
+      event.flags = flags
+      events.append(event)
+    }
+    for event in events { event.post(tap: .cghidEventTap) }
+    return nil
+  }
+}
+
+// Mono signed 16-bit little endian. Keep in sync with mic-worklet.js.
+enum VoicePCM {
+  static let sampleRate = 24000
+  static let frames = sampleRate / 100
+  static let byteCount = frames * MemoryLayout<Int16>.size
+  static let base64Length = 4 * ((byteCount + 2) / 3)
+  static let duration = Double(frames) / Double(sampleRate)
+}
+
+protocol MicrophoneSink: AnyObject {
+  var receiving: Bool { get }
+  func start() throws
+  func write(_ data: Data) -> Bool
+  func stop()
+}
+
+@available(macOS 15.0, *)
+final class PhoneMicrophone: MicrophoneSink {
+  #if AIRCONTROL_TEST
+    static let name = "AirControl Test Mic (Virtual)"
+  #else
+    static let name = "AirControl Mic (Virtual)"
+  #endif
+  private let player = AVAudioPlayerNode()
+  private let engine = AVAudioEngine()
+  private let format = AVAudioFormat(
+    standardFormatWithSampleRate: Double(VoicePCM.sampleRate), channels: 1)!
+  private var device: AudioObjectID = 0
+  private var tap: AudioObjectID = 0
+  private var queued = 0
+  private var generation = 0
+  private var observer: NSObjectProtocol?
+  var onFailure: (() -> Void)?
+  #if AIRCONTROL_TEST
+    let uid = "app.aircontrol.test." + UUID().uuidString
+  #else
+    var uid: String { "app.aircontrol.local.mic.\(getuid())" }
+  #endif
+  enum Failure: LocalizedError {
+    case unavailable
+    var errorDescription: String? {
+      "Couldn’t create AirControl Mic. Check the Mac audio output and reopen Voice Setup."
+    }
+  }
+
+  init() throws {
+    engine.attach(player)
+    engine.connect(player, to: engine.mainMixerNode, format: format)
+    engine.prepare()
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
+      mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+    var id: AudioObjectID = 0
+    var size: UInt32 = 4
+    var pid = getpid()
+    guard
+      AudioObjectGetPropertyData(
+        AudioObjectID(kAudioObjectSystemObject), &address, 4, &pid, &size, &id) == noErr, id != 0
+    else { throw Failure.unavailable }
+
+    // Never use a global tap or capture another process. Mute even when
+    // nobody is listening so phone audio cannot feed back into the room.
+    let description = CATapDescription(monoMixdownOfProcesses: [id])
+    description.name = Self.name
+    description.isPrivate = false
+    description.muteBehavior = .muted
+    guard AudioHardwareCreateProcessTap(description, &tap) == noErr else {
+      throw Failure.unavailable
+    }
+    let settings: [String: Any] = [
+      kAudioAggregateDeviceNameKey: Self.name, kAudioAggregateDeviceUIDKey: uid,
+      kAudioAggregateDeviceIsPrivateKey: false, kAudioAggregateDeviceTapAutoStartKey: true,
+      kAudioAggregateDeviceTapListKey: [
+        [kAudioSubTapUIDKey: description.uuid.uuidString, kAudioSubTapDriftCompensationKey: true]
+      ],
+    ]
+    guard AudioHardwareCreateAggregateDevice(settings as CFDictionary, &device) == noErr else {
+      invalidate()
+      throw Failure.unavailable
+    }
+    observer = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+    ) { [weak self] _ in self?.onFailure?() }
+  }
+  var receiving: Bool {
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+      mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+    var size: UInt32 = 4
+    var active: UInt32 = 0
+    return device != 0
+      && AudioObjectGetPropertyData(device, &address, 0, nil, &size, &active) == noErr
+      && active != 0
+  }
+  func start() throws {
+    guard device != 0, tap != 0 else { throw Failure.unavailable }
+    engine.prepare()
+    try engine.start()
+    player.play()
+  }
+  // One 10 ms PCM block. Cap queued audio instead of building up latency.
+  func write(_ data: Data) -> Bool {
+    guard engine.isRunning, player.isPlaying, data.count == VoicePCM.byteCount else { return false }
+    if queued >= 3 { return true }
+    guard
+      let buffer = AVAudioPCMBuffer(
+        pcmFormat: format, frameCapacity: AVAudioFrameCount(VoicePCM.frames)),
+      let samples = buffer.floatChannelData?[0]
+    else { return false }
+    buffer.frameLength = AVAudioFrameCount(VoicePCM.frames)
+    data.withUnsafeBytes { bytes in
+      for i in 0..<VoicePCM.frames {
+        samples[i] =
+          Float(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: i * 2, as: Int16.self)))
+          / 32768
+      }
+    }
+    let run = generation
+    queued += 1
+    player.scheduleBuffer(buffer, completionCallbackType: .dataConsumed) { [weak self] _ in
+      DispatchQueue.main.async { [weak self] in
+        if let self, self.generation == run { self.queued = max(0, self.queued - 1) }
+      }
+    }
+    return true
+  }
+  func stop() {
+    generation += 1
+    queued = 0
+    player.stop()
+    engine.stop()
+  }
+  func invalidate() {
+    if let observer {
+      NotificationCenter.default.removeObserver(observer)
+      self.observer = nil
+    }
+    stop()
+    if device != 0 {
+      AudioHardwareDestroyAggregateDevice(device)
+      device = 0
+    }
+    if tap != 0 {
+      AudioHardwareDestroyProcessTap(tap)
+      tap = 0
+    }
+  }
+  deinit { invalidate() }
+}
+
+// Access is tied to the approved phone, its TLS socket, and the field that
+// was focused at Start. No audio file, transcript or automatic retry.
+final class VoiceBridge {
+  private let output: MicrophoneSink
+  private let provider: DictationProvider
+  private var owner: UUID?
+  private var peer: String?
+  private var focusOK: (() -> Bool)?
+  private var started = 0.0, last = 0.0, nextCheck = 0.0
+  private var live = false, finishing = false, switching = false
+  private var timer: Timer?
+  var change: ((Bool) -> Void)?
+  var active: Bool { owner != nil }
+  var running: Bool { provider.running }
+  var now: Double { ProcessInfo.processInfo.systemUptime }
+  init(_ output: MicrophoneSink, provider: DictationProvider) {
+    self.output = output
+    self.provider = provider
+  }
+  func start(id: UUID, phone: String, manual: Bool = false, validate: @escaping () -> Bool)
+    -> Fields
+  {
+    guard !active else { return ["error": "Voice is already in use."] }
+    guard provider.running else { return ["error": "Open Wispr Flow on your Mac first."] }
+    guard validate() else { return ["error": "Select a text field on your Mac and try again."] }
+    do { try output.start() } catch {
+      output.stop()
+      return ["error": "Check AirControl Mic on your Mac."]
+    }
+    let route = manual ? FlowInput.State.ready : provider.prepareInput()
+    switching = route == .switching
+    guard route != .unavailable else {
+      output.stop()
+      provider.release()
+      return [
+        "error": "Couldn’t read Flow’s microphone menu. Open Wispr Flow on the Mac and try again.",
+        "manualInput": true,
+      ]
+    }
+    guard switching || (validate() && provider.press()) else {
+      provider.release()
+      output.stop()
+      return ["error": "Open Wispr Flow and check its Fn shortcut."]
+    }
+    owner = id
+    peer = phone
+    focusOK = validate
+    last = now
+    started = last
+    nextCheck = last + (switching ? 0.05 : 0)
+    live = false
+    finishing = false
+    timer = Timer.scheduledTimer(withTimeInterval: 0.20, repeats: true) { [weak self] _ in
+      guard let self else { return }
+      if self.now - self.last > 1.25 || self.now - self.started > 120 || self.focusOK?() != true
+        || !self.provider.running
+      {
+        self.stop()
+      }
+    }
+    change?(true)
+    return ["ok": true]
+  }
+  func handle(_ msg: Message, id: UUID, phone: String) -> Fields {
+    guard id == owner, phone == peer, !finishing else {
+      return ["error": "Voice stopped. Check the text field on your Mac."]
+    }
+    if msg.op == "voiceEnd" {
+      finishing = true
+      // Let the final scheduled buffer reach the virtual input before Fn-up.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in self?.disconnect(id) }
+      return ["ok": true]
+    }
+    guard msg.op == "voiceAudio", let encoded = msg.audio,
+      encoded.utf8.count == VoicePCM.base64Length,
+      let bytes = Data(base64Encoded: encoded), bytes.count == VoicePCM.byteCount
+    else {
+      stop()
+      return ["error": "Voice stream interrupted."]
+    }
+    last = now
+    if switching {
+      if last - started > 1.5 {
+        stop()
+        return [
+          "error": "Flow didn’t confirm AirControl Mic. Check the microphone menu.",
+          "manualInput": true,
+        ]
+      }
+      if last >= nextCheck {
+        nextCheck = last + 0.06
+        if provider.inputReady() {
+          guard focusOK?() == true, provider.press() else {
+            stop()
+            return ["error": "Check the text field and Fn shortcut."]
+          }
+          switching = false
+          started = last
+        }
+      }
+      return ["ok": true, "listening": false]
+    }
+    if last >= nextCheck {
+      nextCheck = last + 0.08
+      let listening = output.receiving
+      if !listening && (live || last - started > 2) {
+        stop()
+        return [
+          "error": "In Wispr Flow, choose AirControl Mic (Virtual) and set Push to talk to Fn.",
+          "checkInput": true,
+        ]
+      }
+      live = listening
+    }
+    if live && !output.write(bytes) {
+      stop()
+      return ["error": "Audio output changed. Tap to try again."]
+    }
+    return ["ok": true, "listening": live]
+  }
+  func disconnect(_ id: UUID) { if owner == id { stop() } }
+  func stop() {
+    timer?.invalidate()
+    timer = nil
+    guard active else { return }
+    provider.release()
+    output.stop()
+    focusOK = nil
+    owner = nil
+    peer = nil
+    live = false
+    finishing = false
+    switching = false
+    change?(false)
+  }
+  deinit { stop() }
+}

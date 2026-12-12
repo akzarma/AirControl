@@ -34,6 +34,67 @@ def routine(pw, engine):
         user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Version/26.0 Mobile/15E148 Safari/604.1",
         device_scale_factor=2,
     )
+    # A cold load can paint the logo before either external bundle arrives.
+    cold = b.new_page(
+        viewport={"width": 393, "height": 852}, is_mobile=True, has_touch=True
+    )
+    cold.route("**/app.js?*", lambda route: route.abort())
+    cold.route("**/style.css?*", lambda route: route.abort())
+    root = cold.goto(site + "?home=1")
+    assert "no-cache" in root.headers["cache-control"]
+    etag = root.headers["etag"]
+    build = cold.locator('meta[name="aircontrol-revision"]').get_attribute("content")
+    assert etag == '"' + build + '"'
+    assert cold.request.get(site, headers={"If-None-Match": etag}).status == 304
+    for path in (
+        "style.css",
+        "app.js",
+        "mic-worklet.js",
+        "launch-1179x2556.png",
+        "app.webmanifest",
+    ):
+        res = cold.request.get(site + path + "?v=" + build)
+        assert res.ok and "immutable" in res.headers["cache-control"] and res.body()
+        assert (
+            "immutable"
+            not in cold.request.get(site + path + "?v=old").headers["cache-control"]
+        )
+    hello = cold.request.get(site + "hello")
+    assert hello.json()["ui"] == build and hello.headers["cache-control"] == "no-store"
+    assert cold.request.get(site + "voice").status == 404
+    assert cold.request.get(site + "aircontrol.cer").status == 404
+    expect(cold.locator("#loading svg")).to_be_visible()
+    expect(cold.locator("#loading")).to_have_css("background-color", "rgb(0, 0, 0)")
+    expect(cold.locator("#loading circle")).to_have_css("stroke", "rgb(255, 255, 255)")
+    cold.screenshot(path=stage / (engine + "-launch.png"))
+    cold.close()
+    print(engine, "cold launch, immutable assets and revalidation passed")
+    # Match the reported 393 x 852 Home Screen with a 793-point layout
+    # viewport that still includes the 59-point status inset.
+    inset = b.new_page(
+        viewport={"width": 393, "height": 793},
+        screen={"width": 393, "height": 852},
+        is_mobile=True,
+        has_touch=True,
+    )
+    inset.add_init_script("Object.defineProperty(navigator,'standalone',{value:true})")
+    inset.goto(site + "?home=1")
+    expect(inset.locator("#pair")).to_be_visible()
+    inset.evaluate("""() => {
+        document.getElementById("statusSurface").style.height="59px"
+        window.dispatchEvent(new Event("resize"))
+    }""")
+    expect(inset.locator("main")).to_have_css("height", "852px")
+    assert inset.evaluate(
+        """['html','body','main','#statusSurface'].every(q=>getComputedStyle(document.querySelector(q)).backgroundColor==='rgb(28, 29, 32)')"""
+    )
+    inset.evaluate("""() => {
+        document.getElementById("statusSurface").style.height="12px"
+        window.dispatchEvent(new Event("resize"))
+    }""")
+    expect(inset.locator("main")).to_have_css("height", "793px")
+    inset.close()
+    print("Standalone 59-point inset and separately reserved status bar passed")
     page.set_default_timeout(3900)
     if engine == "chromium":
         page.add_init_script("""window.pulses = [];
@@ -98,6 +159,11 @@ def routine(pw, engine):
     hidden(".wheel")
     assert "#" not in page.url
     capture("remote")
+    pos = page.locator("#timer").bounding_box()
+    page.evaluate("window.scrollTo(0, 400)")
+    page.wait_for_timeout(180)
+    assert page.evaluate("window.scrollY") == 0
+    assert page.locator("#timer").bounding_box() == pos
     page.reload()
     visible("#remote")
     for w, h in [
@@ -261,6 +327,33 @@ def routine(pw, engine):
     assert page.evaluate(
         "JSON.parse(localStorage.getItem('aircontrol.install.v1')).never"
     )
+    click("#mic")
+    expect(page.locator("#talk")).to_be_disabled()
+    expect(page.locator("#voiceState")).to_have_text("Set up Voice on your Mac")
+    before = runtime.read_text().count("Special clearAll")
+    click("[data-edit=clearAll]")
+    expect(page.locator("[data-edit=clearAll]")).to_have_text("Tap to Clear")
+    assert runtime.read_text().count("Special clearAll") == before
+    (config / "inactive").touch()
+    click("[data-edit=clearAll]")
+    expect(page.locator("#voiceState")).to_have_text("Choose a text field")
+    assert runtime.read_text().count("Special clearAll") == before
+    (config / "inactive").rename(config / (engine + "-changed"))
+    click("[data-edit=clearAll]")
+    expect(page.locator("[data-edit=clearAll]")).to_have_text("Tap to Clear")
+    click("[data-edit=clearAll]")
+    expect(page.locator("#voiceState")).to_have_text("Field cleared")
+    assert runtime.read_text().count("Special clearAll") == before + 1
+    for shortcut, label in [
+        ("selectAll", "Select All sent"),
+        ("pasteLast", "Paste requested"),
+        ("return", "Return sent"),
+    ]:
+        click("[data-edit=" + shortcut + "]")
+        expect(page.locator("#voiceState")).to_have_text(label)
+        assert "Special " + shortcut in runtime.read_text()
+    print("Voice actions passed including changed focus and two-step Clear All")
+    click("#close")
     click("#awake")
     visible("#brightness")
     expect(page.locator("#brightnessNote")).to_have_text("Built-in display")
@@ -300,8 +393,17 @@ def routine(pw, engine):
     )
     hidden("#draft")
     count = runtime.read_text().count("Simulated type")
+    (config / "inactive").touch()
     click("#keyboard")
     visible("#draft")
+    expect(page.locator(".keyTarget")).to_contain_text("Pages")
+    expect(page.locator("#sendText")).to_be_disabled()
+    page.locator("#draft").fill("Retained")
+    (config / "inactive").rename(config / (engine + "-previous"))
+    expect(page.locator("#sendText")).to_be_enabled()
+    expect(page.locator("#draft")).to_have_value("Retained")
+    page.locator("#draft").fill("")
+    hidden("[data-special=copy]")
     expect(page.locator(".keyTarget")).to_contain_text("Safari")
     expect(page.locator("#sendText")).to_be_disabled()
     page.locator("#draft").fill("Movie night 🎬\nनमस्ते")
@@ -316,12 +418,19 @@ def routine(pw, engine):
     click("#sendText")
     expect(page.locator("#draft")).to_have_value("")
     page.locator("#draft").fill("Keep this draft")
+    click(".specialHeading")
+    visible("[data-special=copy]")
+    capture("keys")
+    for name in ["copy", "paste", "cut", "selectAll", "undo", "redo"]:
+        click("[data-special=" + name + "]")
+        expect(page.locator(".keyStatus")).to_contain_text("sent")
+        expect(page.locator("#draft")).to_have_value("Keep this draft")
     click('[data-special="return"]')
     expect(page.locator(".keyStatus")).to_have_text("Return sent")
     expect(page.locator("#draft")).to_have_value("Keep this draft")
     click("#close")
     hidden("#draft")
-    assert runtime.read_text().count("Simulated type") == count + 3
+    assert runtime.read_text().count("Simulated type") == count + 9
     print("Zoom blocked, Unicode drafts, explicit Send and special keys passed")
     playing = config / "playing"
     playing.touch()
@@ -407,6 +516,22 @@ def routine(pw, engine):
     page.context.set_offline(False)
     visible("#remote")
     assert count == runtime.read_text().count("Simulated play")
+    page.evaluate("""() => {
+        localStorage.removeItem("aircontrol.install.v1")
+        sessionStorage.removeItem("aircontrol.install.visit")
+    }""")
+    page.goto(site + "?home=1")
+    visible("#remote")
+    click("#menu")
+    hidden('[data-show="install"]')
+    click("#close")
+    assert page.evaluate("localStorage.getItem('aircontrol.home.v1')") == "1"
+    page.goto(site)
+    visible("#remote")
+    click("#menu")
+    hidden('[data-show="install"]')
+    click("#close")
+    print("Home Screen launch and remembered installation passed")
     click("#device")
     click('[data-show="forget"]')
     click('[data-op="forget"]')
