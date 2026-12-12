@@ -1,0 +1,317 @@
+import ApplicationServices
+import AudioToolbox
+import Cocoa
+import CoreAudio
+import IOKit.pwr_mgt
+
+// Talk to the current audio device. Digital outputs may have no volume control.
+struct Sound {
+  let id: AudioDeviceID
+  init() {
+    var addr = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+      mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var device: AudioDeviceID = 0
+    var n = UInt32(MemoryLayout.size(ofValue: device))
+    let result = AudioObjectGetPropertyData(
+      AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &n, &device)
+    id = result == noErr ? device : 0
+  }
+  private func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(
+      mSelector: selector, mScope: kAudioDevicePropertyScopeOutput,
+      mElement: kAudioObjectPropertyElementMain)
+  }
+  private func writable(_ selector: AudioObjectPropertySelector) -> Bool {
+    guard id != 0 else { return false }
+    var a = address(selector)
+    var flag: DarwinBoolean = false
+    return AudioObjectHasProperty(id, &a) && AudioObjectIsPropertySettable(id, &a, &flag) == noErr
+      && flag.boolValue
+  }
+  private var levelSelector: AudioObjectPropertySelector? {
+    [kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyVolumeScalar].first
+    { writable($0) }
+  }
+  var level: Int? {
+    guard let sel = levelSelector else { return nil }
+    var a = address(sel)
+    var value: Float32 = 0
+    var n: UInt32 = 4
+    guard AudioObjectGetPropertyData(id, &a, 0, nil, &n, &value) == noErr, value.isFinite,
+      (0...1).contains(value)
+    else { return nil }
+    return Int((value * 100).rounded())
+  }
+  var muted: Bool? {
+    guard writable(kAudioDevicePropertyMute) else { return nil }
+    var a = address(kAudioDevicePropertyMute)
+    var value: UInt32 = 0
+    var n: UInt32 = 4
+    guard AudioObjectGetPropertyData(id, &a, 0, nil, &n, &value) == noErr else { return nil }
+    return value != 0
+  }
+  func setLevel(_ value: Int) -> Bool {
+    guard (0...100).contains(value), let sel = levelSelector else { return false }
+    var v = Float32(value) / 100
+    var a = address(sel)
+    return AudioObjectSetPropertyData(id, &a, 0, nil, 4, &v) == noErr
+  }
+  func toggleMute() -> Bool {
+    guard let old = muted else { return false }
+    var v: UInt32 = old ? 0 : 1
+    var a = address(kAudioDevicePropertyMute)
+    return AudioObjectSetPropertyData(id, &a, 0, nil, 4, &v) == noErr
+  }
+}
+
+final class Controls {
+  private var awakeID = IOPMAssertionID(0)
+  private var awakeUntil: Date?
+  private var busyUntil: Double = 0
+  private let mediaApps: Set<String> = [
+    "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome",
+    "org.mozilla.firefox",
+    "com.microsoft.edgemac", "company.thebrowser.Browser", "com.brave.Browser",
+    "com.vivaldi.Vivaldi",
+    "com.apple.TV", "com.apple.Music", "com.apple.QuickTimePlayerX", "org.videolan.vlc",
+    "com.colliderli.iina",
+    "io.mpv", "com.spotify.client", "tv.plex.desktop", "com.amazon.PrimeVideo",
+    "com.kagi.kagimacOS",
+    "com.openai.atlas", "com.operasoftware.Opera", "com.plexapp.plex", "app.zen-browser.zen",
+  ]
+  var awake: Int {
+    if let until = awakeUntil { return max(0, Int(ceil(until.timeIntervalSinceNow))) }
+    return 0
+  }
+  var permission: Bool { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
+  private var front: NSRunningApplication? {
+    guard let app = NSWorkspace.shared.frontmostApplication,
+      let bid = app.bundleIdentifier, mediaApps.contains(bid)
+    else { return nil }
+    return app
+  }
+  private var locked: Bool {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    return session?["CGSSessionScreenIsLocked"] as? Bool == true
+      || session?["kCGSSessionOnConsoleKey"] as? Bool == false
+  }
+  func state() -> Fields {
+    let sound = Sound()
+    var result: Fields = [
+      "name": Host.current().localizedName ?? "Mac",
+      "permission": permission, "awake": awake, "locked": locked,
+      "player": front?.localizedName ?? "",
+    ]
+    if let level = sound.level { result["volume"] = level }
+    if let mute = sound.muted { result["muted"] = mute }
+    return result
+  }
+  func endAwake() {
+    if awakeID != 0 {
+      IOPMAssertionRelease(awakeID)
+      awakeID = 0
+    }
+    awakeUntil = nil
+  }
+  func tick() { if awakeID != 0 && awake == 0 { endAwake() } }
+  private func stayOn(_ minutes: Int) -> String? {
+    guard [0, 30, 60, 120, 180].contains(minutes) else { return "Unsupported timer." }
+    endAwake()
+    if minutes == 0 { return nil }
+    let reason = "AirControl movie timer" as CFString
+    let assertion = kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString
+    guard
+      IOPMAssertionCreateWithName(
+        assertion, IOPMAssertionLevel(kIOPMAssertionLevelOn), reason, &awakeID) == kIOReturnSuccess
+    else {
+      awakeID = 0
+      return "Couldn’t start the timer."
+    }
+    awakeUntil = Date().addingTimeInterval(Double(minutes) * 60)
+    return nil
+  }
+  static func askPermission() {
+    let option = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+    _ = AXIsProcessTrustedWithOptions([option: true] as CFDictionary)
+    if let url = URL(
+      string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+    {
+      NSWorkspace.shared.open(url)
+    }
+  }
+  func run(_ msg: Message) -> String? {
+    if locked { return "Unlock your Mac in person to continue." }
+    if msg.pointer {
+      guard permission else { return "Enable Accessibility for AirControl on your Mac." }
+      return pointer(msg)
+    }
+    let sound = Sound()
+    switch msg.op {
+    case "volume":
+      guard let v = msg.value, sound.setLevel(v) else {
+        return "Use your TV or speaker to change volume."
+      }
+      return nil
+    case "mute":
+      return sound.toggleMute() ? nil : "Use your TV or speaker to mute."
+    case "awake": return stayOn(msg.value ?? -1)
+    default: break
+    }
+    guard permission else { return "Enable Accessibility for AirControl on your Mac." }
+    let now = ProcessInfo.processInfo.systemUptime
+    guard now >= busyUntil else { return "Try again in a moment." }
+    busyUntil = now + 0.055
+    switch msg.op {
+    case "play": return mediaKey(16)
+    case "previous": return mediaKey(20)
+    case "next": return mediaKey(19)
+    case "lock":
+      endAwake()
+      return key(12, flags: [.maskCommand, .maskControl])
+    case "left", "right", "up", "down", "select", "back", "full", "space":
+      guard let active = front else {
+        return "Bring a browser or media player to the front on your Mac."
+      }
+      if sensitiveFocus(active) { return "Close the dialog or leave the text field on your Mac." }
+      guard active.isActive else { return "Player changed. Try again." }
+      let keys: [String: CGKeyCode] = [
+        "left": 123, "right": 124, "up": 126, "down": 125,
+        "select": 36, "back": 53, "full": 3, "space": 49,
+      ]
+      guard let code = keys[msg.op] else { return "Unavailable." }
+      return key(
+        code, flags: msg.op == "full" ? [.maskCommand, .maskControl] : [],
+        pid: active.processIdentifier)
+    default: return "Unknown control."
+    }
+  }
+  private var lastClick: (time: Double, point: CGPoint)?
+  private var cachedDisplays = [CGRect]()
+  private var refreshDisplaysAt = 0.0
+  private func pointer(_ msg: Message) -> String? {
+    let unavailable = "Pointer unavailable."
+    guard let current = CGEvent(source: nil)?.location else { return unavailable }
+    let now = ProcessInfo.processInfo.systemUptime
+    let source = CGEventSource(stateID: .privateState)
+    if msg.op == "click" || msg.op == "secondary" {
+      let right = msg.op == "secondary"
+      let double =
+        !right
+        && lastClick.map {
+          now - $0.time <= NSEvent.doubleClickInterval
+            && hypot(current.x - $0.point.x, current.y - $0.point.y) < 5
+        } == true
+      lastClick = right || double ? nil : (now, current)
+      let button: CGMouseButton = right ? .right : .left
+      guard
+        let down = CGEvent(
+          mouseEventSource: source, mouseType: right ? .rightMouseDown : .leftMouseDown,
+          mouseCursorPosition: current, mouseButton: button),
+        let up = CGEvent(
+          mouseEventSource: source, mouseType: right ? .rightMouseUp : .leftMouseUp,
+          mouseCursorPosition: current, mouseButton: button)
+      else { return unavailable }
+      for event in [down, up] {
+        event.flags = []
+        event.setIntegerValueField(.mouseEventClickState, value: double ? 2 : 1)
+        event.post(tap: .cghidEventTap)
+      }
+      return nil
+    }
+    guard let x = msg.x, let y = msg.y, (-512...512).contains(x), (-512...512).contains(y) else {
+      return unavailable
+    }
+    if msg.op == "scroll" {
+      guard
+        let scroll = CGEvent(
+          scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(y),
+          wheel2: Int32(x), wheel3: 0)
+      else { return unavailable }
+      scroll.flags = []
+      scroll.post(tap: .cghidEventTap)
+      return nil
+    }
+    guard msg.op == "move" else { return unavailable }
+    if now >= refreshDisplaysAt {
+      var ids = [CGDirectDisplayID](repeating: 0, count: 32)
+      var count: UInt32 = 0
+      guard CGGetActiveDisplayList(32, &ids, &count) == .success else { return unavailable }
+      cachedDisplays = ids.prefix(Int(count)).map { CGDisplayBounds($0) }
+      refreshDisplaysAt = now + 1
+    }
+    // Use the nearest visible display, including screens above or left of the main one.
+    let target = CGPoint(x: current.x + CGFloat(x), y: current.y + CGFloat(y))
+    func distance(_ p: CGPoint) -> CGFloat { hypot(p.x - target.x, p.y - target.y) }
+    guard
+      let dest = cachedDisplays.map({ r in
+        CGPoint(
+          x: min(max(target.x, r.minX), r.maxX - 1), y: min(max(target.y, r.minY), r.maxY - 1))
+      }).min(by: { distance($0) < distance($1) }),
+      let move = CGEvent(
+        mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: dest,
+        mouseButton: .left)
+    else { return unavailable }
+    move.setIntegerValueField(.mouseEventDeltaX, value: Int64(dest.x - current.x))
+    move.setIntegerValueField(.mouseEventDeltaY, value: Int64(dest.y - current.y))
+    move.flags = []
+    move.post(tap: .cghidEventTap)
+    return nil
+  }
+  private func sensitiveFocus(_ app: NSRunningApplication) -> Bool {
+    let ax = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(ax, 0.07)
+    func get(_ e: AXUIElement, _ attribute: String) -> CFTypeRef? {
+      var result: CFTypeRef?
+      guard AXUIElementCopyAttributeValue(e, attribute as CFString, &result) == .success else {
+        return nil
+      }
+      return result
+    }
+    if let w = get(ax, kAXFocusedWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() {
+      let window = w as! AXUIElement
+      if get(window, kAXModalAttribute) as? Bool == true { return true }
+      if let role = get(window, kAXSubroleAttribute) as? String,
+        ["AXDialog", "AXSystemDialog"].contains(role)
+      {
+        return true
+      }
+      if let sheets = get(window, "AXSheets") as? [Any], !sheets.isEmpty { return true }
+    }
+    if let el = get(ax, kAXFocusedUIElementAttribute), CFGetTypeID(el) == AXUIElementGetTypeID() {
+      let focus = el as! AXUIElement
+      if let role = get(focus, kAXRoleAttribute) as? String,
+        ["AXTextField", "AXTextArea", "AXComboBox", "AXSheet"].contains(role)
+      {
+        return true
+      }
+    }
+    return false
+  }
+  private func key(_ code: CGKeyCode, flags: CGEventFlags, pid: pid_t? = nil) -> String? {
+    let source = CGEventSource(stateID: .privateState)
+    for down in [true, false] {
+      guard let ev = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else {
+        return "Couldn’t send the shortcut."
+      }
+      ev.flags = flags
+      if let pid { ev.postToPid(pid) } else { ev.post(tap: .cghidEventTap) }
+    }
+    return nil
+  }
+  // macOS auxiliary control events use IOKit media key types. These
+  // synthesize the same play/pause toggle as the physical transport keys.
+  private func mediaKey(_ type: Int) -> String? {
+    for phase in [0xA, 0xB] {
+      let flags = phase << 8
+      let ev = NSEvent.otherEvent(
+        with: .systemDefined, location: .zero,
+        modifierFlags: .init(rawValue: UInt(flags)),
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: 0, context: nil, subtype: 8, data1: (type << 16) | flags, data2: -1)
+      guard let cg = ev?.cgEvent else { return "Couldn’t send the media key." }
+      cg.post(tap: .cghidEventTap)
+    }
+    return nil
+  }
+}

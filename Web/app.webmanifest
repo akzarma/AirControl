@@ -1,0 +1,15 @@
+{
+  "name": "AirControl",
+  "short_name": "AirControl",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#191a1e",
+  "background_color": "#191a1e",
+  "description": "Your Mac trackpad and remote for the same Wi-Fi.",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

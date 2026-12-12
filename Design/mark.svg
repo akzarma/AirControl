@@ -1,0 +1,15 @@
+<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+<defs>
+ <linearGradient id="sky" x2=".45" y2="1"><stop stop-color="#17175D"/><stop offset=".48" stop-color="#276CF3"/><stop offset=".78" stop-color="#5DC1FF"/><stop offset="1" stop-color="#9CD9FF"/></linearGradient>
+ <radialGradient id="pearl" cx=".84" cy=".1" r=".86"><stop stop-color="#a1fbff" stop-opacity=".77"/><stop offset=".92" stop-color="#0050ef" stop-opacity="0"/></radialGradient>
+ <linearGradient id="cut" x1=".15" y1="0" x2=".5" y2="1"><stop stop-color="#97f5ff"/><stop offset=".34" stop-color="#377ef5"/><stop offset=".9" stop-color="#2927bb"/></linearGradient>
+ <linearGradient id="ring" x2=".3" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="#ddf8ff"/></linearGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0H1024V1024H0Z"/>
+<path fill="url(#pearl)" d="M0 0H1024V1024H0Z"/>
+<path fill="url(#cut)" d="M-32 800C208 397 485 620 674 439Q876 257 1098 273V1100H-32Z"/>
+<path d="M-50 842C180 600 440 830 670 622S985 455 1100 396V1100H-50Z" fill="#191f9a" opacity=".25"/>
+<g transform="translate(0,16)" stroke="#002980" stroke-width="69" opacity=".2" fill="none"><circle cx="512" cy="512" r="303"/></g>
+<circle cx="512" cy="512" r="307" fill="none" stroke="url(#ring)" stroke-width="68"/>
+<path fill="white" d="M419 381 Q419 335 460 357L682 485 Q726 511 682 538L460 667Q419 689 419 642Z"/>
+</svg>

@@ -1,0 +1,17 @@
+node_modules/
+build/
+.DS_Store
+*.app/
+*.dmg
+*.dmg.sha256
+*.mobileprovision
+*.p12
+*.pem
+*.key
+AirControl.json
+params.json
+.env
+.env.*
+__pycache__/
+.venv/
+.ruff_cache/

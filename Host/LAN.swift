@@ -1,0 +1,244 @@
+import Darwin
+import Foundation
+import Network
+import SystemConfiguration
+
+struct LAN: Equatable {
+  let ip: String
+  let mask: UInt32
+  let interface: String
+  let host: String
+  static func number(_ ip: String) -> UInt32? {
+    var value = in_addr()
+    guard inet_pton(AF_INET, ip, &value) == 1 else { return nil }
+    return UInt32(bigEndian: value.s_addr)
+  }
+  static func isLocal(_ v: UInt32) -> Bool {
+    v >> 24 == 10 || v >> 20 == 0xac1 || v >> 16 == 0xc0a8
+  }
+  func admits(_ peer: String) -> Bool {
+    guard let a = Self.number(ip), let b = Self.number(peer), mask != 0 else { return false }
+    #if AIRCONTROL_TEST
+      if interface == "lo0" { return a == b && peer == "127.0.0.1" }
+    #endif
+    return Self.isLocal(a) && Self.isLocal(b) && (a & mask) == (b & mask)
+  }
+  static func current() -> LAN? {
+    var list: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&list) == 0 else { return nil }
+    defer { freeifaddrs(list) }
+    var results: [LAN] = []
+    var cursor = list
+    while let item = cursor?.pointee {
+      cursor = item.ifa_next
+      let name = String(cString: item.ifa_name)
+      guard name.hasPrefix("en"), Int(name.dropFirst(2)) != nil,
+        item.ifa_flags & UInt32(IFF_UP | IFF_RUNNING) == UInt32(IFF_UP | IFF_RUNNING),
+        let addr = item.ifa_addr, addr.pointee.sa_family == AF_INET,
+        let mask = item.ifa_netmask
+      else { continue }
+      var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+      var v4 = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+      guard isLocal(UInt32(bigEndian: v4.s_addr)),
+        inet_ntop(AF_INET, &v4, &buffer, socklen_t(buffer.count)) != nil
+      else { continue }
+      let bits = mask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+        UInt32(bigEndian: $0.pointee.sin_addr.s_addr)
+      }
+      guard bits != 0 else { continue }
+      let ip = String(cString: buffer)
+      let local =
+        (SCDynamicStoreCopyLocalHostName(nil) as String?).map { $0.lowercased() + ".local" } ?? ip
+      results.append(LAN(ip: ip, mask: bits, interface: name, host: local))
+    }
+    return results.first { $0.interface == "en0" } ?? results.first
+  }
+}
+
+private let mime = [
+  "/": "text/html; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
+  "/style.css": "text/css; charset=utf-8",
+  "/icon-180.png": "image/png", "/icon-192.png": "image/png", "/icon-512.png": "image/png",
+  "/app.webmanifest": "application/manifest+json", "/licenses.txt": "text/plain; charset=utf-8",
+]
+final class LocalServer {
+  private let listener: NWListener
+  let lan: LAN
+  private let port: UInt16
+  private let engine: Pairing
+  private var files: [String: Data] = [:]
+  private var clients: [ObjectIdentifier: NWConnection] = [:]
+  private var alive = true
+  private var streams = [ObjectIdentifier: PointerStream]()
+
+  init(lan: LAN, port: UInt16, web: URL, engine: Pairing) throws {
+    self.lan = lan
+    self.port = port
+    self.engine = engine
+    let tcp = NWProtocolTCP.Options()
+    tcp.noDelay = true
+    let params = NWParameters(tls: nil, tcp: tcp)
+    guard let address = IPv4Address(lan.ip), let portNumber = NWEndpoint.Port(rawValue: port) else {
+      throw URLError(.badURL)
+    }
+    params.requiredLocalEndpoint = .hostPort(host: .ipv4(address), port: portNumber)
+    params.allowLocalEndpointReuse = true
+    params.includePeerToPeer = false
+    listener = try NWListener(using: params)
+    for path in mime.keys {
+      let file = web.appendingPathComponent(path == "/" ? "index.html" : String(path.dropFirst()))
+      files[path] = try Data(contentsOf: file)
+    }
+  }
+  func start(_ status: @escaping (String?) -> Void) {
+    listener.stateUpdateHandler = { [weak self] state in
+      guard self?.alive == true else { return }
+      switch state {
+      case .ready: status(nil)
+      case .failed(let e), .waiting(let e): status(e.localizedDescription)
+      default: break
+      }
+    }
+    listener.newConnectionHandler = { [weak self] c in
+      guard let self, self.alive, self.clients.count < 32,
+        case .hostPort(.ipv4(let peer), _) = c.endpoint,
+        self.lan.admits(peer.debugDescription.components(separatedBy: "%")[0])
+      else {
+        c.cancel()
+        return
+      }
+      let id = ObjectIdentifier(c)
+      self.clients[id] = c
+      c.stateUpdateHandler = { [weak self] state in
+        switch state {
+        case .cancelled, .failed:
+          self?.clients.removeValue(forKey: id)
+          self?.streams.removeValue(forKey: id)
+        default: break
+        }
+      }
+      c.start(queue: .main)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak c, weak self] in
+        if self?.streams[id] == nil { c?.cancel() }
+      }
+      self.read(c, Data())
+    }
+    listener.start(queue: .main)
+  }
+  func stop() {
+    alive = false
+    listener.cancel()
+    for c in clients.values { c.cancel() }
+    clients.removeAll()
+    streams.removeAll()
+  }
+  private func read(_ c: NWConnection, _ existing: Data) {
+    c.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] bytes, _, end, err in
+      guard let self, self.alive, err == nil, let bytes, !bytes.isEmpty else {
+        c.cancel()
+        return
+      }
+      let data = existing + bytes
+      guard data.count <= 16384 else {
+        self.send(c, 413)
+        return
+      }
+      guard let split = data.range(of: Data("\r\n\r\n".utf8)) else {
+        if end { c.cancel() } else { self.read(c, data) }
+        return
+      }
+      guard let head = String(data: data[..<split.lowerBound], encoding: .utf8) else {
+        self.send(c, 400)
+        return
+      }
+      let lines = head.components(separatedBy: "\r\n")
+      let req = lines[0].split(separator: " ").map(String.init)
+      guard req.count == 3, req[2] == "HTTP/1.1" else {
+        self.send(c, 400)
+        return
+      }
+      var h = [String: String]()
+      for line in lines.dropFirst() {
+        guard let colon = line.firstIndex(of: ":") else {
+          self.send(c, 400)
+          return
+        }
+        let key = line[..<colon].lowercased()
+        if h[key] != nil && ["host", "origin", "content-length", "content-type"].contains(key) {
+          self.send(c, 400)
+          return
+        }
+        h[key] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+      }
+      let host = h["host"]?.lowercased() ?? ""
+      let validHost = [self.lan.ip, self.lan.host].contains { host == "\($0):\(self.port)" }
+      guard validHost, h["transfer-encoding"] == nil else {
+        self.send(c, 403)
+        return
+      }
+      let path = req[1].components(separatedBy: "?")[0]
+      if req[0] == "GET" {
+        if path == "/pointer" {
+          guard self.streams.count < 16, h["origin"]?.lowercased() == "http://" + host,
+            h["upgrade"]?.lowercased() == "websocket",
+            h["connection"]?.lowercased().split(separator: ",").contains(where: {
+              $0.trimmingCharacters(in: .whitespaces) == "upgrade"
+            }) == true,
+            h["sec-websocket-version"] == "13",
+            let key = h["sec-websocket-key"], Data(base64Encoded: key)?.count == 16,
+            data.endIndex == split.upperBound
+          else {
+            self.send(c, 403)
+            return
+          }
+          let pipe = PointerStream(c, engine)
+          self.streams[ObjectIdentifier(c)] = pipe
+          pipe.start(key)
+        } else if path == "/hello" {
+          self.send(c, 200, self.engine.hello(), "application/json")
+        } else if let page = self.files[path], let type = mime[path] {
+          self.send(c, 200, page, type)
+        } else {
+          self.send(c, 404)
+        }
+        return
+      }
+      guard req[0] == "POST", path == "/control",
+        h["origin"]?.lowercased() == "http://" + host,
+        h["content-type"]?.lowercased() == "application/json",
+        let length = Int(h["content-length"] ?? ""), (1...3072).contains(length)
+      else {
+        self.send(c, 403)
+        return
+      }
+      let body = Data(data[split.upperBound...])
+      if body.count < length && !end {
+        self.read(c, data)
+        return
+      }
+      guard body.count == length else {
+        self.send(c, 400)
+        return
+      }
+      let result = self.engine.handle(body)
+      self.send(c, result.0, result.1)
+    }
+  }
+  private func send(
+    _ c: NWConnection, _ code: Int, _ body: Data = Data(), _ type: String = "text/plain"
+  ) {
+    let line = "\(code) \(code == 200 ? "OK" : "Error")"
+    let cache = type == "image/png" ? "private, max-age=86400" : "no-store"
+    let headers = [
+      "HTTP/1.1 " + line, "Content-Type: " + type, "Content-Length: \(body.count)",
+      "Connection: close", "Cache-Control: " + cache, "X-Content-Type-Options: nosniff",
+      "Referrer-Policy: no-referrer", "X-Frame-Options: DENY",
+      "Cross-Origin-Resource-Policy: same-origin",
+      "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' ws://\(lan.ip):\(port) ws://\(lan.host):\(port); manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      "Permissions-Policy: camera=(), microphone=(), geolocation=()", "", "",
+    ]
+    c.send(
+      content: Data(headers.joined(separator: "\r\n").utf8) + body,
+      completion: .contentProcessed { _ in c.cancel() })
+  }
+}

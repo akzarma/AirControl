@@ -1,0 +1,73 @@
+import Darwin
+import Foundation
+
+// Local integration harness only. No event injection, power or volume APIs.
+@main struct Harness {
+  static func main() throws {
+    let folder = URL(fileURLWithPath: CommandLine.arguments[1])
+    let web = URL(fileURLWithPath: CommandLine.arguments[2])
+    let engine = try Pairing(folder: folder)
+    let test = LAN(ip: "127.0.0.1", mask: 0xff00_0000, interface: "lo0", host: "localhost")
+    let server = try LocalServer(lan: test, port: 18427, web: web, engine: engine)
+    var level = 46
+    var silent = false
+    var minutes = 0
+    let dir = folder.appendingPathComponent("params.json")
+    engine.state = {
+      var f: Fields = [
+        "name": "Living Room Mac", "volume": level, "muted": silent,
+        "permission": !FileManager.default.fileExists(
+          atPath: folder.appendingPathComponent("denied").path),
+        "player": "Safari", "awake": minutes * 60, "locked": false,
+      ]
+      if FileManager.default.fileExists(atPath: folder.appendingPathComponent("fixed").path) {
+        f["volume"] = nil
+        f["muted"] = nil
+      }
+      return f
+    }
+    engine.perform = { req in
+      switch req.op {
+      case "mute": silent.toggle()
+      case "volume": level = req.value ?? level
+      case "awake": minutes = req.value ?? 0
+      default: break
+      }
+      if req.op == "scroll" { print("ScrollDelta", req.y ?? 0) }
+      print("Simulated", req.op)
+      fflush(stdout)
+      return nil
+    }
+    let newCode: () -> Void = {
+      engine.begin()
+      try! json([
+        "pin": engine.invite!.pin,
+        "fragment": "#v1." + engine.advertisedKey + "." + engine.invite!.ticket,
+      ]).write(to: dir, options: .atomic)
+    }
+    let _ = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+      if !FileManager.default.fileExists(atPath: dir.path) { newCode() }
+      let flag = folder.appendingPathComponent("mouse-off")
+      if let phone = engine.phones.first {
+        let enabled = !FileManager.default.fileExists(atPath: flag.path)
+        if phone.pointer != enabled {
+          try! engine.edit(phone.id, alias: "Test Phone", pointer: enabled)
+          let reopened = try! Pairing(folder: folder)
+          precondition(reopened.phones == engine.phones && reopened.publicKey == engine.publicKey)
+          print("Saved mouse", enabled)
+          fflush(stdout)
+        }
+      }
+    }
+    server.start { problem in
+      if let problem {
+        print(problem)
+        exit(1)
+      }
+      newCode()
+      print("Ready")
+      fflush(stdout)
+    }
+    withExtendedLifetime(server) { RunLoop.main.run() }
+  }
+}

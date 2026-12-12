@@ -1,0 +1,319 @@
+import AppKit
+import SwiftUI
+
+extension View {
+  fileprivate func insetPanel(radius: CGFloat) -> some View {
+    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    return background(.white.opacity(0.065), in: shape)
+      .overlay(shape.strokeBorder(.white.opacity(0.08), lineWidth: 0.7))
+  }
+  @ViewBuilder fileprivate func capsuleButton() -> some View {
+    if #available(macOS 26.0, *) {
+      self.buttonStyle(.glass).buttonBorderShape(.capsule).foregroundStyle(.white)
+    } else {
+      self.buttonStyle(.bordered).buttonBorderShape(.capsule)
+    }
+  }
+}
+struct AirWindow: View {
+  @ObservedObject var model: AppModel
+  @State private var removing: Peer?
+  @State private var help = false
+  @State private var editing: Peer?
+  @State private var alias = ""
+  @State private var pointer = false
+  private var connecting: Bool { model.picture || model.phones.isEmpty }
+  var body: some View {
+    ZStack {
+      Color(nsColor: .windowBackgroundColor)
+      VStack(spacing: 0) {
+        HStack(spacing: 22) {
+          leading.frame(maxWidth: .infinity, alignment: .leading)
+          Group {
+            if !model.running { networkState } else if connecting { pairingPanel } else { devices }
+          }
+          .frame(width: 262, height: 326)
+          .padding(12).insetPanel(radius: 30)
+        }
+        .frame(height: 350)
+        Spacer()
+        footer
+      }.padding(.horizontal, 30).padding(.bottom, 22).padding(.top, 49)
+    }
+    .frame(width: 686, height: 488).ignoresSafeArea()
+    .foregroundStyle(.white).preferredColorScheme(.dark)
+    .alert(
+      "Remove \(removing?.displayName ?? "device")?",
+      isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+      presenting: removing
+    ) { phone in
+      Button("Cancel", role: .cancel) {}
+      Button("Remove", role: .destructive) { model.forget(phone) }
+    } message: { _ in
+      Text("It will need a new code to use this Mac again.")
+    }
+    .alert("Couldn’t save changes", isPresented: $model.failure) { Button("OK") {} }
+    .sheet(item: $editing) { phone in
+      VStack(alignment: .leading, spacing: 16) {
+        Text("Edit Device").font(.title2.bold())
+        TextField(phone.name, text: $alias).textFieldStyle(.roundedBorder)
+          .font(.body).controlSize(.large).accessibilityLabel("Device name")
+        Toggle("Mouse control", isOn: $pointer).toggleStyle(.switch)
+        Text("Allow this device to move the pointer, click and scroll on this Mac.")
+          .foregroundStyle(.secondary)
+        HStack {
+          Button("Remove…", role: .destructive) {
+            editing = nil
+            DispatchQueue.main.async { removing = phone }
+          }
+          Spacer()
+          Button("Cancel") { editing = nil }.keyboardShortcut(.cancelAction)
+          Button("Save") {
+            model.edit(phone, alias: alias, pointer: pointer)
+            editing = nil
+          }.keyboardShortcut(.defaultAction)
+        }
+      }.frame(width: 340).padding(24)
+    }
+    .sheet(isPresented: $help) {
+      VStack(alignment: .leading, spacing: 17) {
+        Text("Connecting to this Mac").font(.title2.bold())
+        Text(
+          "Keep AirControl running. Use your home network, with both devices on the same Wi-Fi or your Mac connected by Ethernet. Guest Wi-Fi can block nearby devices."
+        )
+        Text(
+          "If scanning fails, enter the numeric address in Safari and use the six-digit code. Allow incoming connections for AirControl if macOS asks, and allow local network access."
+        )
+        Text(
+          "To install the web remote, choose Share → Add to Home Screen in Safari. The Home Screen app may ask for its own code. Use Pair iPhone to make another."
+        )
+        Text(
+          "Use only trusted networks. The controls use encrypted messages, but Safari loads the app itself over local HTTP."
+        )
+        .foregroundStyle(.white.opacity(0.65))
+        HStack {
+          Spacer()
+          Button("Done") { help = false }.keyboardShortcut(.defaultAction)
+        }
+      }.frame(width: 360).padding(24).preferredColorScheme(.dark)
+    }
+  }
+  var leading: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 8) {
+        if let url = Bundle.main.resourceURL?.appendingPathComponent("Site/icon-180.png"),
+          let image = NSImage(contentsOf: url)
+        {
+          Image(nsImage: image).resizable().frame(width: 31, height: 31).clipShape(
+            .rect(cornerRadius: 7))
+        }
+        Text("AirControl").font(.system(size: 19, weight: .semibold))
+      }
+      Spacer()
+      Text(
+        !model.running
+          ? (model.paused ? "Remote paused" : "Local network")
+          : (connecting
+            ? "Pair your iPhone" : (model.active.isEmpty ? "Your devices" : "Connected"))
+      )
+      .font(.system(size: 32, weight: .bold)).tracking(-0.8).lineLimit(1).minimumScaleFactor(0.8)
+      Text(
+        !model.running
+          ? "Your Mac and iPhone connect directly over your home network."
+          : (connecting
+            ? "On the same Wi-Fi, scan this code with Camera to allow mouse and playback control."
+            : "Use your iPhone as a trackpad and media remote. Edit a saved device to change its access.")
+      )
+      .font(.system(size: 15)).lineSpacing(2)
+      .foregroundStyle(.white.opacity(0.74)).fixedSize(horizontal: false, vertical: true)
+      .padding(.top, 8).frame(maxWidth: 300, alignment: .leading)
+      Spacer()
+      if model.running && connecting {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Or enter this address in Safari").font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(.white.opacity(0.65))
+          HStack(spacing: 8) {
+            Text(model.address).font(.system(size: 16, weight: .semibold)).monospacedDigit()
+              .textSelection(.enabled)
+            Button {
+              model.copyAddress()
+            } label: {
+              Image(systemName: model.copied ? "checkmark" : "doc.on.doc").frame(
+                width: 19, height: 19)
+            }
+            .capsuleButton().help("Copy local address")
+          }
+        }
+      } else if model.running {
+        Button {
+          model.newInvite()
+        } label: {
+          Label("Pair iPhone", systemImage: "qrcode").foregroundStyle(.white).padding(
+            .horizontal, 5
+          ).frame(height: 29)
+        }
+        .capsuleButton()
+      } else {
+        Button {
+          if model.paused { model.setPaused(false) } else { model.network(force: true) }
+        } label: {
+          Text(model.paused ? "Resume AirControl" : "Try Again").frame(height: 29).padding(
+            .horizontal, 6)
+        }.capsuleButton()
+      }
+      Spacer()
+      HStack(spacing: 11) {
+        Image(systemName: model.permission ? "checkmark.circle.fill" : "hand.raised.fill")
+          .foregroundStyle(
+            model.permission
+              ? Color.green : Color.orange
+          ).font(.system(size: 18))
+        VStack(alignment: .leading, spacing: 3) {
+          Text("Accessibility").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+          Text(model.permission ? "Mouse and playback enabled" : "For mouse and playback").font(
+            .caption
+          ).foregroundStyle(.white.opacity(0.65))
+        }
+        Spacer()
+        if !model.permission {
+          Button("Enable") { Controls.askPermission() }.capsuleButton().help(
+            "Open Accessibility settings for AirControl")
+        }
+      }.padding(14).insetPanel(radius: 20)
+    }.frame(height: 337)
+  }
+  var footer: some View {
+    HStack(spacing: 9) {
+      Circle().fill(model.running ? Color.green : Color.orange).frame(width: 8, height: 8)
+      Text(
+        model.running
+          ? (model.local?.interface == "en0" ? "Local network" : "Connected locally")
+          : (model.paused ? "Paused" : "Offline")
+      )
+      .fontWeight(.medium)
+      if model.awake > 0 {
+        Button("End timer · \((model.awake+59)/60)m") { model.endTimer() }.capsuleButton()
+      }
+      Spacer()
+      if model.picture && !model.phones.isEmpty {
+        Button("Devices") { model.devices() }.capsuleButton()
+      }
+      Button {
+        help = true
+      } label: {
+        Image(systemName: "questionmark").frame(width: 16, height: 18)
+      }.capsuleButton().help("Connection help")
+      Menu {
+        Button(model.paused ? "Resume AirControl" : "Pause AirControl") {
+          model.setPaused(!model.paused)
+        }
+        if model.running {
+          Button("Copy Bonjour Address") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(model.accessURL, forType: .string)
+          }
+        }
+        Divider()
+        Button("Quit AirControl") { NSApp.terminate(nil) }.keyboardShortcut("q")
+      } label: {
+        Image(systemName: "ellipsis").frame(width: 22, height: 20)
+      }
+      .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize().padding(.horizontal, 9)
+      .padding(.vertical, 5).insetPanel(radius: 16)
+      .help("Options")
+    }.font(.system(size: 13)).frame(height: 34)
+  }
+  @ViewBuilder var pairingPanel: some View {
+    if let code = model.code, let image = model.qr {
+      VStack(spacing: 10) {
+        Image(nsImage: image).interpolation(.none).resizable()
+          .frame(width: 186, height: 186).padding(18)
+          .background(.white, in: RoundedRectangle(cornerRadius: 22))
+          .accessibilityLabel("Scan to pair with AirControl")
+        Text(String(code.prefix(3)) + " " + String(code.suffix(3)))
+          .font(.system(size: 32, weight: .semibold, design: .rounded)).tracking(3)
+          .monospacedDigit().foregroundStyle(.white)
+          .accessibilityLabel("Pairing code " + code.map(String.init).joined(separator: " "))
+        HStack(spacing: 7) {
+          Text(
+            "Expires in " + String(format: "%d:%02d", model.ticketTime / 60, model.ticketTime % 60)
+          ).monospacedDigit().foregroundStyle(.white.opacity(0.65))
+          Button {
+            model.newInvite()
+          } label: {
+            Image(systemName: "arrow.clockwise").frame(width: 14, height: 16)
+          }
+          .capsuleButton().help("New code").accessibilityLabel("New code")
+        }.font(.system(size: 13))
+      }
+    } else {
+      VStack(spacing: 15) {
+        Image(systemName: "qrcode").font(.system(size: 58, weight: .light))
+        Text("Code expired").font(.title2.bold())
+        Text("Generate a code when your iPhone is ready.").foregroundStyle(.white.opacity(0.65))
+          .multilineTextAlignment(.center).frame(width: 195)
+        Button("New Code") { model.newInvite() }.controlSize(.large).capsuleButton()
+      }
+    }
+  }
+  var networkState: some View {
+    VStack(spacing: 14) {
+      Image(systemName: model.paused ? "pause.circle" : "wifi").font(
+        .system(size: 52, weight: .light))
+      Text(model.paused ? "Remote access is off" : "Waiting for Wi-Fi").font(.title3.bold())
+      Text(
+        model.paused
+          ? "Your paired devices are saved." : model.issue ?? "Looking for your local network…"
+      )
+      .multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.65))
+    }.padding(18)
+  }
+  var devices: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Saved Devices").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+      ScrollView {
+        VStack(spacing: 12) {
+          ForEach(model.phones.reversed()) { phone in
+            let online = model.active.contains(phone.id)
+            HStack(spacing: 11) {
+              Image(
+                systemName: phone.name == "iPhone"
+                  ? "iphone" : phone.name == "iPad" ? "ipad" : "laptopcomputer"
+              )
+              .font(.title2).frame(width: 26)
+              VStack(alignment: .leading, spacing: 4) {
+                Text(phone.displayName).font(.headline).lineLimit(1).truncationMode(.middle)
+                if online {
+                  Text("Connected").foregroundStyle(Color.green).font(
+                    .caption)
+                } else {
+                  Text(phone.added.formatted(date: .abbreviated, time: .shortened)).font(.caption)
+                    .foregroundStyle(.white.opacity(0.65))
+                }
+              }
+              Spacer()
+              Button {
+                alias = phone.alias ?? ""
+                pointer = phone.pointer == true
+                editing = phone
+              } label: {
+                Image(systemName: "pencil").frame(width: 16, height: 20)
+              }.capsuleButton().help("Edit device").accessibilityLabel("Edit " + phone.displayName)
+            }.padding(.top, 4)
+            Toggle(
+              "Mouse control",
+              isOn: Binding(
+                get: { phone.pointer == true },
+                set: { model.edit(phone, alias: phone.alias ?? "", pointer: $0) }
+              )
+            ).toggleStyle(.switch).controlSize(.small).font(.callout)
+              .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+          }
+        }
+      }
+      Text("Close this window to keep AirControl in the menu bar.").font(.callout).foregroundStyle(
+        .white.opacity(0.65))
+    }.padding(12)
+  }
+}

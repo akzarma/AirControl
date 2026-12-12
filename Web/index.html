@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AirControl</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#191a1e" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="AirControl" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="/app.webmanifest" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <link rel="icon" href="/icon-192.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <symbol id="i-menu" viewBox="0 0 24 24">
+          <g stroke="none" fill="currentColor">
+            <circle cx="4.8" cy="12" r="1.85" />
+            <circle cx="12" cy="12" r="1.85" />
+            <circle cx="19.2" cy="12" r="1.85" />
+          </g>
+        </symbol>
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m5 15.5 7-7 7 7" stroke-width="2.8" /></symbol>
+        <symbol id="i-track" viewBox="0 0 36 32">
+          <path
+            stroke="none"
+            fill="currentColor"
+            d="M2 6Q2 3 5 4.8L18 14V6Q18 3 21 4.8L34 14Q36 16 34 18L21 27.2Q18 29 18 26V18L5 27.2Q2 29 2 26Z"
+          />
+        </symbol>
+        <symbol id="i-pad" viewBox="0 0 28 26">
+          <rect x="2" y="3" width="24" height="20" rx="4" />
+          <path d="M2 17.5h24M14 18v5" />
+        </symbol>
+        <symbol id="i-arrows" viewBox="0 0 26 26">
+          <path
+            d="m9.5 6 3.5-3.5L16.5 6m-7 14 3.5 3.5 3.5-3.5M6 9.5 2.5 13 6 16.5m14-7 3.5 3.5-3.5 3.5"
+            stroke-width="2.6"
+          />
+          <circle cx="13" cy="13" r="3.6" fill="currentColor" stroke="none" />
+        </symbol>
+        <symbol id="i-pointer" viewBox="0 0 32 34">
+          <path
+            d="M4.5 2.8C3.3 2.3 2.5 3 3 4.4l9.3 24q.8 2 2 .2l3.3-7.2 7.4 8c2 2 5.4-1.5 3.5-3.5l-7.6-7.8 7.1-3.2q2.1-1-.2-2Z"
+            fill="currentColor"
+            stroke="none"
+          />
+        </symbol>
+        <symbol id="i-tune" viewBox="0 0 24 24">
+          <path d="M2 6h4m5 0h11M2 12h12m5 0h3M2 18h6m5 0h9" />
+          <circle cx="8.5" cy="6" r="2.3" />
+          <circle cx="16.5" cy="12" r="2.3" />
+          <circle cx="10.5" cy="18" r="2.3" />
+        </symbol>
+        <symbol id="i-low" viewBox="0 0 18 26">
+          <path
+            fill="currentColor"
+            stroke="none"
+            d="M1 10q0-1.4 2-1.4h4l6.4-5.5q2.1-2 2.1 1v18q0 2-2.1.6L7 17.3H3q-2 0-2-2Z"
+          />
+        </symbol>
+        <symbol id="i-play" viewBox="0 0 40 36">
+          <g stroke="none" fill="currentColor">
+            <path
+              d="M2.5 6c0-2.3 1.55-3.25 3.47-1.92l15.5 11.93c1.38 1.07 1.38 2.91 0 3.98L5.97 31.92C4.05 33.25 2.5 32.3 2.5 30z"
+            />
+            <rect x="24.5" y="4.1" width="5" height="27.8" rx="1.8" />
+            <rect x="33" y="4.1" width="5" height="27.8" rx="1.8" />
+          </g>
+        </symbol>
+        <symbol id="i-speaker" viewBox="0 0 28 26">
+          <path
+            d="M2 10.5c0-1.2.6-1.8 1.9-1.8h3.4l5.5-5.1c1-.9 2.1-.5 2.1.9v17c0 1.4-1.1 1.8-2.1.9l-5.5-5H3.9C2.6 17.4 2 16.8 2 15.5z"
+            fill="currentColor"
+            stroke="none"
+          />
+          <path d="M18.3 9.4a5.4 5.4 0 0 1 0 7.2m3-10.2a9.7 9.7 0 0 1 0 13.2m3-16.3a14 14 0 0 1 0 19.4" />
+        </symbol>
+        <symbol id="i-muted" viewBox="0 0 28 26">
+          <path
+            d="M2 10.5c0-1.2.6-1.8 1.9-1.8h3.4l5.5-5.1c1-.9 2.1-.5 2.1.9v17c0 1.4-1.1 1.8-2.1.9l-5.5-5H3.9C2.6 17.4 2 16.8 2 15.5z"
+            fill="currentColor"
+            stroke="none"
+          />
+          <path d="m19 9.5 7 7m0-7-7 7" />
+        </symbol>
+        <symbol id="i-back" viewBox="0 0 24 24">
+          <path d="M8.5 4 2.8 9.6l5.7 5.6M3.3 9.6h12a5 5 0 0 1 0 10H11" stroke-width="2.3" />
+        </symbol>
+        <symbol id="i-full" viewBox="0 0 24 24">
+          <path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" stroke-width="2.4" />
+        </symbol>
+        <symbol id="i-awake" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4.8" fill="currentColor" stroke="none" />
+          <path
+            d="M12 1.5V4m0 16v2.5M1.5 12H4m16 0h2.5M4.6 4.6l1.8 1.8m11.2 11.2 1.8 1.8m0-14.8-1.8 1.8M6.4 17.6l-1.8 1.8"
+          />
+        </symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24">
+          <path d="M7.3 10V7.2C7.3.4 16.7.4 16.7 7.2V10" stroke-width="2.1" />
+          <rect x="4.6" y="9.7" width="14.8" height="12" rx="3" fill="currentColor" stroke="none" />
+        </symbol>
+        <symbol id="i-mac" viewBox="0 0 28 24">
+          <rect x="3" y="4" width="22" height="14.8" rx="2.4" />
+          <path d="M1 20h26" />
+        </symbol>
+        <symbol id="i-share" viewBox="0 0 24 24">
+          <path
+            d="M8 9H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-2M12 15V2M7.5 6.5 12 2l4.5 4.5"
+          />
+        </symbol>
+        <symbol id="i-wifi" viewBox="0 0 24 24">
+          <path
+            d="M2 7.4a15.5 15.5 0 0 1 20 0M5.3 11.4a10.5 10.5 0 0 1 13.4 0m-10 4a5.2 5.2 0 0 1 6.6 0"
+            stroke-width="2.5"
+          />
+          <circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none" />
+        </symbol>
+        <symbol id="i-code" viewBox="0 0 24 24"><path d="M4 8h16M3 16h16M10 3 7 21M17 3l-3 18" /></symbol>
+        <symbol id="i-tick" viewBox="0 0 24 24"><path d="M4 12.5 10 18 20 6" stroke-width="2.5" /></symbol>
+      </defs>
+    </svg>
+
+    <main>
+      <section class="entry" id="loading" aria-live="polite">
+        <img class="logo" src="/icon-180.png" alt="" width="84" height="84" />
+        <h1>AirControl</h1>
+        <p>Connecting to your Mac…</p>
+      </section>
+      <section class="entry" id="pair" hidden>
+        <div class="intro">
+          <img class="logo" src="/icon-180.png" alt="" width="78" height="78" />
+          <h1>Pair with your Mac</h1>
+          <p>Enter the code shown in AirControl on your Mac.</p>
+        </div>
+        <form id="pairForm" novalidate>
+          <div class="pin glass">
+            <input
+              id="code"
+              autocomplete="one-time-code"
+              inputmode="numeric"
+              enterkeyhint="go"
+              type="text"
+              pattern="[0-9]{6}"
+              maxlength="12"
+              aria-label="Six-digit pairing code"
+              placeholder="000000"
+              required
+            />
+          </div>
+          <p id="pairNote" role="status"></p>
+          <button class="primary" id="connect" disabled>Connect</button>
+        </form>
+        <button class="tip" data-show="install">
+          <svg><use href="#i-share" /></svg>Add to Home Screen
+        </button>
+        <button class="tip subtle" data-show="help">Where’s my code?</button>
+      </section>
+      <section id="remote" hidden>
+        <header>
+          <button class="round glass" data-op="back" aria-label="Back, press Escape">
+            <svg><use href="#i-back" /></svg>
+          </button>
+          <button id="device" data-show="device">
+            <span class="dot"></span><span id="name">Mac</span><svg><use href="#i-chevron" /></svg>
+          </button>
+          <button class="round glass" id="menu" data-show="settings" aria-label="More controls">
+            <svg><use href="#i-menu" /></svg>
+          </button>
+        </header>
+        <div class="panel">
+          <div
+            id="pad"
+            role="button"
+            tabindex="0"
+            aria-label="Trackpad. Swipe to move, tap to click. Use two fingers to scroll or tap for a secondary click."
+          >
+            <div class="touch"></div>
+            <div class="hint">
+              <svg><use href="#i-pointer" /></svg><span id="hint">Tap to click</span>
+            </div>
+          </div>
+          <div class="wheelArea" hidden>
+            <div class="wheel" role="group" aria-label="Navigation">
+              <button data-op="up" aria-label="Up">
+                <svg><use href="#i-chevron" /></svg>
+              </button>
+              <button data-op="right" aria-label="Right">
+                <svg><use href="#i-chevron" /></svg>
+              </button>
+              <button data-op="down" aria-label="Down">
+                <svg><use href="#i-chevron" /></svg>
+              </button>
+              <button data-op="left" aria-label="Left">
+                <svg><use href="#i-chevron" /></svg>
+              </button>
+              <button data-op="select" class="round" aria-label="OK, press Return">OK</button>
+            </div>
+          </div>
+        </div>
+        <div class="controls">
+          <div class="context">
+            <div>
+              <h1 id="mode">Trackpad</h1>
+              <div id="subhead">Two fingers to scroll</div>
+            </div>
+            <button class="round" data-show="tune" aria-label="Trackpad settings">
+              <svg><use href="#i-tune" /></svg>
+            </button>
+          </div>
+          <div class="transport">
+            <button data-op="previous" aria-label="Previous track">
+              <svg><use href="#i-track" /></svg>
+            </button>
+            <button data-op="play" class="mainKey" aria-label="Play or pause">
+              <svg><use href="#i-play" /></svg>
+            </button>
+            <button data-op="next" aria-label="Next track">
+              <svg><use href="#i-track" /></svg>
+            </button>
+          </div>
+          <div class="volume">
+            <button data-op="mute" aria-label="Mute" id="mute">
+              <svg><use href="#i-low" /></svg>
+            </button>
+            <div class="slide">
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value="0"
+                step="1"
+                id="volume"
+                aria-label="Mac volume"
+              /><span class="rail"><span></span></span>
+            </div>
+            <button id="louder" aria-label="Raise volume">
+              <svg><use href="#i-speaker" /></svg>
+            </button>
+            <output id="level" for="volume">—</output>
+            <span id="fixed" hidden>Volume controlled by output</span>
+          </div>
+        </div>
+        <div class="dock">
+          <div class="tools glass">
+            <button id="switch" aria-label="Show arrows">
+              <svg><use href="#i-arrows" /></svg><span>Arrows</span>
+            </button>
+            <button data-op="full">
+              <svg><use href="#i-full" /></svg>Full screen
+            </button>
+            <button data-show="awake" id="awake">
+              <svg><use href="#i-awake" /></svg><span id="awakeLabel">Stay awake</span>
+            </button>
+          </div>
+          <button class="glass round" data-show="lock" aria-label="Lock Mac">
+            <svg><use href="#i-lock" /></svg>
+          </button>
+        </div>
+      </section>
+      <section id="offline" class="entry" hidden>
+        <div class="logo glass">
+          <svg><use href="#i-wifi" /></svg>
+        </div>
+        <h1 id="unavailable">Mac out of reach</h1>
+        <p id="reason">Check that AirControl is open and both devices are on the same Wi-Fi.</p>
+        <button class="primary" id="retry">Try Again</button>
+        <button class="tip" data-show="help">Connection help</button>
+        <button class="tip danger" id="clearSaved" data-show="offlineForget" hidden>Forget Saved Mac</button>
+      </section>
+    </main>
+    <div id="notice" role="status" hidden></div>
+    <dialog id="sheet" aria-labelledby="sheetTitle">
+      <div class="sheetHead">
+        <h2 id="sheetTitle"></h2>
+        <button class="round glass" id="close" aria-label="Close">
+          <svg><use href="#i-x" /></svg>
+        </button>
+      </div>
+      <div id="sheetBody"></div>
+    </dialog>
+    <noscript>AirControl needs JavaScript to connect to your Mac.</noscript>
+  </body>
+</html>
