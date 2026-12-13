@@ -51,7 +51,7 @@ def voice_setup(context, engine):
         elif url == base + "voice-status":
             route.fulfill(json=health)
         elif url.startswith(base):
-            path = url[len(base):].split("?")[0]
+            path = url[len(base) :].split("?")[0]
             route.fulfill(path=root / "Site" / (path or "index.html"))
         else:
             route.abort()
@@ -71,7 +71,9 @@ def voice_setup(context, engine):
     expect(panel.locator(".trustSteps a").first).to_be_hidden()
     expect(panel.get_by_text("Open secure address")).to_be_hidden()
     page.close()
-    print(engine, "untrusted Voice setup, direct HTTPS fallback and disabled Voice passed")
+    print(
+        engine, "untrusted Voice setup, direct HTTPS fallback and disabled Voice passed"
+    )
 
 
 def exercise(browser, engine):
@@ -100,8 +102,21 @@ def exercise(browser, engine):
     )
     voice_setup(context, engine)
     with serve(folder) as config:
+        # An older HTTP Home Screen icon opens the secure setup link without
+        # a new QR. The link carries only the Mac's public identifier.
+        secure = site + "?setup=voice#mac." + config["key"]
+        migrated = context.new_page()
+        migrated.goto(secure)
+        expect(migrated.locator("#voiceStart button")).to_be_enabled()
+        expect(migrated.locator("#voiceStart")).to_contain_text("Add to Home Screen")
+        expect(migrated).to_have_url(site + "?setup=voice")
+        migrated.screenshot(path=root / (engine + "-secure-install.png"))
+        migrated.close()
         safari = context.new_page()
         safari.goto(site + "#install." + config["key"] + "." + config["ticket"])
+        expect(safari.locator("#voiceStart button")).to_be_enabled()
+        expect(safari.locator(".handoff")).to_be_empty()
+        safari.goto(secure)
         expect(safari.locator("#voiceStart button")).to_be_enabled()
         expect(safari.locator(".handoff")).to_be_empty()
         safari.tap("#voiceStart button")
@@ -119,6 +134,17 @@ def exercise(browser, engine):
         app.goto(site + "?home=1")
         expect(app.locator("#remote")).to_be_visible()
         expect(app.locator("#padMic")).to_be_visible()
+        app.tap("#menu")
+        app.tap('#sheetBody [data-show="voice"]')
+        expect(app.locator("#talk")).to_be_enabled()
+        expect(app.locator("#voiceState")).to_have_text("Tap to speak")
+        expect(app.locator(".trustSteps")).to_have_count(0)
+        expect(app).to_have_url(site + "?home=1")
+        app.tap("#close")
+        print(
+            engine,
+            "secure Voice install, independent Home Screen mic and no certificate loop passed",
+        )
         (folder / "disablePointer").touch()
         app.wait_for_timeout(275)
         app.reload()
@@ -155,7 +181,10 @@ def exercise(browser, engine):
         expect(app.locator("#notice")).to_contain_text("Updated to")
         expect(app).to_have_url(site + "?home=1")
         expect(app.locator("#padMic")).to_be_hidden()
-        print(engine, "failed update, retry, new revision and saved Home Screen access passed")
+        print(
+            engine,
+            "failed update, retry, new revision and saved Home Screen access passed",
+        )
         app.tap("#device")
         expect(app.locator("#sheet")).to_contain_text("Living Room Phone")
         app.tap('[data-show="forget"]')

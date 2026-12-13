@@ -273,7 +273,7 @@ final class LocalServer {
       }
       let path = req[1].components(separatedBy: "?")[0]
       if req[0] == "GET" {
-        if path == "/pointer" || (self.secure && path == "/voice") {
+        if path == "/pointer" || path == "/screen" || (self.secure && path == "/voice") {
           guard self.streams.count < 16, h["origin"]?.lowercased() == self.origin + host,
             h["upgrade"]?.lowercased() == "websocket",
             h["connection"]?.lowercased().split(separator: ",").contains(where: {
@@ -286,7 +286,7 @@ final class LocalServer {
             self.send(c, 403)
             return
           }
-          let pipe = PointerStream(c, engine, voice: path == "/voice")
+          let pipe = PointerStream(c, engine, voice: path == "/voice", screen: path == "/screen")
           self.streams[ObjectIdentifier(c)] = pipe
           pipe.start(key)
         } else if path == "/voice-ready", self.secure {

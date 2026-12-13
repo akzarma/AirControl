@@ -695,7 +695,9 @@ dialog::backdrop {
   }
 }
 @keyframes checkingVersion {
-  to { transform: rotate(-360deg); }
+  to {
+    transform: rotate(-360deg);
+  }
 }
 .list svg + svg {
   margin-left: auto;
@@ -769,7 +771,8 @@ dialog::backdrop {
 @media (min-width: 620px) and (orientation: landscape) {
   #remote {
     max-width: 1090px;
-    padding: var(--top) max(18px, env(safe-area-inset-right)) var(--bottom) max(18px, env(safe-area-inset-left));
+    padding: var(--top) max(18px, env(safe-area-inset-right)) var(--bottom)
+      max(18px, env(safe-area-inset-left));
     column-gap: clamp(14px, 3vw, 34px);
     row-gap: 12px;
     grid-template-columns: 64px 1.12fr minmax(248px, 1fr);
@@ -874,7 +877,8 @@ dialog::backdrop {
   clip-path: inset(0 round clamp(26px, 8vw, 39px));
   isolation: isolate;
 }
-#pad #padPress {
+#pad #padPress,
+#screenPad input[switch] {
   position: absolute;
   top: 50%;
   left: 50%;
@@ -1743,4 +1747,92 @@ dialog {
 }
 .voiceSetup p.handoff:empty {
   display: none;
+}
+
+/* Keep the entire glass, including the letterbox, available to the pointer.
+   The close button is the only control above the trackpad. */
+#screenWindow {
+  container-type: size;
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: #000;
+  overflow: hidden;
+  touch-action: none;
+}
+#screenLandscape,
+#screenPad {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  overflow: hidden;
+}
+#screenPad {
+  cursor: crosshair;
+  isolation: isolate;
+}
+#screenPad .touch {
+  pointer-events: none;
+  width: 42px;
+  height: 42px;
+  margin: -21px;
+  box-shadow:
+    inset 0 0 0 1px #ffffff50,
+    0 1px 7px #0003;
+}
+#screenImage {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+#screenPad.pressed::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 22px #fff3;
+  pointer-events: none;
+}
+#screenExit {
+  position: absolute;
+  left: max(10px, env(safe-area-inset-left));
+  top: max(10px, env(safe-area-inset-top));
+  width: 44px;
+  height: 44px;
+  background-color: #18181bb8;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+#screenExit svg {
+  width: 19px;
+  height: 19px;
+}
+#screenStatus {
+  position: absolute;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  border-radius: 30px;
+  padding: 11px 18px;
+  background: #17171acf;
+  border: 1px solid #ffffff26;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+@media (orientation: portrait) {
+  #screenLandscape {
+    width: 100dvh;
+    height: 100vw;
+    width: 100cqh;
+    height: 100cqw;
+    transform-origin: 0 0;
+    transform: rotate(90deg) translateY(-100%);
+  }
+  #screenExit {
+    top: 10px;
+    left: max(10px, env(safe-area-inset-top));
+  }
 }

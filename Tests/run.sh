@@ -8,3 +8,6 @@ xcrun swiftc -swift-version 5 Host/Pairing.swift Host/Keyboard.swift Host/Playba
 bash bundle.sh "$stage/Site"
 xcrun swiftc -D AIRCONTROL_TEST -swift-version 5 Host/LAN.swift Host/PointerStream.swift Host/Pairing.swift Tests/TestHost.swift -o "$stage/Simulator"
 python3 Tests/Remote.py "$stage"
+xcrun swiftc -D AIRCONTROL_TEST -swift-version 5 -target "$(uname -m)-apple-macosx14.0" \
+  Host/{LAN,Pairing,PointerStream,ScreenView}.swift Tests/ScreenHost.swift -o "$stage/ScreenHost"
+python3 Tests/Screen.py "$stage"

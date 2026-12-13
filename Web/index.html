@@ -184,6 +184,10 @@
           <path d="M7.3 10V7.2C7.3.4 16.7.4 16.7 7.2V10" stroke-width="2.1" />
           <rect x="4.6" y="9.7" width="14.8" height="12" rx="3" fill="currentColor" stroke="none" />
         </symbol>
+        <symbol id="i-screen" viewBox="0 0 26 24">
+          <rect x="1.5" y="3" width="23" height="15" rx="3" />
+          <path d="M9 21.5h8M13 18v3M14.5 7H20v5.5M20 7l-6.5 6.5" />
+        </symbol>
         <symbol id="i-mac" viewBox="0 0 28 24">
           <rect x="3" y="4" width="22" height="14.8" rx="2.4" />
           <path d="M1 20h26" />
@@ -193,7 +197,9 @@
           <path d="M12 6v6l4 2.5" />
         </symbol>
         <symbol id="i-update" viewBox="0 0 24 24">
-          <path d="M20.5 10a8.75 8.75 0 0 0-15.8-2.8L3 10m0-5v5h5M3.5 14a8.75 8.75 0 0 0 15.8 2.8L21 14m0 5v-5h-5" />
+          <path
+            d="M20.5 10a8.75 8.75 0 0 0-15.8-2.8L3 10m0-5v5h5M3.5 14a8.75 8.75 0 0 0 15.8 2.8L21 14m0 5v-5h-5"
+          />
         </symbol>
         <symbol id="i-star" viewBox="0 0 24 24">
           <path
@@ -372,6 +378,24 @@
         <button class="tip danger" id="clearSaved" data-show="offlineForget" hidden>Forget Saved Mac</button>
       </section>
     </main>
+    <section id="screenWindow" role="dialog" aria-label="Screen View" aria-modal="true" hidden>
+      <div id="screenLandscape">
+        <div
+          id="screenPad"
+          role="button"
+          tabindex="0"
+          aria-label="Mac display and trackpad. Swipe to move, tap to click, use two fingers to scroll or right-click."
+        >
+          <canvas id="screenImage" width="1" height="1" aria-hidden="true"></canvas>
+          <input type="checkbox" switch tabindex="-1" aria-hidden="true" hidden />
+          <div class="touch"></div>
+        </div>
+        <button class="round glass" id="screenExit" aria-label="Close Screen View">
+          <svg><use href="#i-x" /></svg>
+        </button>
+        <div id="screenStatus" role="status">Connecting…</div>
+      </div>
+    </section>
     <div id="notice" role="status" hidden></div>
     <dialog id="sheet" aria-labelledby="sheetTitle">
       <div class="sheetHead">

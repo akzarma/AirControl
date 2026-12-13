@@ -8,6 +8,9 @@ final class AppModel: ObservableObject {
   static let port: UInt16 = 8427
   let session: Pairing
   private let controls = Controls()
+  private let screen = ScreenView()
+  @Published private(set) var sharingWith: String?
+  @Published var needsScreenAccess = false
   private var server: LocalServer?
   private var timer: Timer?
   private var opened = false
@@ -202,6 +205,21 @@ final class AppModel: ObservableObject {
       }
       return result
     }
+    screen.allowed = { [weak self] device in
+      guard let self, self.running, !self.paused, self.controls.permission, !self.controls.locked
+      else { return false }
+      return self.session.phones.contains {
+        $0.id == device && $0.pointer == true && $0.screenView == true
+      }
+    }
+    screen.changed = { [weak self] device in
+      self?.sharingWith = device
+      self?.didChange?()
+    }
+    session.screenFrame = { [weak self] id, device in
+      self?.screen.read(id, device) ?? json(["error": "unavailable"])
+    }
+    session.screenEnded = { [weak self] id in self?.screen.end(id) }
     session.voice = { [weak self] message, stream, phone in
       self?.voice(message, stream, phone) ?? ["error": "Voice off"]
     }
@@ -226,6 +244,7 @@ final class AppModel: ObservableObject {
   }
   func stop() {
     timer?.invalidate()
+    screen.stop()
     closeVoice()
     server?.stop()
     controls.endAwake()
@@ -258,6 +277,19 @@ final class AppModel: ObservableObject {
   func edit(_ phone: Peer, alias: String, pointer: Bool) {
     do { try session.edit(phone.id, alias: alias, pointer: pointer) } catch { failure = true }
   }
+  func allowScreen(_ phone: Peer, _ enabled: Bool) {
+    if enabled && !ScreenView.authorize() {
+      needsScreenAccess = true
+      return
+    }
+    do { try session.allowScreen(phone.id, enabled: enabled) } catch { failure = true }
+  }
+  func stopSharing() {
+    if let id = sharingWith, let phone = phones.first(where: { $0.id == id }) {
+      allowScreen(phone, false)
+    }
+    screen.stop()
+  }
   func forget(_ phone: Peer) {
     do { try session.revoke(phone.id) } catch { failure = true }
   }
@@ -280,6 +312,7 @@ final class AppModel: ObservableObject {
   func network(force: Bool = false) {
     let lan = paused ? nil : LAN.current()
     if !force && local == lan && (server != nil || paused || issue != nil) { return }
+    screen.stop()
     closeVoice()
     server?.stop()
     server = nil
@@ -310,6 +343,7 @@ final class AppModel: ObservableObject {
     let allowed = controls.permission
     if allowed != permission { permission = allowed }
     if awake != controls.awake { awake = controls.awake }
+    if let viewer = screen.phone, !screen.allowed(viewer) { screen.stop() }
     if phones != session.phones {
       if phones.count < session.phones.count { picture = false }
       phones = session.phones

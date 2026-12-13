@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Network
 
-// A deliberately small same-port WebSocket for ordered pointer or voice records.
+// A deliberately small same-port WebSocket for ordered pointer, screen or voice records.
 // The browser sends short, masked binary records. No extensions or fragmentation.
 final class PointerStream {
   private let connection: NWConnection
@@ -12,10 +12,13 @@ final class PointerStream {
   private var writes = 0
   private var closing = false
   private let voiceID: UUID?
+  private let screenID: UUID?
   deinit {
     if let voiceID { engine.voiceEnded(voiceID) }
+    if let screenID { engine.screenEnded(screenID) }
   }
-  init(_ connection: NWConnection, _ engine: Pairing, voice: Bool = false) {
+  init(_ connection: NWConnection, _ engine: Pairing, voice: Bool = false, screen: Bool = false) {
+    screenID = screen ? UUID() : nil
     voiceID = voice ? UUID() : nil
     self.connection = connection
     self.engine = engine
@@ -93,7 +96,9 @@ final class PointerStream {
       case 0x89: send(body, 0x8A)
       case 0x8A: break
       default:
-        let result = engine.handle(body, stream: true, voiceID: voiceID)
+        // A slow receiver cannot enqueue a backlog of display frames.
+        guard screenID == nil || writes == 0 else { return false }
+        let result = engine.handle(body, stream: true, voiceID: voiceID, screenID: screenID)
         guard result.0 == 200 else { return false }
         lastActivity = engine.now
         send(result.1, 0x82)
@@ -103,8 +108,14 @@ final class PointerStream {
   }
   private func send(_ data: Data, _ opcode: UInt8) {
     let n = data.count
-    let header: [UInt8] =
-      n < 126 ? [opcode, UInt8(n)] : [opcode, 126, UInt8(n >> 8), UInt8(n & 255)]
+    let header: [UInt8]
+    if n < 126 {
+      header = [opcode, UInt8(n)]
+    } else if n <= 65535 {
+      header = [opcode, 126, UInt8(n >> 8), UInt8(n & 255)]
+    } else {
+      header = [opcode, 127] + withUnsafeBytes(of: UInt64(n).bigEndian) { Array($0) }
+    }
     writes += 1
     connection.send(
       content: Data(header) + data,

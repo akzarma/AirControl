@@ -82,7 +82,7 @@ export class PointerLink {
 // Keep click feedback on the phone. The click packet never waits for animation
 // or a host response. WebKit supplies its own tick for a direct switch tap.
 export function clickFeedback(area, enabled) {
-  const press = area.querySelector("#padPress");
+  const press = area.querySelector("input[switch]");
   const vibration = typeof navigator.vibrate === "function";
   const useSwitch =
     !vibration &&
@@ -170,7 +170,7 @@ export function clickFeedback(area, enabled) {
   return { sync, reset, tick, levelStart, level, step, supported: useSwitch || vibration };
 }
 
-export function trackpad(area, link, authorize, speed, notice, feedback) {
+export function trackpad(area, link, authorize, speed, notice, feedback, turned = () => false) {
   let points = new Map();
   let fingers = 0,
     began = 0,
@@ -213,7 +213,9 @@ export function trackpad(area, link, authorize, speed, notice, feedback) {
   }
   function locate(e) {
     const r = area.getBoundingClientRect();
-    spot.style.transform = "translate3d(" + (e.clientX - r.left) + "px," + (e.clientY - r.top) + "px,0)";
+    const x = turned() ? e.clientY - r.top : e.clientX - r.left;
+    const y = turned() ? r.right - e.clientX : e.clientY - r.top;
+    spot.style.transform = "translate3d(" + x + "px," + y + "px,0)";
   }
   area.oncontextmenu = (e) => e.preventDefault();
   area.onpointerdown = (e) => {
@@ -252,8 +254,9 @@ export function trackpad(area, link, authorize, speed, notice, feedback) {
     p.y = e.clientY;
     // Small movements are precise. A flick can cross a large external display.
     const gain = fingers === 1 ? speed() * (1.15 + Math.min(4.65, Math.hypot(x, y) * 0.19)) : 1.35;
-    dx += x * gain;
-    dy += y * gain;
+    // In the portrait fallback the landscape surface is rotated clockwise.
+    dx += (turned() ? y : x) * gain;
+    dy += (turned() ? -x : y) * gain;
     last = performance.now();
     // Send immediately at ordinary touch rates. Coalesce bursts between samples.
     if (last - sentAt >= 7.5) flush();

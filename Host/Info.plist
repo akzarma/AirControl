@@ -4,8 +4,8 @@
 <key>CFBundleName</key><string>AirControl</string>
 <key>CFBundleDisplayName</key><string>AirControl</string>
 <key>CFBundleIdentifier</key><string>app.aircontrol.local.mac</string>
-<key>CFBundleVersion</key><string>10</string>
-<key>CFBundleShortVersionString</key><string>0.6.1</string>
+<key>CFBundleVersion</key><string>11</string>
+<key>CFBundleShortVersionString</key><string>0.7.0</string>
 <key>CFBundleExecutable</key><string>AirControl</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AirControl.icns</string>
@@ -18,6 +18,8 @@
 <string>AirControl lets your iPhone find nearby AirControl Macs and control this Mac on the same Wi-Fi.</string>
 <key>NSAccessibilityUsageDescription</key>
 <string>AirControl moves the pointer and sends text, playback, navigation and lock shortcuts when you tap your paired remote.</string>
+<key>NSScreenCaptureUsageDescription</key>
+<string>Screen View shares your display and cursor with a device you enable in AirControl. It stops when you leave Screen View.</string>
 <key>NSAudioCaptureUsageDescription</key>
 <string>AirControl routes its own audio from your iPhone into AirControl Mic for dictation. Other Mac apps and the Mac microphone are not recorded.</string>
 </dict></plist>

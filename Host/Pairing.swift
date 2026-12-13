@@ -7,6 +7,11 @@ struct Peer: Codable, Equatable, Identifiable {
   let added: Date
   var alias: String?
   var pointer: Bool?
+  // This grant can only be set on the Mac. Nearby enrollment never includes it.
+  var screenView: Bool?
+  var deviceTag: String {
+    SHA256.hash(data: Data(id.utf8)).prefix(3).map { String(format: "%02X", $0) }.joined()
+  }
   // Safari and its Home Screen install have independent keys but share
   // one entry, one set of permissions and one revocation on the Mac.
   var homeKey: String?
@@ -108,6 +113,9 @@ final class Pairing {
   var keyboardTarget: () -> Fields = { [:] }
   var voice: (Message, UUID, String) -> Fields = { _, _, _ in ["error": "Voice is off on your Mac."]
   }
+  // The screen socket returns either an authenticated JPEG or a JSON status.
+  var screenFrame: (UUID, String) -> Data = { _, _ in json(["error": "unavailable"]) }
+  var screenEnded: (UUID) -> Void = { _ in }
   var voiceEnded: (UUID) -> Void = { _ in }
   var perform: (Message) -> String? = { _ in "Not available." }
   var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -192,6 +200,15 @@ final class Pairing {
     clears[id] = nil
     if let key = list[i].homeKey { clears[key] = nil }
     list[i].pointer = pointer
+    if !pointer { list[i].screenView = nil }
+    try commit(list)
+    change()
+  }
+  func allowScreen(_ id: String, enabled: Bool) throws {
+    var list = phones
+    guard let i = list.firstIndex(where: { $0.id == id }), !enabled || list[i].pointer == true
+    else { return }
+    list[i].screenView = enabled ? true : nil
     try commit(list)
     change()
   }
@@ -224,7 +241,7 @@ final class Pairing {
   // Every command and response has its own direction key, fresh nonce and
   // authenticated request nonce. A fresh salt at each launch separates epochs.
   func handle(
-    _ input: Data, stream: Bool = false, voiceID: UUID? = nil,
+    _ input: Data, stream: Bool = false, voiceID: UUID? = nil, screenID: UUID? = nil,
     address: String = "", home: String? = nil, install: ((String) -> Void)? = nil
   ) -> (Int, Data) {
     let tick = now
@@ -268,12 +285,24 @@ final class Pairing {
         purgeAt = tick + 1
       }
       let audio = ["voiceStart", "voiceAudio", "voiceEnd"].contains(msg.op)
-      guard stream == (msg.pointer || audio), audio == (voiceID != nil) else {
+      let screen = msg.op == "screenFrame"
+      guard stream == (msg.pointer || audio || screen), audio == (voiceID != nil),
+        screen == (screenID != nil)
+      else {
         return (400, Data())
       }
       let skew = stream ? 0.45 : 6.0
       guard abs(tick - msg.t) <= skew, tried[raw + nonce] == nil else { return (409, Data()) }
       tried[raw + nonce] = tick + 2 * skew + 0.1
+      if let screenID {
+        guard let phone = phones.first(where: { $0.owns(wire.key) }),
+          phone.pointer == true, phone.screenView == true
+        else { return (403, Data()) }
+        lastSeen[phone.id] = tick
+        let frame = screenFrame(screenID, phone.id)
+        let sealed = try ChaChaPoly.seal(frame, using: keys.reply, authenticating: nonce)
+        return (200, sealed.combined)
+      }
       let reply: Fields
       if let voiceID {
         guard let phone = phones.first(where: { $0.owns(wire.key) }), phone.pointer == true else {
@@ -421,6 +450,8 @@ final class Pairing {
     if m.op != "state" && m.op != "pair" { error = perform(m) }
     var result = state()
     result["pointer"] = phone.pointer == true
+    result["screenView"] = phone.screenView == true && phone.pointer == true
+    result["deviceTag"] = phone.deviceTag
     result["device"] = phone.displayName
     if let e = error { result["error"] = e }
     return result

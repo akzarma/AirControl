@@ -36,11 +36,22 @@
 | Dictate into a Mac field | Set up [Voice with Wispr Flow](#voice-with-wispr-flow), then tap the mic in the trackpad corner. |
 | Adjust feedback | Open **Trackpad settings → Haptic feedback**. Direct taps can tick on supported phones. iOS controls the strength. |
 | Navigate a player | Select **Arrows** to reveal the directional pad and Return. Hold an arrow to repeat. Back sends Escape. |
+| Screen View | Choose **… → Screen View** to see your Mac in landscape and use the whole phone as a trackpad. |
 | Full screen | Toggle the active supported app’s window with Control-Command-F. |
 | Stay awake | Keep the display on for 30 minutes, 1 hour, 2 hours or 3 hours. |
 | Lock | Tap the separate lock button and confirm. Unlock in person on the Mac. |
 
 <p align="center"><img src="Docs/Landscape.png" width="820" alt="Landscape layout with a side rail, trackpad and playback controls"></p>
+
+## Screen View
+
+1. On the phone, open **… → Screen View**. The first time, note the six characters next to the device name.
+2. In AirControl on your Mac, find that device in **Saved Devices**. Leave **Mouse and keyboard** on and enable **Screen View**. Allow screen recording in macOS if prompted. If macOS asks you to reopen AirControl, do so and check the switch again.
+3. Tap **Open Screen View**. Swipe anywhere to move the cursor, tap to click, use two fingers to scroll, or tap with both fingers to right-click. The view follows the display containing your cursor, including a connected TV.
+
+The phone fits the full picture without cropping. Turn the phone sideways. If portrait lock is on, hold the top of the phone to your left. Tap **×** to return. Switching apps, locking the Mac or disconnecting also ends the stream. **Stop sharing** on the Mac turns off access for that device. Turning off mouse control also removes screen access.
+
+Screen View is off by default for every device, including automatic connections. Only one device can view at once. AirControl keeps frames in memory and sends no display audio. Use this only on trusted networks. The secure Voice icon also supports Screen View. Protected video may appear black.
 
 ## Voice with Wispr Flow
 
@@ -51,6 +62,8 @@ Voice is an **experimental** option for macOS 15 or newer. It uses the [Wispr Fl
 1. On the Mac, open Wispr Flow with [Push to talk](https://docs.wisprflow.ai/articles/6409258247-starting-your-first-dictation) set to **Fn**. In AirControl, choose **Set Up Voice → Enable Voice**. If it’s already on, choose **Voice**.
 2. Scan once. If asked, download the certificate. In **Settings → Profile Downloaded → More Details**, match the entire SHA-256 with your Mac before installing. Under **General → About → Certificate Trust Settings**, trust only that certificate. [Apple explains this device-wide setting](https://support.apple.com/en-ie/102390). Stop if the fingerprint differs or Safari warns about the connection.
 3. Return to Safari and choose **Share → Add to Home Screen**. Keep **Open as Web App** on. The secure app can use your Safari approval even after the Mac restarts. An older HTTP icon can’t access the [microphone](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
+
+**Already trusted this Mac in Safari?** The same certificate works in the Home Screen app. From an older HTTP icon, choose **… → Voice typing → Open secure app**. On the secure page, tap **Share → Add to Home Screen** once with **Open as Web App** on. Launch the new icon, select your Mac if asked and allow microphone access when you first speak. You can remove the old shortcut after checking the new one. The [web app’s scope](https://developer.apple.com/videos/play/wwdc2023/10120/) is tied to the address used when it was installed.
 
 **Why trust a certificate?** Safari requires a secure connection for live microphone access. This Mac serves Voice locally over HTTPS. Each iPhone needs to trust its certificate once, until renewal. Installing the profile and enabling full trust are separate steps. If you already trust the matching certificate, tap **Check again** or **Open secure address**. Stop if Safari shows a certificate warning.
 
@@ -97,7 +110,7 @@ After an ad hoc update, macOS can show the old copy as enabled while refusing th
 
 ## Local network and privacy
 
-The phone talks directly to the Mac over your private Wi-Fi or wired LAN. The Mac hosts every remote asset. AirControl has no accounts, analytics, VPN requirement or video stream. During voice typing, audio goes from iPhone to Mac over the secure local connection. AirControl keeps no recording or transcript. Any app using the virtual input can hear it. Wispr Flow handles transcription under its own account, network and privacy settings.
+The phone talks directly to the Mac over your private Wi-Fi or wired LAN. The Mac hosts every remote asset. AirControl has no accounts, analytics or VPN requirement. Only Screen View sends images of the Mac display. During voice typing, audio goes from iPhone to Mac over the secure local connection. AirControl keeps no recording or transcript. Any app using the virtual input can hear it. Wispr Flow handles transcription under its own account, network and privacy settings.
 
 **Use a trusted network.** Commands and responses are authenticated and encrypted, and the regular remote loads its interface over local HTTP. Someone able to alter that page could take control of a pairing. Keep the QR code private. Pause AirControl on shared networks. See [how the connection works](Docs/Architecture.md).
 
@@ -122,7 +135,7 @@ python3 -m playwright install webkit chromium
 bash Tests/run.sh
 ```
 
-Tests cover the native timeline and text checks, plus a loopback simulator for pairing, saved settings, gestures, explicit Send, playback, the walkthrough, lock confirmation and reconnection. The remote tests use simulated actions. To check the audio path on macOS 15+, run the following with AirControl and Flow idle.
+Tests cover the native timeline and text checks, plus a loopback simulator for pairing, saved settings, gestures, explicit Send, playback, the walkthrough, lock confirmation and reconnection. The remote tests use simulated actions. Screen View tests encode synthetic images and exercise both orientations, clicks, scrolling, access changes and cleanup without capturing the Mac. To check the audio path on macOS 15+, run the following with AirControl and Flow idle.
 
 ```sh
 bash Tests/voice.sh --interruptions

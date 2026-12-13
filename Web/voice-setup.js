@@ -1,6 +1,6 @@
 // Keep the single-use QR invite in memory. Hand it off only after this
 // browser has confirmed that it trusts the secure address.
-export function voiceSetup(container, host, invite, skip) {
+export function voiceSetup(container, host, invite, skip, expectedKey) {
   const group = document.createElement("div");
   group.className = "voiceSetup";
   group.innerHTML =
@@ -21,6 +21,26 @@ export function voiceSetup(container, host, invite, skip) {
   const open = group.querySelector("button");
   const valid = /^[a-z0-9-]{1,63}\.local$/.test(host);
   const address = "https://" + host + ":8428";
+  const home =
+    navigator.standalone === true ||
+    matchMedia("(display-mode: standalone)").matches ||
+    new URLSearchParams(location.search).get("home") === "1";
+  // The old HTTP shortcut cannot change its own origin. Link to the HTTPS
+  // installation page, carrying only the public Mac identifier.
+  const secureApp = address + "/?setup=voice" + (expectedKey ? "#mac." + expectedKey : "");
+  function offerSecureApp() {
+    group.querySelector("h1").textContent = "Voice on your Home Screen";
+    steps.hidden = direct.hidden = false;
+    open.hidden = download.hidden = list.hidden = true;
+    direct.className = "primary";
+    direct.textContent = "Open secure app";
+    direct.href = secureApp;
+    if (home) {
+      direct.target = "_blank";
+      direct.rel = "noopener noreferrer";
+    }
+    note.textContent = "Your certificate works. Add the secure AirControl icon once to use the mic.";
+  }
   let active = true,
     busy = false,
     downloaded = false;
@@ -58,8 +78,8 @@ export function voiceSetup(container, host, invite, skip) {
       const response = await probe(address + "/voice-ready", 5500);
       if (response.ok && (await response.text()) === "ready" && active) {
         dispose();
-        const fragment = invite ? "#install." + invite[1] + "." + invite[2] : "";
-        location.replace(address + "/" + fragment);
+        if (!invite) return offerSecureApp();
+        location.replace(address + "/#install." + invite[1] + "." + invite[2]);
         return;
       }
     } catch (error) {
@@ -86,7 +106,7 @@ export function voiceSetup(container, host, invite, skip) {
       return;
     }
     group.querySelector("li b").textContent = status.name;
-    if (!retry && !timeout) {
+    if (invite && !retry && !timeout) {
       note.textContent = status.download
         ? "Trust this Mac once on this iPhone."
         : "For a new certificate, open AirControl → Voice on your Mac.";
@@ -97,7 +117,11 @@ export function voiceSetup(container, host, invite, skip) {
     // Top-level navigation still uses normal TLS validation. Never forward
     // the invitation on this fallback, even if the user accepts a warning.
     direct.hidden = false;
-    direct.href = address + "/";
+    direct.href = invite ? address + "/" : secureApp;
+    if (home) {
+      direct.target = "_blank";
+      direct.rel = "noopener noreferrer";
+    }
     instructions(true);
     if (timeout) {
       list.hidden = true;
@@ -116,12 +140,6 @@ export function voiceSetup(container, host, invite, skip) {
       skip();
     };
     group.append(basic);
-  }
-  if (!invite && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches)) {
-    group.querySelector("h1").textContent = "Upgrade this icon";
-    note.textContent =
-      "On your Mac, open AirControl → Voice. Scan once and add the secure icon to your Home Screen.";
-    return dispose;
   }
   if (!valid) {
     note.textContent = "Open AirControl → Voice on your Mac.";

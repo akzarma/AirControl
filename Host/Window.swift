@@ -63,6 +63,20 @@ struct AirWindow: View {
         "This disconnects the device and its Home Screen app. Turn off automatic connections to require approval if it rejoins."
       )
     }
+    .alert("Allow Screen Recording", isPresented: $model.needsScreenAccess) {
+      Button("Open Settings") {
+        if let url = URL(
+          string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        {
+          NSWorkspace.shared.open(url)
+        }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(
+        "Allow AirControl under Privacy & Security → Screen & System Audio Recording. Reopen AirControl if asked, then turn on Screen View for this device."
+      )
+    }
     .alert("Couldn’t save changes", isPresented: $model.failure) { Button("OK") {} }
     .sheet(item: $editing) { phone in
       VStack(alignment: .leading, spacing: 16) {
@@ -248,6 +262,11 @@ struct AirWindow: View {
       if model.picture && !model.phones.isEmpty {
         Button("Devices") { model.devices() }.capsuleButton()
       }
+      if model.sharingWith != nil {
+        Button("Stop sharing") { model.stopSharing() }
+          .capsuleButton().foregroundStyle(.red).help(
+            "Stop sharing and turn off Screen View for this device")
+      }
       if model.speaking {
         Button("Stop voice") { model.stopSpeaking() }.capsuleButton().foregroundStyle(.red)
       } else if model.running {
@@ -325,8 +344,12 @@ struct AirWindow: View {
               VStack(alignment: .leading, spacing: 4) {
                 Text(phone.displayName).font(.headline).lineLimit(1).truncationMode(.middle)
                 if online {
-                  Text("Connected").foregroundStyle(Color.green).font(
-                    .caption)
+                  Text(
+                    (model.sharingWith == phone.id ? "Viewing" : "Connected") + " · "
+                      + phone.deviceTag
+                  )
+                  .foregroundStyle(model.sharingWith == phone.id ? Color.orange : Color.green)
+                  .font(.caption.monospacedDigit()).lineLimit(1)
                 } else {
                   Text(phone.added.formatted(date: .abbreviated, time: .shortened)).font(.caption)
                     .foregroundStyle(.white.opacity(0.65))
@@ -341,14 +364,24 @@ struct AirWindow: View {
                 Image(systemName: "pencil").frame(width: 16, height: 20)
               }.capsuleButton().help("Edit device").accessibilityLabel("Edit " + phone.displayName)
             }.padding(.top, 4)
-            Toggle(
-              "Mouse and keyboard",
-              isOn: Binding(
-                get: { phone.pointer == true },
-                set: { model.edit(phone, alias: phone.alias ?? "", pointer: $0) }
+            Group {
+              Toggle(
+                isOn: Binding(
+                  get: { phone.pointer == true },
+                  set: { model.edit(phone, alias: phone.alias ?? "", pointer: $0) }
+                )
+              ) { Text("Mouse and keyboard").frame(maxWidth: .infinity, alignment: .leading) }
+              Toggle(
+                isOn: Binding(
+                  get: { phone.screenView == true },
+                  set: { model.allowScreen(phone, $0) }
+                )
+              ) { Text("Screen View").frame(maxWidth: .infinity, alignment: .leading) }
+              .disabled(phone.pointer != true)
+              .help(
+                "Allow this device to view the display under your pointer. Use only on trusted Wi-Fi."
               )
-            ).toggleStyle(.switch).controlSize(.small).font(.callout)
-              .frame(maxWidth: .infinity, alignment: .leading)
+            }.toggleStyle(.switch).controlSize(.small).font(.callout)
             Divider()
           }
         }

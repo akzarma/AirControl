@@ -16,8 +16,8 @@ export function canDictate(model) {
 }
 
 export function microphone(box, model, channel, send, direct = false) {
-  if (!secure && model.voiceEnabled && model.voiceHost) {
-    return voiceSetup(box, model.voiceHost);
+  if (location.protocol === "http:" && model.voiceEnabled && model.voiceHost) {
+    return voiceSetup(box, model.voiceHost, null, null, channel.host);
   }
   const view = document.createElement("div");
   view.className = "voicePanel";
@@ -110,10 +110,10 @@ export function microphone(box, model, channel, send, direct = false) {
   if (!secure || !model.voiceEnabled || !supportsMic()) {
     button.disabled = true;
     say(
-      !secure || !model.voiceEnabled ? "Set up Voice on your Mac" : "Microphone unavailable",
-      !secure || !model.voiceEnabled
+      !model.voiceEnabled ? "Set up Voice on your Mac" : "Microphone unavailable",
+      !model.voiceEnabled
         ? "AirControl → Voice → Enable Voice."
-        : "Open in Safari and allow microphone access.",
+        : "Check microphone access on this iPhone, then reopen the secure AirControl icon.",
     );
     return () => {
       disposed = true;
@@ -223,8 +223,7 @@ export function microphone(box, model, channel, send, direct = false) {
           };
         });
       r.timeout = setTimeout(() => {
-        if (run === r)
-          reset("Still waiting for the mic", "Allow microphone access in Safari, then tap to try again.");
+        if (run === r) reset("Still waiting for the mic", "Allow microphone access, then tap to try again.");
       }, 30000);
       const [target] = await Promise.all([
         send("keyboardTarget"),
@@ -343,11 +342,16 @@ export function microphone(box, model, channel, send, direct = false) {
       if (["NotAllowedError", "PermissionDeniedError", "SecurityError", "AbortError"].includes(error.name)) {
         reset(
           "Tap to try again",
-          "Tap again and allow access. Still blocked? Safari → Website Settings → Microphone → Allow.",
+          navigator.standalone || matchMedia("(display-mode: standalone)").matches
+            ? "Tap the mic and choose Allow. If blocked, check microphone access for AirControl in iPhone Settings."
+            : "Tap again and allow access. Still blocked? Safari → Website Settings → Microphone → Allow.",
         );
         button.setAttribute("aria-label", "Retry microphone access");
       } else
-        reset("Microphone unavailable", "Check your audio input and the secure connection, then tap to retry.");
+        reset(
+          "Microphone unavailable",
+          "Check your audio input and the secure connection, then tap to retry.",
+        );
     }
   }
   button.onclick = () => (run ? finish() : void begin());

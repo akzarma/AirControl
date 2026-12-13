@@ -1,3 +1,4 @@
+import { screenView } from "./screen.js";
 import { microphone, canDictate } from "./voice.js";
 import { voiceSetup } from "./voice-setup.js";
 import {
@@ -45,7 +46,9 @@ function visibleKeyboard() {
   dialog.style.setProperty("--visibleHeight", active ? Math.round(viewport.height) + "px" : "100dvh");
   dialog.style.setProperty(
     "--lift",
-    active ? Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop)) + "px" : "0px",
+    active
+      ? Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop)) + "px"
+      : "0px",
   );
 }
 window.visualViewport?.addEventListener("resize", visibleKeyboard);
@@ -58,9 +61,13 @@ const label = /iPhone/.test(navigator.userAgent)
       ? "Mac"
       : "Browser";
 const voiceQR = location.protocol === "http:" && location.hash.match(/^#voice\.([\w-]{43})\.([\w-]{32})$/);
-const installQR = location.protocol === "https:" && location.hash.match(/^#install\.([\w-]{43})\.([\w-]{32})$/);
+const installQR =
+  location.protocol === "https:" && location.hash.match(/^#install\.([\w-]{43})\.([\w-]{32})$/);
+const voiceInstall =
+  location.protocol === "https:" && new URLSearchParams(location.search).get("setup") === "voice";
+const voiceMac = voiceInstall && location.hash.match(/^#mac\.([\w-]{43})$/);
 const qr = location.hash.match(/^#v1\.([\w-]{43})\.([\w-]{32})$/);
-if (location.hash) history.replaceState(null, "", "/");
+if (location.hash) history.replaceState(null, "", location.pathname + location.search);
 let channel = new Channel();
 const homeApp =
   navigator.standalone === true ||
@@ -88,13 +95,24 @@ const tour = installGuide(
     ["iPhone", "iPad"].includes(label) &&
     /Safari/.test(navigator.userAgent) &&
     !/CriOS|EdgiOS|FxiOS|OPiOS/.test(navigator.userAgent),
-  () => !isInstalled() && view === "remote" && !dialog.open && !model.locked && !connecting && !heldKey,
+  () =>
+    !isInstalled() &&
+    view === "remote" &&
+    !viewer.active() &&
+    !dialog.open &&
+    !model.locked &&
+    !connecting &&
+    !heldKey,
   () => show("install"),
 );
 const playhead = timeline(send);
 const link = new PointerLink((reason) => {
   if (view !== "remote" || document.hidden) return;
   resetPad();
+  if (viewer.active()) {
+    viewer.close();
+    notice("Trackpad disconnected. Screen View stopped.");
+  }
   if (reason === "pointer") {
     model.pointer = false;
     void send("state");
@@ -109,6 +127,20 @@ const link = new PointerLink((reason) => {
     if (view === "remote" && !document.hidden && !connecting && !link.socket) void connect();
   }, 1350);
 }, tour.used);
+function canViewScreen() {
+  return view === "remote" && !model.locked && model.permission && model.pointer && model.screenView;
+}
+let screenIssue = "";
+const viewer = screenView(
+  link,
+  () => channel,
+  canViewScreen,
+  (reason) => {
+    screenIssue = reason;
+    show("screenSetup");
+    void send("state");
+  },
+);
 let arrows = false;
 function authorize() {
   if (view !== "remote" || arrows || dialog.open) return false;
@@ -170,6 +202,7 @@ const page = (id) => {
   if (view !== id) {
     cancelHold();
     interruptVoice();
+    viewer.close();
     if (dialog.open) dialog.close();
     $("notice").hidden = true;
   }
@@ -183,7 +216,7 @@ const page = (id) => {
   }
   view = id;
   document.documentElement.classList.add("remoteReady");
-  document.querySelector('meta[name="theme-color"]').content = "#1c1d20";
+  if (!viewer.active()) document.querySelector('meta[name="theme-color"]').content = "#1c1d20";
   for (const v of ["loading", "remote", "pair", "offline", "voiceStart"]) $(v).hidden = v !== id;
   for (const el of document.querySelectorAll('.tip[data-show="install"]')) el.hidden = isInstalled();
 };
@@ -273,6 +306,18 @@ function paint(s, seq) {
   latest = seq;
   const previous = model;
   model = s;
+  if (viewer.active() && !canViewScreen()) {
+    viewer.close();
+    notice("Screen View stopped.");
+  }
+  if (sheet === "screenSetup" && dialog.open && $("openScreen")) {
+    if (canViewScreen() && $("openScreen").disabled) {
+      $("screenHelp").textContent = "Screen View is ready.";
+      $("openScreen").disabled = false;
+    } else if (!canViewScreen() && !$("openScreen").disabled) {
+      show("screenSetup");
+    }
+  }
   if (s.permission && !previous.permission) {
     offeredSetup = false;
     try {
@@ -492,7 +537,8 @@ for (const el of document.querySelectorAll(".wheel button:not([data-op=select])"
   });
 }
 function fillSlider(element) {
-  const fraction = (Number(element.value) - Number(element.min)) / (Number(element.max) - Number(element.min));
+  const fraction =
+    (Number(element.value) - Number(element.min)) / (Number(element.max) - Number(element.min));
   element.style.setProperty("--fill", Math.round(fraction * 100) + "%");
 }
 function button(text, attr, icon, arrow = false, danger = false) {
@@ -518,7 +564,20 @@ function show(which, direct = false) {
   const voiceInterrupted = stopVoice?.(dialog.open);
   stopVoice = undefined;
   if (which === "install" && isInstalled()) return;
-  if (which === "keyboard" || which === "voice") {
+  if (which === "screen") {
+    screenIssue = "";
+    if (canViewScreen()) {
+      if (dialog.open) dialog.close();
+      resetPad();
+      cancelHold();
+      $("notice").hidden = true;
+      viewer.open();
+      return;
+    }
+    which = "screenSetup";
+  }
+  viewer.close();
+  if (which === "keyboard" || which === "voice" || which === "screenSetup") {
     if (model.locked) return show("locked");
     if (!model.permission) return show("permission");
     if (!model.pointer) return show("pointer");
@@ -566,6 +625,7 @@ function show(which, direct = false) {
   }
   const titles = {
     settings: "More controls",
+    screenSetup: "Screen View",
     device: "Nearby Macs",
     pointer: "Enable mouse and keyboard",
     keyboard: "Keyboard",
@@ -592,8 +652,29 @@ function show(which, direct = false) {
     case "keyboard":
       editor = composer(box, send);
       break;
+    case "screenSetup": {
+      const message = !model.screenView
+        ? "On your Mac, open AirControl → Saved Devices. Turn on Screen View for " +
+          (model.device || "this phone") +
+          (model.deviceTag ? " · " + model.deviceTag : "") +
+          ". Allow screen recording if asked."
+        : {
+            permission:
+              "Allow AirControl in Mac System Settings → Privacy & Security → Screen & System Audio Recording. Reopen AirControl if asked.",
+            busy: "Another device is viewing this screen. Close Screen View there first.",
+            blocked: "Check screen sharing and mouse access for this device on your Mac.",
+            unavailable:
+              "Couldn’t show the display. Check screen recording access and make sure your Mac is awake.",
+          }[screenIssue] || "Screen View stopped. Check Wi-Fi and try again.";
+      append("p", message).id = "screenHelp";
+      const button = primary(model.screenView ? "Try again" : "Open Screen View", { show: "screen" });
+      button.id = "openScreen";
+      button.disabled = !model.screenView;
+      break;
+    }
     case "settings":
       list(
+        row("Screen View", "screen", "screen"),
         row("Nearby Macs", "device", "mac"),
         row("Voice typing", "voice", "mic"),
         row("Trackpad settings", "tune", "tune"),
@@ -631,6 +712,9 @@ function show(which, direct = false) {
       );
       break;
     case "guide":
+      p(
+        "Screen View shows your Mac in landscape. Use the entire screen as a trackpad. Tap × to stop sharing.",
+      );
       p(
         "Slide a finger to move the pointer. Tap once to click or twice to double-click. Scroll with two fingers or tap with both to right-click.",
       );
@@ -691,7 +775,9 @@ function show(which, direct = false) {
       };
       toggle.append(toggleInput);
       if (!feedback.supported) p("This browser can show a press but can’t provide physical feedback.");
-      p("Tap to click. Tap twice to double-click. Use two fingers to scroll or tap with both to right-click.");
+      p(
+        "Tap to click. Tap twice to double-click. Use two fingers to scroll or tap with both to right-click.",
+      );
       list(
         button("Click", { mouse: "click" }, "pointer"),
         button("Right-click", { mouse: "secondary" }, "pointer"),
@@ -778,7 +864,18 @@ function show(which, direct = false) {
       primary("Cancel", { dismiss: "yes" });
       break;
     case "install":
-      tour.mount(box);
+      if (location.protocol === "http:" && model.voiceEnabled && model.voiceHost) {
+        stopVoice = voiceSetup(
+          box,
+          model.voiceHost,
+          null,
+          () => {
+            box.replaceChildren();
+            tour.mount(box);
+          },
+          channel.host,
+        );
+      } else tour.mount(box);
       break;
     case "help":
       steps(
@@ -903,6 +1000,7 @@ function interruptVoice() {
   else report();
 }
 function pause() {
+  viewer.close();
   interruptVoice();
   light.cancel();
   sound.cancel();
@@ -940,32 +1038,41 @@ async function installVoice(invite) {
   const box = $("voiceStart");
   box.innerHTML =
     '<div class="voiceSetup"><img class="logo" alt=""><h1>AirControl with Voice</h1>' +
-    "<p>Share → Add to Home Screen.<br>Keep Open as Web App on, then tap Add.</p>" +
+    "<p>Tap Share → Add to Home Screen.<br>Keep Open as Web App on, then tap Add.</p>" +
+    "<p>Open the new icon for Voice.</p>" +
     '<p class="handoff" role="status"></p>' +
     '<button class="tip" disabled>Continue in Safari</button></div>';
   box.querySelector("img").src = document.querySelector('link[rel="apple-touch-icon"]').href;
   const use = box.querySelector("button");
   const next = box.querySelector(".handoff");
+  const expected = invite?.[1] || voiceMac?.[1];
   try {
-    await channel.open(invite[1]);
-    channel.stage();
-    const s = await channel.call("prepareInstall", { proof: invite[2], device: label });
-    if (!s.ok) throw Error("unavailable");
-    if (s.name) channel.remember(s.name);
-    installPrepared = true;
-  } catch {
+    await channel.open(expected);
+    if (invite || channel.savedHost) {
+      channel.stage();
+      const s = await channel.call("prepareInstall", { proof: invite?.[2], device: label });
+      if (!s.ok) throw Error("unavailable");
+      if (s.name) channel.remember(s.name);
+      installPrepared = true;
+    } else {
+      next.textContent = "If asked, tap your Mac in the new app.";
+    }
+  } catch (error) {
+    if (error.message === "changed") return lost(error);
     next.textContent = "Tap your Mac to connect if asked.";
   }
   use.disabled = false;
   use.onclick = () => {
+    history.replaceState(null, "", "/");
     box.replaceChildren();
     page("loading");
-    void connect(invite[2], invite[1]);
+    void connect(invite?.[2], expected);
   };
 }
 ready().then((ok) => {
   if (ok) {
     sizeStandalone();
+    if (voiceInstall && homeApp) history.replaceState(null, "", "/?home=1");
     if (voiceQR && location.hostname.endsWith(".local")) {
       page("voiceStart");
       voiceSetup($("voiceStart"), location.hostname, voiceQR, () => {
@@ -973,11 +1080,11 @@ ready().then((ok) => {
         $("voiceStart").replaceChildren();
         void connect(voiceQR[2], voiceQR[1]);
       });
-    } else if (installQR && !claimHome && ["iPhone", "iPad"].includes(label)) {
-      void installVoice(installQR);
+    } else if ((installQR || voiceInstall) && !claimHome && ["iPhone", "iPad"].includes(label)) {
+      void installVoice(installQR || undefined);
     } else {
       const link = installQR || qr;
-      void connect(link?.[2], link?.[1]);
+      void connect(link?.[2], link?.[1] || voiceMac?.[1]);
     }
   }
 });

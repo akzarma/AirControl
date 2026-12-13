@@ -98,7 +98,7 @@ final class Controls {
     else { return nil }
     return app
   }
-  private var locked: Bool {
+  var locked: Bool {
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
     return session?["CGSSessionScreenIsLocked"] as? Bool == true
       || session?["kCGSSessionOnConsoleKey"] as? Bool == false

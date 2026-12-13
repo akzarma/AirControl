@@ -102,10 +102,12 @@ export class Channel {
     const body = JSON.stringify({ key: b64(this.key), box: b64(box) });
     return { nonce, body, key: this.incoming };
   }
-  unpack(buffer, { key, nonce }) {
+  decrypt(buffer, { key, nonce }) {
     const packed = new Uint8Array(buffer);
-    const raw = chacha20poly1305(key, packed.subarray(0, 12), nonce).decrypt(packed.subarray(12));
-    return JSON.parse(new TextDecoder().decode(raw));
+    return chacha20poly1305(key, packed.subarray(0, 12), nonce).decrypt(packed.subarray(12));
+  }
+  unpack(buffer, packet) {
+    return JSON.parse(new TextDecoder().decode(this.decrypt(buffer, packet)));
   }
   async call(op, extra = {}) {
     const packet = this.pack(op, extra);

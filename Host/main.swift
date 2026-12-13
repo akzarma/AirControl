@@ -48,17 +48,21 @@ final class AirDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   func updateIcon() {
     let name =
-      model.speaking
-      ? "mic.fill"
-      : model.request != nil
-        ? "person.badge.plus" : model.paused ? "pause.circle" : "appletvremote.gen4.fill"
+      model.sharingWith != nil
+      ? "rectangle.on.rectangle"
+      : model.speaking
+        ? "mic.fill"
+        : model.request != nil
+          ? "person.badge.plus" : model.paused ? "pause.circle" : "appletvremote.gen4.fill"
     if item.button?.image?.name() != name {
       item.button?.image =
         NSImage(systemSymbolName: name, accessibilityDescription: "AirControl")
         ?? NSImage(systemSymbolName: "play.circle.fill", accessibilityDescription: "AirControl")
     }
     item.button?.toolTip =
-      model.paused ? "AirControl paused" : "AirControl · \(model.active.count) connected"
+      model.sharingWith != nil
+      ? "AirControl · Screen View is active"
+      : model.paused ? "AirControl paused" : "AirControl · \(model.active.count) connected"
   }
   @objc func statusClick() {
     if NSApp.currentEvent?.type == .rightMouseUp {
