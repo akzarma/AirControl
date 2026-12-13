@@ -517,6 +517,16 @@ def routine(pw, engine):
         "href", "https://github.com/akzarma/AirControl"
     )
     capture("more")
+    version = page.locator('meta[name="aircontrol-version"]').get_attribute("content")
+    update = page.locator("#updateVersion")
+    expect(update).to_contain_text("v" + version)
+    # A failed check and a matching build should both leave the menu open.
+    page.route(site + "hello", lambda route: route.abort(), times=1)
+    update.tap()
+    expect(update).to_contain_text("Try again")
+    update.tap()
+    expect(update).to_contain_text("Up to date")
+    visible("#remote")
     click('[data-op="space"]')
     visible("#notice")
     print("Control dispatch and two-step lock passed")

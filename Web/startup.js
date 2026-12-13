@@ -62,9 +62,75 @@ export async function ready() {
 }
 
 const current = document.querySelector('meta[name="aircontrol-revision"]').content;
+const release = document.querySelector('meta[name="aircontrol-version"]').content;
+const validRevision = (id) => typeof id === "string" && /^[a-f0-9]{24}$/.test(id);
+
+// Consume the revision once, after reconnecting, without changing the Home Screen URL.
+export function updateNotice() {
+  const url = new URL(location.href);
+  const expected = url.searchParams.get("updated");
+  if (!validRevision(expected)) return;
+  url.searchParams.delete("updated");
+  history.replaceState(null, "", url);
+  return expected === current ? "Updated to " + release : "Version changed. Check again.";
+}
+
+export function updateButton(button, channel) {
+  button.id = "updateVersion";
+  const status = document.createElement("span");
+  status.setAttribute("role", "status");
+  status.textContent = "v" + release;
+  button.append(status);
+  button.onclick = async () => {
+    button.disabled = true;
+    status.textContent = "Checking…";
+    try {
+      // A read-only check must not replace the live channel’s keys or clock.
+      const { h } = await channel.hello(channel.host);
+      if (!validRevision(h.ui)) throw Error("invalid");
+      if (h.ui === current) {
+        status.textContent = "Up to date";
+        return;
+      }
+      status.textContent = "Updating…";
+      // Get both critical assets before leaving the working remote. A failed
+      // transfer or a Mac changing builds mid-download leaves this page intact.
+      await Promise.all(
+        ["/app.js", "/style.css"].map(async (path) => {
+          const response = await fetch(path + "?v=" + h.ui, {
+            cache: "reload",
+            redirect: "error",
+            signal: AbortSignal.timeout(6000),
+          });
+          if (
+            !response.ok ||
+            response.headers.get("etag") !== '"' + h.ui + '"' ||
+            !(await response.arrayBuffer()).byteLength
+          )
+            throw Error("incomplete");
+        }),
+      );
+      // Never reload over a different sheet, an unsent draft or a recording.
+      if (!button.isConnected || !button.closest("dialog")?.open || document.hidden) {
+        status.textContent = "Ready";
+        return;
+      }
+      const url = new URL(location.href);
+      url.hash = "";
+      url.searchParams.set("updated", h.ui);
+      location.replace(url);
+    } catch (error) {
+      status.textContent = error.message === "changed" ? "Mac changed" : "Try again";
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return button;
+}
+
 let scheduled;
 export function warmAssets(revision) {
-  if (!/^[a-f0-9]{24}$/.test(revision) || scheduled === revision) return;
+  if (!validRevision(revision) || scheduled === revision) return;
   scheduled = revision;
   // A restarted host can be newer than the running page. Cache that build
   // quietly, without reloading under a finger or destroying an unsent draft.

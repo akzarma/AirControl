@@ -680,6 +680,23 @@ dialog::backdrop {
   width: 21px;
   height: 21px;
 }
+#updateVersion span {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+#updateVersion:disabled {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #updateVersion:disabled svg {
+    animation: checkingVersion 1s linear infinite;
+  }
+}
+@keyframes checkingVersion {
+  to { transform: rotate(-360deg); }
+}
 .list svg + svg {
   margin-left: auto;
   transform: rotate(90deg);

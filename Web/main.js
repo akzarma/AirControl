@@ -1,6 +1,14 @@
 import { microphone, canDictate } from "./voice.js";
 import { voiceSetup } from "./voice-setup.js";
-import { isInstalled, watchInstallation, ready, warmAssets, sizeStandalone } from "./startup.js";
+import {
+  isInstalled,
+  watchInstallation,
+  ready,
+  warmAssets,
+  sizeStandalone,
+  updateButton,
+  updateNotice,
+} from "./startup.js";
 import { levels } from "./levels.js";
 import { installGuide } from "./install.js";
 import { timeline } from "./playback.js";
@@ -316,7 +324,9 @@ function connected(s) {
     });
   }
   paint(s, ++revision);
-  if (!dialog.open && !channel.persistent) notice("Connected for this visit");
+  const updated = updateNotice();
+  if (updated && !dialog.open) notice(updated);
+  else if (!dialog.open && !channel.persistent) notice("Connected for this visit");
 }
 async function connect(ticket, expectedKey, action) {
   if (connecting) return;
@@ -591,6 +601,7 @@ function show(which, direct = false) {
       );
       list(
         ...(!isInstalled() ? [row("Add to Home Screen", "install", "share")] : []),
+        updateButton(button("Update version", {}, "update"), channel),
         row("Using the remote", "guide", "code"),
         row("Connection help", "help", "wifi"),
       );

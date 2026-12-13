@@ -66,15 +66,23 @@ export class Channel {
     this.savedHost = undefined;
     this.name = undefined;
   }
-  async open(expectedKey) {
-    const before = performance.now();
-    const response = await fetch("/hello", { cache: "no-store", signal: AbortSignal.timeout(3600) });
+  async hello(expectedKey) {
+    const response = await fetch("/hello", {
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(3600),
+    });
     if (!response.ok) throw Error("offline");
     const h = await response.json();
     if (h.v !== 1) throw Error("version");
     const host = h.key.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
     if ((expectedKey && host !== expectedKey) || (this.savedHost && host !== this.savedHost))
       throw Error("changed");
+    return { host, h };
+  }
+  async open(expectedKey) {
+    const before = performance.now();
+    const { host, h } = await this.hello(expectedKey);
     this.host = host;
     this.computer = h.name || location.hostname;
     this.nearby = h.nearby || [];

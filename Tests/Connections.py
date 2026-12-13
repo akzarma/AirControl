@@ -1,6 +1,7 @@
 """Real host restarts using the isolated HTTPS test host, no audio devices."""
 
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -76,7 +77,15 @@ def voice_setup(context, engine):
 def exercise(browser, engine):
     folder = root / engine
     folder.mkdir()
-    (folder / "Site").symlink_to(root / "Site")
+    # Boot the Home Screen install on an earlier revision, then replace the
+    # host bundle across a restart while the page and device keys stay live.
+    bundle = folder / "Site"
+    shutil.copytree(root / "Site", bundle)
+    build = (bundle / "revision.txt").read_text().splitlines()[0]
+    previous = "a" * 24
+    for name in ("revision.txt", "index.html", "app.webmanifest"):
+        path = bundle / name
+        path.write_text(path.read_text().replace(build, previous))
     context = browser.new_context(
         ignore_https_errors=True,
         has_touch=True,
@@ -120,10 +129,33 @@ def exercise(browser, engine):
             "Safari → host restart → independent app key and shared permission passed",
         )
 
+    bundle.rename(folder / "Previous")
+    bundle.symlink_to(root / "Site")
     with serve(folder):
         expect(app.locator("#remote")).to_be_visible(timeout=9500)
-        app.reload()
+        revision = app.locator('meta[name="aircontrol-revision"]')
+        expect(revision).to_have_attribute("content", previous)
+        app.tap("#menu")
+        update = app.locator("#updateVersion")
+        expect(update).to_contain_text("Update version")
+        app.locator("#sheet").evaluate(
+            "sheet => Promise.all(sheet.getAnimations().map(animation => animation.finished))"
+        )
+        app.screenshot(path=root / (engine + "-update.png"))
+        # A partial download must leave the current remote usable.
+        css = site + "style.css?v=" + build
+        app.route(css, lambda route: route.abort())
+        update.tap()
+        expect(update).to_contain_text("Try again")
+        expect(revision).to_have_attribute("content", previous)
+        app.unroute(css)
+        update.tap()
+        expect(revision).to_have_attribute("content", build)
         expect(app.locator("#remote")).to_be_visible()
+        expect(app.locator("#notice")).to_contain_text("Updated to")
+        expect(app).to_have_url(site + "?home=1")
+        expect(app.locator("#padMic")).to_be_hidden()
+        print(engine, "failed update, retry, new revision and saved Home Screen access passed")
         app.tap("#device")
         expect(app.locator("#sheet")).to_contain_text("Living Room Phone")
         app.tap('[data-show="forget"]')
