@@ -73,6 +73,7 @@ final class LocalServer {
   private let revision: String
   private let styleHash: String
   private let secure: Bool
+  private let automaticHost: String?
   private var origin: String { secure ? "https://" : "http://" }
   var setupCertificate: Data?
   var voiceCertificateName: String?
@@ -83,7 +84,16 @@ final class LocalServer {
   private static let serviceType = "_aircontrol._tcp"
   private var streams = [ObjectIdentifier: PointerStream]()
 
-  init(lan: LAN, port: UInt16, web: URL, engine: Pairing, identity: SecIdentity? = nil) throws {
+  init(
+    lan: LAN, port: UInt16, web: URL, engine: Pairing, identity: SecIdentity? = nil,
+    automaticHost: String? = nil, certificates: [SecCertificate] = []
+  ) throws {
+    if let automaticHost {
+      guard Self.validAutomaticHost(automaticHost), identity != nil, !certificates.isEmpty else {
+        throw URLError(.badURL)
+      }
+    }
+    self.automaticHost = automaticHost
     let spec = try String(contentsOf: web.appendingPathComponent("revision.txt"), encoding: .utf8)
       .components(separatedBy: "\n")
     guard spec.count == 2, spec[0].count == 24, spec[0].allSatisfy({ $0.isHexDigit }),
@@ -99,7 +109,12 @@ final class LocalServer {
     secure = identity != nil
     var tls: NWProtocolTLS.Options?
     if let identity {
-      guard let local = sec_identity_create(identity) else {
+      let credentials =
+        certificates.isEmpty
+        ? sec_identity_create(identity)
+        : sec_identity_create_with_certificates(
+          identity, Array(certificates.dropFirst()) as CFArray)
+      guard let local = credentials else {
         throw URLError(.serverCertificateUntrusted)
       }
       let options = NWProtocolTLS.Options()
@@ -208,6 +223,11 @@ final class LocalServer {
     }
     browser.start(queue: .main)
   }
+  static func validAutomaticHost(_ host: String) -> Bool {
+    host.range(
+      of: #"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.lancert\.dev\z"#, options: .regularExpression)
+      != nil
+  }
   static func validHost(_ host: String) -> Bool {
     host.range(of: #"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local\z"#, options: .regularExpression)
       != nil
@@ -266,7 +286,8 @@ final class LocalServer {
         h[key] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
       }
       let host = h["host"]?.lowercased() ?? ""
-      let validHost = [self.lan.ip, self.lan.host].contains { host == "\($0):\(self.port)" }
+      let hosts = self.automaticHost.map { [$0] } ?? [self.lan.ip, self.lan.host]
+      let validHost = hosts.contains { host == "\($0):\(self.port)" }
       guard validHost, h["transfer-encoding"] == nil else {
         self.send(c, 403)
         return
@@ -375,13 +396,15 @@ final class LocalServer {
     let line = String(code) + " " + (code == 200 ? "OK" : code == 304 ? "Not Modified" : "Error")
     let socket = secure ? "wss" : "ws"
     let probe = secure ? "" : " https://\(lan.host):8428/voice-ready"
+    let connections = (automaticHost.map { [$0] } ?? [lan.ip, lan.host])
+      .map { "\(socket)://\($0):\(port)" }.joined(separator: " ")
     let microphone = secure ? "(self)" : "()"
     var headers = [
       "HTTP/1.1 " + line, "Content-Type: " + type,
       "Connection: close", "Cache-Control: " + cache, "X-Content-Type-Options: nosniff",
       "Referrer-Policy: no-referrer", "X-Frame-Options: DENY",
       "Cross-Origin-Resource-Policy: same-origin",
-      "Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'sha256-\(styleHash)'; img-src 'self'; connect-src 'self' \(socket)://\(lan.ip):\(port) \(socket)://\(lan.host):\(port)\(probe); manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      "Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'sha256-\(styleHash)'; img-src 'self'; connect-src 'self' \(connections)\(probe); manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
       "Permissions-Policy: camera=(), microphone=\(microphone), geolocation=()",
     ]
     if let cookie { headers.append("Set-Cookie: " + cookie) }

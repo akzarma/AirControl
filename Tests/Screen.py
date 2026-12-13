@@ -85,6 +85,22 @@ def exercise(browser, name, folder, log):
     expect(app.locator('#sheet [data-show="screen"]')).to_have_count(0)
     app.tap("#close")
 
+    (folder / "automatic").touch()
+    app.reload()
+    expect(app.locator("#remote")).to_be_visible()
+    before = len(requested)
+    app.tap("#mic")
+    link = app.get_by_role("link", name="Open secure app")
+    expect(link).to_be_visible()
+    assert link.get_attribute("href").startswith(
+        "https://studio-fox.lancert.dev:8429/?setup=voice#mac."
+    )
+    assert link.get_attribute("target") == "_blank"
+    expect(app.locator('[href="/aircontrol.cer"]')).to_have_count(0)
+    assert not any("voice-ready" in url or ".cer" in url for url in requested[before:])
+    app.tap("#close")
+    print(name, "older HTTP icon opens automatic HTTPS without a certificate step")
+
     def tap_screen():
         app.tap("#screenShortcut")
 

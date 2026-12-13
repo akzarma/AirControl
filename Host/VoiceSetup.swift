@@ -18,6 +18,44 @@ struct VoiceSetup: View {
   @State private var checking = false
   @State private var paired = false
 
+  private var automaticSetup: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      if model.automaticBusy {
+        HStack {
+          ProgressView().controlSize(.small)
+          Text("Preparing your secure link…")
+        }
+      } else {
+        if !model.automaticStatus.isEmpty {
+          Text(model.automaticStatus).foregroundStyle(.orange)
+        }
+        if model.automatic?.approved != true {
+          Text("No iPhone profile needed. The remote stays on Wi-Fi.")
+          Text(
+            "By enabling, you agree to [Lancert](https://lancert.dev/terms) and [Let’s Encrypt](https://letsencrypt.org/repository/). Lancert publishes and retains a random name and your local IP (\(model.local?.ip ?? "unavailable"))."
+          )
+          .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        HStack {
+          Button(
+            model.automatic?.approved == true
+              ? "Try Again" : (model.voiceReady ? "Switch to Automatic HTTPS" : "Enable Voice")
+          ) {
+            model.enableAutomatic()
+          }.buttonStyle(.borderedProminent).disabled(!model.running || model.voiceStarting)
+          if !model.voiceReady {
+            Button(
+              model.voiceStatus.contains("expired")
+                ? "Renew Local Certificate" : "Use a Local Certificate…"
+            ) {
+              model.enableVoice(renew: model.voiceStatus.contains("expired"))
+            }.disabled(model.voiceStarting || !model.running)
+          }
+        }
+      }
+    }
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
       HStack(spacing: 9) {
@@ -27,17 +65,13 @@ struct VoiceSetup: View {
         Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
       }
       if !model.voiceReady {
-        Text("Dictate from your iPhone. Trust this Mac once in iPhone Settings.")
-          .fixedSize(horizontal: false, vertical: true)
         if model.voiceStarting {
-          ProgressView().controlSize(.small)
+          ProgressView("Starting Voice…").controlSize(.small)
         } else {
+          automaticSetup
           if !model.voiceStatus.isEmpty { Text(model.voiceStatus).foregroundStyle(.orange) }
-          if model.voiceStatus.contains("expired") {
-            Button("Renew Certificate") { model.enableVoice(renew: true) }
-          } else {
-            Button(model.voiceStatus.isEmpty ? "Enable Voice" : "Try Again") { model.enableVoice() }
-              .buttonStyle(.borderedProminent)
+          if model.automatic?.approved == true {
+            Button("Disable Voice", role: .destructive) { model.disableVoice() }
           }
         }
       } else if let request = model.request {
@@ -64,10 +98,21 @@ struct VoiceSetup: View {
           VStack(alignment: .leading, spacing: 16) {
             Text(paired ? "Tap the trackpad mic" : "Scan with your iPhone").font(.headline)
             Text("Open Wispr Flow on Mac. Set Push to talk to Fn.")
-            if !paired { VoiceFingerprint(fingerprint: model.fingerprint) }
+            if model.automaticHost != nil {
+              Label("No iPhone profile needed", systemImage: "checkmark.shield")
+                .font(.callout).foregroundStyle(.green)
+            } else if !paired {
+              VoiceFingerprint(fingerprint: model.fingerprint)
+            }
             Text(model.voiceURL).font(.caption.monospaced()).textSelection(.enabled)
               .foregroundStyle(.secondary)
           }.fixedSize(horizontal: false, vertical: true)
+        }
+        if model.automaticHost == nil {
+          Divider()
+          automaticSetup
+        } else if !model.automaticStatus.isEmpty {
+          Text(model.automaticStatus).foregroundStyle(.orange)
         }
         HStack {
           Button("Disable Voice", role: .destructive) { model.disableVoice() }
@@ -76,6 +121,7 @@ struct VoiceSetup: View {
         }
       }
     }.padding(24).frame(width: 540).fixedSize(horizontal: false, vertical: true)
+      .onChange(of: model.automaticHost) { _, _ in paired = false }
       .onChange(of: model.phones.count) { before, after in paired = after > before }
   }
 }

@@ -20,7 +20,9 @@ export function voiceSetup(container, host, invite, skip, expectedKey) {
   const list = group.querySelector("ol");
   const open = group.querySelector("button");
   const valid = /^[a-z0-9-]{1,63}\.local$/.test(host);
-  const address = "https://" + host + ":8428";
+  const automatic =
+    !invite && typeof host === "string" && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.lancert\.dev$/.test(host);
+  const address = "https://" + host + (automatic ? ":8429" : ":8428");
   const home =
     navigator.standalone === true ||
     matchMedia("(display-mode: standalone)").matches ||
@@ -39,7 +41,9 @@ export function voiceSetup(container, host, invite, skip, expectedKey) {
       direct.target = "_blank";
       direct.rel = "noopener noreferrer";
     }
-    note.textContent = "Your certificate works. Add the secure AirControl icon once to use the mic.";
+    note.textContent = automatic
+      ? "Add the secure AirControl icon once to use the mic."
+      : "Your certificate works. Add the secure AirControl icon once to use the mic.";
   }
   let active = true,
     busy = false,
@@ -140,6 +144,13 @@ export function voiceSetup(container, host, invite, skip, expectedKey) {
       skip();
     };
     group.append(basic);
+  }
+  // The paired Mac supplied its public HTTPS name in its encrypted state.
+  // Older HTTP icons can open it without a profile, probe or pairing ticket.
+  if (automatic) {
+    offerSecureApp();
+    steps.replaceChildren(direct);
+    return dispose;
   }
   if (!valid) {
     note.textContent = "Open AirControl → Voice on your Mac.";

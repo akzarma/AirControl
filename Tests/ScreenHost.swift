@@ -46,7 +46,7 @@ import Foundation
       [
         "name": engine.displayName, "permission": true, "locked": flag("locked"), "awake": 0,
         "volume": 35, "player": "Safari", "voiceEnabled": true, "flowRunning": true,
-        "voiceHost": test.host,
+        "voiceHost": flag("automatic") ? "studio-fox.lancert.dev" : test.host,
       ]
     }
     engine.keyboardTarget = {

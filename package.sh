@@ -17,7 +17,17 @@ fi
 mkdir -p "$stage/disk"
 ditto --noextattr --norsrc "$stage/build/AirControl.app" "$stage/disk/AirControl.app"
 ln -s /Applications "$stage/disk/Applications"
-codesign --verify --strict --deep "$stage/disk/AirControl.app"
+codesign --verify --strict --deep --all-architectures "$stage/disk/AirControl.app"
+# Every installer must carry the helper and license files, never the
+# build machine's account, certificates, registrations or pairing data.
+contents="$stage/disk/AirControl.app/Contents"
+test -x "$contents/Helpers/lancert"
+test -s "$contents/Resources/Lancert-Licenses.txt"
+for arch in $AIR_ARCHS; do xcrun lipo "$contents/Helpers/lancert" -verify_arch "$arch"; done
+if find "$contents" \( -iname '*.pem' -o -iname '*.key' -o -iname '*.p12' -o -name AutomaticHTTPS -o -name AirControl.json -o -name VoiceIdentity.json \) -print | grep .; then
+  echo "Refusing to package runtime settings." >&2
+  exit 1
+fi
 hdiutil create -quiet -ov -fs HFS+ -format UDZO -volname AirControl -srcfolder "$stage/disk" "$stage/AirControl.dmg"
 if [ -n "${SIGN_IDENTITY:-}" ]; then
   codesign --force --timestamp --sign "$SIGN_IDENTITY" "$stage/AirControl.dmg"

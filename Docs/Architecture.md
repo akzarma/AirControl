@@ -4,13 +4,13 @@ AirControl consists of a Swift menu bar app and a web remote served from that sa
 
 ## Finding the Mac
 
-The Mac chooses a private IPv4 address on an active Ethernet or Wi-Fi interface, preferring en0. It binds a Network.framework TCP listener to that address on port 8427. Enabling Voice adds a TLS listener on the same address at port 8428. It admits clients on the same private subnet and checks the HTTP Host and Origin fields. The local address is checked again every three seconds. Pausing closes both listeners and connected streams and removes the virtual input.
+The Mac chooses a private IPv4 address on an active Ethernet or Wi-Fi interface, preferring en0. It binds a Network.framework TCP listener to that address on port 8427. Automatic Voice adds TLS on 8429. The optional local profile uses 8428 and remains available to existing installations. Both bind to the same private address. It admits clients on the same private subnet and checks the HTTP Host and Origin fields. The local address is checked again every three seconds. Pausing closes all listeners and connected streams and removes the virtual input.
 
 The [listener](../Host/LAN.swift) advertises `_aircontrol._tcp` with Bonjour. An [NWBrowser](https://developer.apple.com/documentation/network/nwbrowser) on the Mac looks for the same service, filters by active interface, version and local hostname, and drops duplicates and the host itself. The remote asks this Mac for the resulting list. It never scans addresses. The [picker](../Web/macs.js) treats each advertisement as untrusted text. It links only to a single valid `.local` hostname at the fixed remote port and sends no pairing data across origins. The host must be reachable. Guest networks or multicast filtering can hide other Macs.
 
 AirControl registers a separate service name with [DNSServiceRegister](https://developer.apple.com/documentation/dnssd/1804733-dnsserviceregister) on the active interface. The displayed computer name gets an **Air Control** suffix and a six-character identifier derived from the first three bytes of the Mac public key’s SHA-256 digest. This is a display label only. Neither authentication nor address selection uses the abbreviated identifier. Long Bonjour labels shorten the computer portion to keep the suffix inside the 63-byte limit. An explicit service name keeps any Bonjour conflict handling separate from the system’s computer name.
 
-The QR uses the Mac’s Bonjour hostname, which can survive a change of DHCP address. For the regular remote, try the numeric address in the Mac window if name resolution fails. Voice requires the hostname on its certificate.
+The basic remote QR uses the Mac’s Bonjour hostname, which can survive a change of DHCP address. For the regular remote, try the numeric address in the Mac window if name resolution fails. Voice requires the hostname on its certificate.
 
 ## A pairing
 
@@ -32,7 +32,7 @@ The QR uses the Mac’s Bonjour hostname, which can survive a change of DHCP add
 | `GET /aircontrol.cer` | Public certificate, only on HTTP while the Mac displays Voice setup or the Voice QR. |
 | `GET /voice-status` | HTTP setup diagnostics for Voice availability, public certificate name and whether the download is currently offered. |
 | `GET /voice-ready` | HTTPS availability signal for the Mac’s own setup page. |
-| `WSS /voice` | Encrypted Start, audio and Stop records, only on the HTTPS port. |
+| `WSS /voice` | Encrypted Start, audio and Stop records, only over HTTPS. |
 
 The web remote opens the pointer socket as soon as the device has mouse access and the Mac reports Accessibility permission. Small movements use lower gain for precision. A faster sweep can cross an external display. Normal pointer samples send immediately, while close bursts are combined. The socket allows up to ten outstanding messages, drops stale movement, and never replays a click after reconnecting. The Mac uses TCP_NODELAY and validates each pointer message before posting a Core Graphics event. It skips the audio and application-state queries on that path.
 
@@ -82,15 +82,29 @@ Standalone display mode, the iOS standalone flag, an installation event or the m
 
 ## Optional voice path
 
-[Voice Setup](../Host/VoiceSetup.swift) creates an HTTPS origin for [browser microphone capture](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia) on macOS 15+. The Mac uses the system OpenSSL command to issue a single server certificate for its Bonjour name. [VoiceIdentity](../Host/VoiceIdentity.swift) discards the local CA signing key. The Mac keeps the public CA and leaf identity in an owner-only file in its application support directory. Its PKCS#12 password lives alongside the archive. Treat the whole file as private. No signing material ships in a download.
+[Voice Setup](../Host/VoiceSetup.swift) provides a secure origin for [browser microphone capture](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia) on macOS 15+.
 
-With Voice enabled, a single QR starts on the local setup page. A TLS check to `/voice-ready` returns only a constant to the Mac’s own HTTP origins. Trusted devices proceed to HTTPS. Other devices see the optional certificate step and a remote-only button. The Mac offers the public certificate only while the Voice sheet or active pairing code is visible. If the TLS check fails, the setup page checks the Mac’s status separately. The phone can try normal HTTPS navigation without forwarding any QR invitation. The browser still verifies the server certificate.
+### Automatic HTTPS
+
+[AutomaticHTTPS](../Host/AutomaticHTTPS.swift) runs [Lancert](https://lancert.dev/docs) from the signed app bundle. The build uses a pinned Go module, includes third-party licenses and signs the helper before signing the app. Each installation creates its own keys. A local user action allows registration for the current private IPv4 address. Changing addresses requires a new opt-in. The app stores runtime data in its private AutomaticHTTPS directory under Application Support. Treat the whole directory as private.
+
+[Lancert](https://lancert.dev/privacy) publishes and retains a random DNS label and private IP. The helper proves domain control with DNS-01. The issuer publishes the certificate in public transparency logs. Internet is needed for provisioning, public DNS lookup and renewal. The hostname resolves to the local Mac. No AirControl media or control packets pass through these services. A resolver that filters private DNS answers can prevent the phone from connecting.
+
+The Mac checks the hostname, chain trust, key match and local IPv4 resolution before offering the direct secure QR. The listener accepts only its exact assigned hostname and port. The Mac checks for renewal five minutes after starting and then every 12 hours while idle. A failed check is retried. The current endpoint stays up while renewing. Credentials persist when Voice is disabled, but scheduled checks stop. HTTP shortcuts offer a link containing only the public Mac identifier. A fresh QR opens the secure installation page directly.
+
+### Optional local profile
+
+The Mac uses the system OpenSSL command to issue a single server certificate for its Bonjour name. [VoiceIdentity](../Host/VoiceIdentity.swift) discards the local CA signing key. The Mac keeps the public CA and leaf identity in an owner-only file in its application support directory. Its PKCS#12 password lives alongside the archive. Treat the whole file as private. No signing material ships in a download.
+
+In local profile mode the QR starts on the local setup page. A TLS check to `/voice-ready` returns only a constant to the Mac’s own HTTP origins. Trusted devices proceed to HTTPS. Other devices see the optional certificate step and a remote-only button. The Mac offers the public certificate only while the Voice sheet or active pairing code is visible. If the TLS check fails, the setup page checks the Mac’s status separately. The phone can try normal HTTPS navigation without forwarding any QR invitation. The browser still verifies the server certificate.
 
 A legacy HTTP icon checks the same HTTPS endpoint when the user opens Voice or the installation guide. On success it offers a link to the secure installation page with only a public Mac identifier. The original icon cannot change its installed origin. [Apple documents out-of-scope links](https://developer.apple.com/videos/play/wwdc2023/10120/). The secure page keeps the setup query if opened again in Safari. A standalone launch skips browser setup. The iPhone's system trust applies to both contexts. The microphone permission is requested in the active context.
 
 Safari and Home Screen apps have separate local storage. On HTTPS, `prepareInstall` accepts a valid QR or an existing authorization. The Mac records a digest of a single-use installation ticket with the approved device and sends a Secure, HttpOnly, SameSite=Strict cookie. [WebKit copies cookies on installation](https://webkit.org/blog/14787/webkit-features-in-safari-17-2/). The app creates its own key and consumes the ticket. The Mac saves both public keys under one device. They share permissions and revocation. A host restart, a closed QR panel or time spent in Safari no longer cancels the staged handoff. The cookie’s storage lifetime only affects an unclaimed installation. A saved app reconnects without cookies, and the private keys stay in their respective stores.
 
-The initial certificate is public and delivered over HTTP. Check all 32 fingerprint bytes on the iPhone against the Mac before installing or trusting it. Enabling trust affects the iPhone system-wide. [Apple describes this step](https://support.apple.com/en-us/102390). A certificate warning, mismatch or unexpected profile is a reason to stop. The server certificate lasts 364 days. A changed hostname or expired certificate needs a new setup. Remove the old iPhone profile manually. The phone pairs the secure address separately.
+In local profile mode the initial certificate is public and delivered over HTTP. Check all 32 fingerprint bytes on the iPhone against the Mac before installing or trusting it. Enabling trust affects the iPhone system-wide. [Apple describes this step](https://support.apple.com/en-us/102390). A certificate warning, mismatch or unexpected profile is a reason to stop. The server certificate lasts 364 days. A changed hostname or expired certificate needs a new setup. Remove the old iPhone profile manually. The phone pairs the secure address separately.
+
+### Dictation
 
 1. The trackpad shortcut or a tap in the [mic sheet](../Web/voice.js) starts microphone permission, an interactive Web Audio context and a check of the selected field. The [AudioWorklet](../Web/mic-worklet.js) averages input into 24 kHz mono, 16-bit PCM. Each 10 ms frame carries 240 samples. It never plays the input through the phone speaker.
 2. A dedicated secure WebSocket carries the same authenticated envelopes used by the remote, with a six-message client limit. The Mac ties the owner to the paired client, its mouse and keyboard grant, the socket and the selected field. One stream can hold the shortcut at a time.
@@ -111,9 +125,11 @@ For another push-to-talk app, implement `DictationProvider` with input preparati
 
 ## Trust boundary
 
-With the default setting, anyone on the admitted network can pair and control the Mac. Uncheck **Auto-connect nearby devices** to review new nearby requests. Review existing saved devices separately. The regular address serves its page over HTTP, so the web page itself lacks authenticated delivery. Encryption of the control packets does not protect against an altered client. A party able to replace the page could read local storage or send commands as a paired device. This preview does not provide forward secrecy or separately protected key storage. A paired phone can click anywhere the Mac allows, including outside media apps. Disable **Mouse and keyboard** to restrict a device to the other controls. Pause or quit AirControl before using shared Wi-Fi. Never forward either port to the internet.
+With the default setting, anyone on the admitted network can pair and control the Mac. Uncheck **Auto-connect nearby devices** to review new nearby requests. Review existing saved devices separately. The regular address serves its page over HTTP, so the web page itself lacks authenticated delivery. Encryption of the control packets does not protect against an altered client. A party able to replace the page could read local storage or send commands as a paired device. This preview does not provide forward secrecy or separately protected key storage. A paired phone can click anywhere the Mac allows, including outside media apps. Disable **Mouse and keyboard** to restrict a device to the other controls. Pause or quit AirControl before using shared Wi-Fi. Never forward any AirControl port to the internet.
 
 ## Source map and checks
+
+- [HTTPS checks](../Tests/HTTPSChecks.swift) cover address consent, helper invocation, renewal, name checks and deactivation without registering a domain.
 
 - [AppModel](../Host/AppModel.swift), [Window](../Host/Window.swift) and [main](../Host/main.swift) own the menu, QR presentation and device preferences.
 - [LAN](../Host/LAN.swift), [PointerStream](../Host/PointerStream.swift) and [Pairing](../Host/Pairing.swift) handle local connections, bounded WebSocket records and command routing.

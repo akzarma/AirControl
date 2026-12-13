@@ -172,7 +172,14 @@ struct AirWindow: View {
       Spacer()
       if model.running && connecting && model.voiceReady && model.qr != nil && model.request == nil
       {
-        VoiceFingerprint(fingerprint: model.fingerprint)
+        if model.automaticHost != nil {
+          Label("Voice ready · No iPhone profile needed", systemImage: "checkmark.shield")
+            .font(.callout).foregroundStyle(.green)
+          Text(model.voiceURL).font(.caption.monospaced()).textSelection(.enabled)
+            .foregroundStyle(.secondary)
+        } else {
+          VoiceFingerprint(fingerprint: model.fingerprint)
+        }
       } else if model.running && connecting && model.request == nil {
         VStack(alignment: .leading, spacing: 4) {
           Text("Or enter this address in Safari").font(.system(size: 12.5, weight: .medium))

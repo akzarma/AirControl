@@ -41,10 +41,23 @@ final class AppModel: ObservableObject {
   private var publicCertificate: Data?
   @Published var voiceStatus = ""
   @Published var fingerprint = ""
-  @Published var voiceReady = false
+  @Published private var localVoiceReady = false
+  @Published private(set) var automaticHost: String?
+  @Published private(set) var automaticBusy = false
+  @Published private(set) var automaticStatus = ""
+  private var automaticServer: LocalServer?
+  private var automaticDigest: Data?
+  private var automaticGeneration = UUID()
+  private var automaticCheck = Date.distantFuture
+  private let certificateQueue = DispatchQueue(label: "AirControl.HTTPS", qos: .utility)
+  var voiceReady: Bool { localVoiceReady || automaticHost != nil }
+  var automatic: AutomaticHTTPS? { local.map { AutomaticHTTPS(support: support, ip: $0.ip) } }
   @Published var speaking = false
   @Published var voiceStarting = false
-  var voiceURL: String { "https://" + (local?.host ?? "") + ":8428" }
+  var voiceURL: String {
+    if let automaticHost { return "https://\(automaticHost):\(AutomaticHTTPS.port)" }
+    return "https://" + (local?.host ?? "") + ":8428"
+  }
   var voiceWanted: Bool { UserDefaults.standard.bool(forKey: "voiceEnabled") }
 
   func voiceSetup(_ show: Bool) {
@@ -61,11 +74,22 @@ final class AppModel: ObservableObject {
     session.begin()
   }
   private func closeVoice() {
+    automaticGeneration = UUID()
+    automaticCheck = .distantFuture
+    automaticServer?.stop()
+    automaticServer = nil
+    automaticHost = nil
+    automaticDigest = nil
+    automaticStatus = ""
+    automaticBusy = false
+    closeLocalVoice()
     voiceBridge?.stop()
     voiceBridge = nil
+  }
+  private func closeLocalVoice() {
     voiceServer?.stop()
     voiceServer = nil
-    voiceReady = false
+    localVoiceReady = false
     voiceStarting = false
     publicCertificate = nil
     server?.setupCertificate = nil
@@ -74,13 +98,96 @@ final class AppModel: ObservableObject {
     voiceStatus = ""
   }
   func disableVoice() {
+    do { try automatic?.disable() } catch {
+      automaticStatus = "Couldn’t save this change. Try again."
+      return
+    }
     UserDefaults.standard.set(false, forKey: "voiceEnabled")
     closeVoice()
     session.close()
   }
+  @available(macOS 15.0, *)
+  private func ensureBridge() throws {
+    guard voiceBridge == nil else { return }
+    let mic = try PhoneMicrophone()
+    let bridge = VoiceBridge(mic, provider: WisprFlow())
+    mic.onFailure = { [weak bridge] in bridge?.stop() }
+    bridge.change = { [weak self] value in self?.speaking = value }
+    bridge.interruptionAlert = { AudioServicesPlayAlertSound(kSystemSoundID_UserPreferredAlert) }
+    voiceBridge = bridge
+  }
+
+  // Only a click on the Mac can approve a previously unregistered IP.
+  func enableAutomatic() {
+    guard #available(macOS 15.0, *), let automatic, running, !paused else {
+      automaticStatus = "Voice needs macOS 15 and a private Wi-Fi network."
+      return
+    }
+    do {
+      try automatic.enable()
+      prepareAutomatic()
+    } catch { automaticStatus = "Couldn’t save your setup. Try again." }
+  }
+
+  private func prepareAutomatic(renew: Bool = false) {
+    guard #available(macOS 15.0, *), !automaticBusy, running, !paused, let lan = local,
+      let automatic, automatic.approved
+    else { return }
+    automaticBusy = true
+    automaticStatus = ""
+    let generation = automaticGeneration
+    certificateQueue.async { [weak self] in
+      let result = Result { try automatic.prepare(renew: renew) }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.automaticGeneration == generation, self.local == lan, self.running
+        else { return }
+        self.automaticBusy = false
+        do {
+          let cert = try result.get()
+          self.automaticCheck = Date().addingTimeInterval(renew ? 43200 : 300)
+          if self.automaticDigest == cert.digest { return }
+          if self.automaticHost != nil && (self.speaking || self.sharingWith != nil) {
+            self.automaticCheck = Date().addingTimeInterval(60)
+            return
+          }
+          try self.ensureBridge()
+          let endpoint = try LocalServer(
+            lan: lan, port: AutomaticHTTPS.port, web: self.web,
+            engine: self.session, identity: cert.identity, automaticHost: cert.host,
+            certificates: cert.certificates)
+          self.automaticServer?.stop()
+          self.automaticServer = endpoint
+          self.automaticBusy = true
+          endpoint.start { [weak self, weak endpoint] issue in
+            guard let self, let endpoint, self.automaticServer === endpoint else { return }
+            self.automaticBusy = false
+            if let issue {
+              self.automaticServer = nil
+              self.automaticHost = nil
+              self.automaticDigest = nil
+              endpoint.stop()
+              self.automaticStatus = issue
+              self.automaticCheck = Date().addingTimeInterval(300)
+            } else {
+              self.automaticDigest = cert.digest
+              self.automaticHost = cert.host
+              if self.setupOpen { self.voicePair() }
+            }
+            self.refresh()
+          }
+        } catch {
+          self.automaticStatus =
+            (error as? AutomaticHTTPS.Failure)?.errorDescription
+            ?? "Couldn’t start secure Voice. Check Wi-Fi and try again."
+          self.automaticCheck = Date().addingTimeInterval(3600)
+        }
+      }
+    }
+  }
+
   func stopSpeaking() { voiceBridge?.stop() }
   func enableVoice(renew: Bool = false) {
-    guard !voiceStarting, !voiceReady, let lan = local, running else { return }
+    guard !voiceStarting, !localVoiceReady, let lan = local, running else { return }
     guard #available(macOS 15.0, *) else {
       voiceStatus = "Voice needs macOS 15 or later."
       return
@@ -96,14 +203,7 @@ final class AppModel: ObservableObject {
           let cert = try result.get()
           let endpoint = try LocalServer(
             lan: lan, port: 8428, web: self.web, engine: self.session, identity: cert.identity)
-          let mic = try PhoneMicrophone()
-          let bridge = VoiceBridge(mic, provider: WisprFlow())
-          mic.onFailure = { [weak bridge] in bridge?.stop() }
-          bridge.change = { [weak self] value in self?.speaking = value }
-          bridge.interruptionAlert = {
-            AudioServicesPlayAlertSound(kSystemSoundID_UserPreferredAlert)
-          }
-          self.voiceBridge = bridge
+          try self.ensureBridge()
           self.voiceServer = endpoint
           self.publicCertificate = cert.certificate
           self.fingerprint = cert.fingerprint
@@ -111,18 +211,18 @@ final class AppModel: ObservableObject {
             guard let self, let endpoint, self.voiceServer === endpoint else { return }
             self.voiceStarting = false
             if let issue {
-              self.closeVoice()
+              self.closeLocalVoice()
               self.voiceStatus = issue
             } else {
               UserDefaults.standard.set(true, forKey: "voiceEnabled")
               self.server?.voiceCertificateName = cert.name
-              self.voiceReady = true
+              self.localVoiceReady = true
               self.voiceStatus = "AirControl Mic (Virtual)"
               if self.setupOpen { self.voicePair() } else { self.refresh() }
             }
           }
         } catch {
-          self.closeVoice()
+          self.closeLocalVoice()
           self.voiceStatus = error.localizedDescription
         }
       }
@@ -201,7 +301,7 @@ final class AppModel: ObservableObject {
       result["voiceEnabled"] = self.voiceReady
       if self.voiceReady, let bridge = self.voiceBridge {
         result["flowRunning"] = bridge.running
-        result["voiceHost"] = self.local?.host
+        result["voiceHost"] = self.automaticHost ?? self.local?.host
       }
       return result
     }
@@ -238,6 +338,11 @@ final class AppModel: ObservableObject {
       self.ticks += 1
       self.session.refreshRequest()
       if self.ticks % 3 == 0 { self.network() }
+      if self.ticks % 60 == 0, Date() >= self.automaticCheck, !self.speaking,
+        self.sharingWith == nil
+      {
+        self.prepareAutomatic(renew: self.automaticHost != nil)
+      }
       self.controls.tick()
       if self.opened || self.ticks % 3 == 0 { self.refresh() }
     }
@@ -334,7 +439,14 @@ final class AppModel: ObservableObject {
         self.running = problem == nil
         self.issue = problem
         self.session.available = self.running
-        if self.running && self.voiceWanted { self.enableVoice() }
+        if self.running {
+          if self.voiceWanted { self.enableVoice() }
+          if self.automatic?.approved == true {
+            self.prepareAutomatic()
+          } else if self.automatic?.changedAddress == true {
+            self.automaticStatus = "Wi-Fi address changed. Enable Voice here and scan the new QR."
+          }
+        }
         if self.running && self.picture && self.opened { self.newInvite() } else { self.refresh() }
       }
     } catch { issue = error.localizedDescription }
@@ -353,12 +465,15 @@ final class AppModel: ObservableObject {
     if request != session.request { request = session.request }
     // Offer only the public certificate while the fingerprint is on the Mac.
     server?.setupCertificate =
-      voiceReady && opened && (setupOpen || (picture && session.invite != nil))
+      localVoiceReady && automaticHost == nil && opened
+        && (setupOpen || (picture && session.invite != nil))
       ? publicCertificate : nil
     if let invite = session.invite {
-      let link =
-        accessURL + (voiceReady ? "/#voice." : "/#v1.") + session.advertisedKey + "."
-        + invite.ticket
+      let start =
+        automaticHost != nil
+        ? voiceURL + "/#install."
+        : accessURL + (localVoiceReady ? "/#voice." : "/#v1.")
+      let link = start + session.advertisedKey + "." + invite.ticket
       if link != imageTicket {
         imageTicket = link
         qr = Self.qrCode(link)

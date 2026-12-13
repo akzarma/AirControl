@@ -65,13 +65,15 @@ Voice is an **experimental** option for macOS 15 or newer. It uses the [Wispr Fl
 
 <p align="center"><img src="Docs/Voice.png" width="245" alt="Voice typing with the red Stop button during a simulated dictation"> &nbsp; <img src="Docs/Shortcuts.png" width="245" alt="Keyboard with Special keys expanded"></p>
 
-1. On the Mac, open Wispr Flow with [Push to talk](https://docs.wisprflow.ai/articles/6409258247-starting-your-first-dictation) set to **Fn**. In AirControl, choose **Set Up Voice → Enable Voice**. If it’s already on, choose **Voice**.
-2. Scan once. If asked, download the certificate. In **Settings → Profile Downloaded → More Details**, match the entire SHA-256 with your Mac before installing. Under **General → About → Certificate Trust Settings**, trust only that certificate. [Apple explains this device-wide setting](https://support.apple.com/en-ie/102390). Stop if the fingerprint differs or Safari warns about the connection.
-3. Return to Safari and choose **Share → Add to Home Screen**. Keep **Open as Web App** on. The secure app can use your Safari approval even after the Mac restarts. An older HTTP icon can’t access the [microphone](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
+1. On the Mac, open Wispr Flow with [Push to talk](https://docs.wisprflow.ai/articles/6409258247-starting-your-first-dictation) set to **Fn**. In AirControl choose **Set Up Voice → Enable Voice**. Existing local Voice users can choose **Voice → Switch to Automatic HTTPS**.
+2. Scan the QR once the Mac shows **Voice ready**. In Safari tap **Share → Add to Home Screen** with **Open as Web App** on.
+3. Open the new icon and allow the mic when you first speak. No iPhone profile, domain purchase, or separate helper installation is needed with automatic HTTPS.
 
-**Already trusted this Mac in Safari?** The same certificate works in the Home Screen app. From an older HTTP icon, choose **… → Voice typing → Open secure app**. On the secure page, tap **Share → Add to Home Screen** once with **Open as Web App** on. Launch the new icon, select your Mac if asked and allow microphone access when you first speak. You can remove the old shortcut after checking the new one. The [web app’s scope](https://developer.apple.com/videos/play/wwdc2023/10120/) is tied to the address used when it was installed.
+**Already using an old icon?** Existing connections stay available. From an HTTP icon, tap **… → Update version**, then **… → Voice typing → Open secure app**. Alternatively, scan the Mac’s Voice QR. Add the new address once because iOS ties each [Home Screen app](https://developer.apple.com/videos/play/wwdc2023/10120/) to the address it was installed from.
 
-**Why trust a certificate?** Safari requires a secure connection for live microphone access. This Mac serves Voice locally over HTTPS. Each iPhone needs to trust its certificate once, until renewal. Installing the profile and enabling full trust are separate steps. If you already trust the matching certificate, tap **Check again** or **Open secure address**. Stop if Safari shows a certificate warning.
+**How it stays local.** Safari requires HTTPS for [microphone capture](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia). AirControl bundles the [Lancert helper](https://github.com/lucor/lancert-cli). With your consent it registers a random hostname for this Mac’s private address and obtains a [Let’s Encrypt certificate](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge). The Mac checks for renewal while AirControl runs. Your phone sends commands and audio directly to the Mac over Wi-Fi. Wispr Flow handles transcription separately.
+
+**Network requirements.** Setup, renewal and public DNS lookups need internet. [Lancert publishes and retains the hostname and private IP](https://lancert.dev/privacy). If your Mac gets a different IP, enable Voice on that address and scan again. Some DNS resolvers block these names. For offline networks, **Use a Local Certificate** opens the original profile-based setup. Match the full fingerprint on the Mac before enabling [iPhone trust](https://support.apple.com/en-ie/102390). Stop if Safari warns about the connection.
 
 Click a Mac text field. Tap the trackpad mic and allow access. Speak after **Listening…**, then tap Stop. **More → Voice typing** opens the editor silently. AirControl switches Flow’s microphone during dictation and restores the previous input when possible. Your Mac’s default input stays unchanged.
 
@@ -85,7 +87,7 @@ Click a Mac text field. Tap the trackpad mic and allow access. Speak after **Lis
 
 **If no words appear**, check the selected microphone, Fn shortcut, Flow’s permissions and the Mac text field. Listening means an app opened the virtual input. AirControl cannot verify which app is listening or whether Flow inserted anything. Voice stops on disconnect, a detected focus change or after about two minutes.
 
-**To remove Voice**, choose **Disable Voice** in the Mac setup window, then remove the matching AirControl profile on iPhone under **Settings → General → VPN & Device Management**. Disabling Voice keeps the local certificate available for reuse and does not change iPhone trust. If the Mac is renamed or the certificate expires, renew in Voice Setup and replace the old profile after checking the new fingerprint.
+**To turn Voice off**, choose **Disable Voice** on the Mac. This stops serving Voice and checking for renewals. Local credentials stay on this Mac for reuse. Existing public DNS and certificate records remain. If you installed a legacy iPhone profile, remove that profile in **Settings → General → VPN & Device Management** when you no longer use the local certificate.
 
 ## Manage your devices
 
@@ -116,13 +118,13 @@ After an ad hoc update, macOS can show the old copy as enabled while refusing th
 
 ## Local network and privacy
 
-The phone talks directly to the Mac over your private Wi-Fi or wired LAN. The Mac hosts every remote asset. AirControl has no accounts, analytics or VPN requirement. Only Screen View sends images of the Mac display. During voice typing, audio goes from iPhone to Mac over the secure local connection. AirControl keeps no recording or transcript. Any app using the virtual input can hear it. Wispr Flow handles transcription under its own account, network and privacy settings.
+The phone talks directly to the Mac over your private Wi-Fi or wired LAN. The Mac hosts every remote asset. AirControl needs no personal account, analytics or VPN. Only the optional automatic Voice setup contacts DNS and certificate services for registration and renewal. Only Screen View sends images of the Mac display. During voice typing, audio goes from iPhone to Mac over the secure local connection. AirControl keeps no recording or transcript. Any app using the virtual input can hear it. Wispr Flow handles transcription under its own account, network and privacy settings.
 
 **Use a trusted network.** Commands and responses are authenticated and encrypted, and the regular remote loads its interface over local HTTP. Someone able to alter that page could take control of a pairing. Keep the QR code private. Pause AirControl on shared networks. See [how the connection works](Docs/Architecture.md).
 
 ## Build from source
 
-Use macOS with Xcode 26 or newer selected and Node.js 22 or newer with npm. The release app bundles the web remote and runs without Node.
+Use macOS with Xcode 26 or newer selected, Node.js 22+ with npm and Go with automatic toolchain selection enabled (the helper module specifies Go 1.27). The build pins the helper and its dependencies under **Tools/Lancert**. The DMG includes everything needed to run AirControl without Node, Go or Homebrew.
 
 ```sh
 git clone https://github.com/akzarma/AirControl.git
