@@ -7,6 +7,17 @@ import SwiftUI
 final class AppModel: ObservableObject {
   static let port: UInt16 = 8427
   let session: Pairing
+  let away = Away()
+  @Published var showAway = false
+  var openWindow: () -> Void = {}
+  func chooseAway(_ mode: Away.Mode) {
+    away.select(mode)
+    startAway()
+  }
+  private func startAway() {
+    guard running, !paused else { return }
+    away.startIfNeeded(session: session, web: web, support: support)
+  }
   private let controls = Controls()
   private let screen = ScreenView()
   @Published private(set) var sharingWith: String?
@@ -16,6 +27,11 @@ final class AppModel: ObservableObject {
   private var opened = false
   private var imageTicket: String?
   private var ticks = 0
+  private var retryLAN = Date.distantPast
+  private var retryVoice = Date.distantPast
+  private var previousOrigins = Set<String>()
+  private var wakeObserver: NSObjectProtocol?
+  private var httpsFailures = 0
   var didChange: (() -> Void)?
   @Published var running = false
   @Published var paused = UserDefaults.standard.bool(forKey: "paused")
@@ -76,6 +92,8 @@ final class AppModel: ObservableObject {
   private func closeVoice() {
     automaticGeneration = UUID()
     automaticCheck = .distantFuture
+    previousOrigins.removeAll()
+    httpsFailures = 0
     automaticServer?.stop()
     automaticServer = nil
     automaticHost = nil
@@ -117,16 +135,41 @@ final class AppModel: ObservableObject {
     voiceBridge = bridge
   }
 
-  // Only a click on the Mac can approve a previously unregistered IP.
+  // Explicit Mac consent also covers later leases on this same home network.
   func enableAutomatic() {
     guard #available(macOS 15.0, *), let automatic, running, !paused else {
       automaticStatus = "Voice needs macOS 15 and a private Wi-Fi network."
       return
     }
     do {
-      try automatic.enable()
+      try automatic.enable(fingerprint: local.flatMap(AutomaticHTTPS.fingerprint))
       prepareAutomatic()
     } catch { automaticStatus = "Couldn’t save your setup. Try again." }
+  }
+
+  private func recoverHTTPS() {
+    guard !automaticBusy, running, !paused, let lan = local, let automatic else { return }
+    if automatic.approved {
+      prepareAutomatic(renew: automaticHost != nil)
+      return
+    }
+    automaticCheck = Date().addingTimeInterval(30)
+    let fingerprint = AutomaticHTTPS.fingerprint(lan)
+    guard automatic.canRecover(lan, fingerprint: fingerprint) else {
+      automaticStatus = "Enable Voice to use this network, or connect with Away."
+      return
+    }
+    do {
+      try automatic.enable(fingerprint: fingerprint)
+      prepareAutomatic()
+    } catch {
+      automaticStatus = "Couldn’t restore HTTPS. Retrying…"
+    }
+  }
+
+  private func retryHTTPS() {
+    httpsFailures += 1
+    automaticCheck = Date().addingTimeInterval(min(300, 6 * pow(2, Double(min(6, httpsFailures - 1)))))
   }
 
   private func prepareAutomatic(renew: Bool = false) {
@@ -145,7 +188,10 @@ final class AppModel: ObservableObject {
         do {
           let cert = try result.get()
           self.automaticCheck = Date().addingTimeInterval(renew ? 43200 : 300)
-          if self.automaticDigest == cert.digest { return }
+          if self.automaticDigest == cert.digest {
+            self.httpsFailures = 0
+            return
+          }
           if self.automaticHost != nil && (self.speaking || self.sharingWith != nil) {
             self.automaticCheck = Date().addingTimeInterval(60)
             return
@@ -155,6 +201,10 @@ final class AppModel: ObservableObject {
             lan: lan, port: AutomaticHTTPS.port, web: self.web,
             engine: self.session, identity: cert.identity, automaticHost: cert.host,
             certificates: cert.certificates)
+          endpoint.roamingOrigins = { [weak self] in
+            guard let self, let name = self.away.host else { return [] }
+            return self.previousOrigins.union(["https://\(name):8430"])
+          }
           self.automaticServer?.stop()
           self.automaticServer = endpoint
           self.automaticBusy = true
@@ -167,8 +217,9 @@ final class AppModel: ObservableObject {
               self.automaticDigest = nil
               endpoint.stop()
               self.automaticStatus = issue
-              self.automaticCheck = Date().addingTimeInterval(300)
+              self.retryHTTPS()
             } else {
+              self.httpsFailures = 0
               self.automaticDigest = cert.digest
               self.automaticHost = cert.host
               if self.setupOpen { self.voicePair() }
@@ -179,7 +230,7 @@ final class AppModel: ObservableObject {
           self.automaticStatus =
             (error as? AutomaticHTTPS.Failure)?.errorDescription
             ?? "Couldn’t start secure Voice. Check Wi-Fi and try again."
-          self.automaticCheck = Date().addingTimeInterval(3600)
+          self.retryHTTPS()
         }
       }
     }
@@ -193,6 +244,7 @@ final class AppModel: ObservableObject {
       return
     }
     voiceStarting = true
+    retryVoice = Date().addingTimeInterval(30)
     voiceStatus = "Preparing the secure address…"
     let folder = support
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -294,10 +346,27 @@ final class AppModel: ObservableObject {
       throw CocoaError(.fileNoSuchFile)
     }
     web = website
+    session.openAway = { [weak self] in
+      guard let self, !self.controls.locked else { return }
+      self.openWindow()
+      self.showAway = true
+    }
+    away.origins = { [weak self] in
+      guard let self else { return [] }
+      var origins = self.previousOrigins
+      if let name = self.automaticHost { origins.insert("https://\(name):8429") }
+      if self.localVoiceReady, let local = self.local { origins.insert("https://\(local.host):8428") }
+      return origins
+    }
     session.state = { [weak self] in
       guard let self else { return [:] }
       var result = self.controls.state()
       result["name"] = self.session.displayName
+      result["awayHost"] = self.away.host
+      if self.away.host != nil { result["homeHost"] = self.automaticHost }
+      result["awayState"] = self.away.mode == .off ? "off"
+        : self.away.login != nil ? "login" : self.away.failed ? "error"
+        : self.away.host != nil ? "ready" : "starting"
       result["voiceEnabled"] = self.voiceReady
       if self.voiceReady, let bridge = self.voiceBridge {
         result["flowRunning"] = bridge.running
@@ -309,7 +378,7 @@ final class AppModel: ObservableObject {
       guard let self, self.running, !self.paused, self.controls.permission, !self.controls.locked
       else { return false }
       return self.session.phones.contains {
-        $0.id == device && $0.pointer == true && $0.screenView == true
+        $0.id == device && $0.canViewScreen
       }
     }
     screen.changed = { [weak self] device in
@@ -333,15 +402,25 @@ final class AppModel: ObservableObject {
   }
   func start() {
     network()
+    wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+    ) { [weak self] _ in self?.network(force: true) }
     timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
       guard let self else { return }
       self.ticks += 1
       self.session.refreshRequest()
-      if self.ticks % 3 == 0 { self.network() }
-      if self.ticks % 60 == 0, Date() >= self.automaticCheck, !self.speaking,
+      if self.ticks % 3 == 0 {
+        self.network()
+        self.startAway()
+        if self.running && self.voiceWanted && !self.localVoiceReady && !self.voiceStarting
+          && Date() >= self.retryVoice {
+          self.enableVoice()
+        }
+      }
+      if self.ticks % 3 == 0, Date() >= self.automaticCheck, !self.speaking,
         self.sharingWith == nil
       {
-        self.prepareAutomatic(renew: self.automaticHost != nil)
+        self.recoverHTTPS()
       }
       self.controls.tick()
       if self.opened || self.ticks % 3 == 0 { self.refresh() }
@@ -349,6 +428,8 @@ final class AppModel: ObservableObject {
   }
   func stop() {
     timer?.invalidate()
+    if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+    away.stop()
     screen.stop()
     closeVoice()
     server?.stop()
@@ -381,6 +462,9 @@ final class AppModel: ObservableObject {
   }
   func edit(_ phone: Peer, alias: String, pointer: Bool) {
     do { try session.edit(phone.id, alias: alias, pointer: pointer) } catch { failure = true }
+  }
+  func requestScreenPermission() {
+    needsScreenAccess = !ScreenView.authorize()
   }
   func allowScreen(_ phone: Peer, _ enabled: Bool) {
     if enabled && !ScreenView.authorize() {
@@ -416,7 +500,11 @@ final class AppModel: ObservableObject {
   }
   func network(force: Bool = false) {
     let lan = paused ? nil : LAN.current()
-    if !force && local == lan && (server != nil || paused || issue != nil) { return }
+    if !force, local == lan, (paused || issue != nil && lan == nil || running || Date() < retryLAN) {
+      return
+    }
+    retryLAN = Date().addingTimeInterval(9)
+    away.stop()
     screen.stop()
     closeVoice()
     server?.stop()
@@ -440,13 +528,17 @@ final class AppModel: ObservableObject {
         self.issue = problem
         self.session.available = self.running
         if self.running {
+          self.previousOrigins = self.automatic?.savedOrigins() ?? []
+          self.startAway()
           if self.voiceWanted { self.enableVoice() }
           if self.automatic?.approved == true {
             self.prepareAutomatic()
           } else if self.automatic?.changedAddress == true {
-            self.automaticStatus = "Wi-Fi address changed. Enable Voice here and scan the new QR."
+            self.automaticStatus = "Wi-Fi address changed. Checking your saved network…"
+            self.automaticCheck = Date().addingTimeInterval(6)
           }
         }
+        if !self.running { self.away.stop() }
         if self.running && self.picture && self.opened { self.newInvite() } else { self.refresh() }
       }
     } catch { issue = error.localizedDescription }

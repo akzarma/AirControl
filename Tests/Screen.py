@@ -120,16 +120,10 @@ def exercise(browser, name, folder, log):
             box = button.bounding_box()
             assert min(box["width"], box["height"]) >= 44, box
 
-    tap_screen()
-    expect(app.locator("#screenHelp")).to_contain_text("Saved Devices")
-    expect(app.locator("#openScreen")).to_be_disabled()
-    expect(app.locator("#screenWindow")).to_be_hidden()
+    # Auto-connect alone never starts capture. The first tap works directly.
     assert "Start" not in log.read_text()
-    app.wait_for_timeout(260)
-    app.screenshot(path=root / (name + "-authorize.png"))
-    (folder / "grant").touch()
-    expect(app.locator("#openScreen")).to_be_enabled(timeout=6000)
-    app.tap("#openScreen")
+    tap_screen()
+    expect(app.locator("#screenWindow")).to_be_visible()
 
     def wait(test):
         for _ in range(95):
@@ -236,9 +230,20 @@ def exercise(browser, name, folder, log):
     expect(app.locator("#remote")).to_be_visible()
     tap_screen()
     wait("screenImage.width === 960")
-    (folder / "grant").unlink()
+    (folder / "revoke").touch()
     expect(app.locator("#screenWindow")).to_be_hidden(timeout=3000)
     assert app.evaluate("screenImage.width === 1")
+    app.reload()
+    expect(app.locator("#remote")).to_be_visible()
+    tap_screen()
+    expect(app.locator("#screenHelp")).to_contain_text("Saved Devices")
+    expect(app.locator("#openScreen")).to_be_disabled()
+    (folder / "revoke").unlink()
+    (folder / "grant").touch()
+    expect(app.locator("#openScreen")).to_be_enabled(timeout=6000)
+    app.tap("#openScreen")
+    wait("screenImage.width === 960")
+    app.tap("#screenExit")
     app.close()
     print(
         name,

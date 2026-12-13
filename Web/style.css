@@ -1872,3 +1872,26 @@ dialog {
     bottom: 14px;
   }
 }
+
+.awayPanel {
+  padding: 6px 6px 12px;
+}
+.awayMark {
+  display: grid;
+  place-items: center;
+  margin: 0 auto;
+  width: 76px;
+  height: 76px;
+  color: var(--blue);
+  border-radius: 50%;
+  background: #ffffff0c;
+  box-shadow: inset 0 1px 1px #ffffff32;
+}
+.awayMark svg { width: 46px; height: 46px; }
+.awayPanel.ready .awayMark { color: #30d158; }
+.awayPanel a:not([hidden]) {
+  display: block;
+  margin: 14px auto 0;
+  line-height: 32px;
+  text-decoration: none;
+}

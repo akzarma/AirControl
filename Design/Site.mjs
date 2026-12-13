@@ -11,7 +11,7 @@ const release = JSON.parse(readFileSync(new URL("../package.json", import.meta.u
 const hash = createHash("sha256").update(release);
 for (const file of readdirSync(dir).sort()) {
   if (
-    !/^(?:app\.js|mic-worklet\.js|style\.css|app\.webmanifest|index\.html|(?:icon|launch)-.+\.png)$/.test(file)
+    !/^(?:app\.js|worker\.js|mic-worklet\.js|style\.css|app\.webmanifest|index\.html|(?:icon|launch)-.+\.png)$/.test(file)
   )
     continue;
   hash.update(file).update(readFileSync(join(dir, file)));
@@ -31,6 +31,7 @@ if (!critical || !html.includes("app.js?v=" + version) || !html.includes("apple-
 const policy = createHash("sha256").update(critical).digest("base64");
 write("revision.txt", version + "\n" + policy);
 write("index.html", html);
+write("worker.js", read("worker.js").replace("AIRCONTROL_REVISION", version));
 const manifest = JSON.parse(read("app.webmanifest"));
 for (const icon of manifest.icons) icon.src += "?v=" + version;
 write("app.webmanifest", JSON.stringify(manifest));

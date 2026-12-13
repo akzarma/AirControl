@@ -65,8 +65,9 @@ import Foundation
     }
     let _ = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
       guard let first = engine.phones.first else { return }
-      let enabled = flag("grant")
-      if (first.screenView == true) != enabled {
+      guard flag("revoke") || flag("grant") else { return }
+      let enabled = flag("grant") && !flag("revoke")
+      if first.canViewScreen != enabled {
         try! engine.allowScreen(first.id, enabled: enabled)
         let saved = try! Pairing(folder: folder)
         precondition(saved.phones == engine.phones)

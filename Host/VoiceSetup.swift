@@ -32,7 +32,7 @@ struct VoiceSetup: View {
         if model.automatic?.approved != true {
           Text("No iPhone profile needed. The remote stays on Wi-Fi.")
           Text(
-            "By enabling, you agree to [Lancert](https://lancert.dev/terms) and [Let’s Encrypt](https://letsencrypt.org/repository/). Lancert publishes and retains a random name and your local IP (\(model.local?.ip ?? "unavailable"))."
+            "By enabling, you agree to [Lancert](https://lancert.dev/terms) and [Let’s Encrypt](https://letsencrypt.org/repository/). Lancert publishes and keeps a random name and your local IP (\(model.local?.ip ?? "unavailable")). On this network, address changes register automatically."
           )
           .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

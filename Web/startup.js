@@ -92,6 +92,10 @@ export function updateButton(button, channel) {
         status.textContent = "Up to date";
         return;
       }
+      if (channel.origin !== location.origin) {
+        status.textContent = "Update on home Wi-Fi";
+        return;
+      }
       status.textContent = "Updating…";
       // Get both critical assets before leaving the working remote. A failed
       // transfer or a Mac changing builds mid-download leaves this page intact.

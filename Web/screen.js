@@ -155,9 +155,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
     arm();
     let ws;
     try {
-      ws = s.socket = new WebSocket(
-        (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/screen",
-      );
+      ws = s.socket = channel.socket("/screen");
       ws.binaryType = "arraybuffer";
     } catch {
       return fail();

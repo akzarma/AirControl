@@ -88,7 +88,6 @@ def check(browser, engine, folder, cfg):
     page.set_default_timeout(5500)
     vibrate = engine == "chromium"
     page.add_init_script("window.testVibration=" + json.dumps(vibrate) + ";\n" + mock)
-    (folder / "screen").touch()
     page.goto("https://127.0.0.1:18429/?home=1#v1." + cfg["key"] + "." + cfg["ticket"])
     assert page.evaluate(
         "!!window.mockMic && navigator.mediaDevices.getUserMedia===mockMic"

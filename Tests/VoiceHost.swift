@@ -54,16 +54,37 @@ private final class FakePush: DictationProvider {
     try identity.certificate.write(to: folder.appendingPathComponent("fixture.cer"))
     let loop = LAN(
       ip: "127.0.0.1", mask: 0xff00_0000, interface: "lo0", host: "aircontrol-test.local")
+    #if AIRCONTROL_AWAY_TEST
+      let testPort: UInt16 = 18439
+      let away = Away()
+      away.origins = { ["https://127.0.0.1:18439"] }
+      away.select(.system)
+      away.startIfNeeded(session: session, web: folder.appendingPathComponent("Site"), support: folder)
+      session.openAway = {
+        try! Data().write(to: folder.appendingPathComponent("open-request"))
+      }
+    #else
+      let testPort: UInt16 = 18429
+    #endif
     let server = try LocalServer(
-      lan: loop, port: 18429, web: folder.appendingPathComponent("Site"), engine: session,
+      lan: loop, port: testPort, web: folder.appendingPathComponent("Site"), engine: session,
       identity: identity.identity)
     session.computerName = "Living Room Mac"
     session.state = {
-      [
+      var result: Fields = [
         "name": session.displayName, "voiceEnabled": true,
         "flowRunning": true, "permission": true, "player": "Notes", "locked": false, "awake": 0,
         "volume": 50, "brightness": 60,
       ]
+      #if AIRCONTROL_AWAY_TEST
+        if !FileManager.default.fileExists(atPath: folder.appendingPathComponent("hide").path) {
+          result["awayHost"] = away.host
+          result["awayState"] = "ready"
+        } else {
+          result["awayState"] = "off"
+        }
+      #endif
+      return result
     }
     session.keyboardTarget = { ["target": "test", "targetName": "Notes", "editable": true] }
     #if MEMORY_MIC
@@ -94,11 +115,18 @@ private final class FakePush: DictationProvider {
     }
     let _ = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
       #if MEMORY_MIC
-        if let phone = session.phones.first, phone.screenView != true,
-          FileManager.default.fileExists(atPath: folder.appendingPathComponent("screen").path)
-        {
-          try! session.allowScreen(phone.id, enabled: true)
-        }
+        #if AIRCONTROL_AWAY_TEST
+          if away.failed { print(away.message); exit(1) }
+          if let address = away.address, !FileManager.default.fileExists(atPath: folder.appendingPathComponent("address").path) {
+            try! Data(address.utf8).write(to: folder.appendingPathComponent("address"), options: .atomic)
+          }
+          if FileManager.default.fileExists(atPath: folder.appendingPathComponent("no-lan").path) {
+            server.stop()
+          }
+          if FileManager.default.fileExists(atPath: folder.appendingPathComponent("done").path) {
+            away.select(.off)
+          }
+        #endif
         let review = folder.appendingPathComponent("review")
         if FileManager.default.fileExists(atPath: review.path) {
           try! session.setAutomaticNearby(false)

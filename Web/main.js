@@ -16,7 +16,8 @@ import { timeline } from "./playback.js";
 import { composer } from "./keyboard.js";
 import { PointerLink, trackpad, clickFeedback } from "./trackpad.js";
 import { macList, splitName } from "./macs.js";
-import { Channel } from "./transport.js";
+import { Channel, tailnetPage } from "./transport.js";
+import { awayPanel } from "./away.js";
 const $ = (id) => document.getElementById(id);
 const dialog = $("sheet");
 document.addEventListener(
@@ -64,7 +65,9 @@ const voiceQR = location.protocol === "http:" && location.hash.match(/^#voice\.(
 const installQR =
   location.protocol === "https:" && location.hash.match(/^#install\.([\w-]{43})\.([\w-]{32})$/);
 const voiceInstall =
-  location.protocol === "https:" && new URLSearchParams(location.search).get("setup") === "voice";
+  location.protocol === "https:" &&
+  (new URLSearchParams(location.search).get("setup") === "voice" ||
+    (tailnetPage && new URLSearchParams(location.search).get("setup") === "away"));
 const voiceMac = voiceInstall && location.hash.match(/^#mac\.([\w-]{43})$/);
 const qr = location.hash.match(/^#v1\.([\w-]{43})\.([\w-]{32})$/);
 if (location.hash) history.replaceState(null, "", location.pathname + location.search);
@@ -281,7 +284,9 @@ function lost(e) {
       ? "The Mac identity has changed. Verify the address on your Mac before forgetting this pairing."
       : e?.message === "version"
         ? "Reload AirControl to use the latest version."
-        : "Make sure your Mac is awake, AirControl is on and both devices are on the same Wi-Fi.";
+        : channel.away || tailnetPage
+          ? "Check Tailscale on your iPhone. Keep your Mac awake with AirControl open."
+          : "Make sure your Mac is awake, AirControl is on and both devices are on the same Wi-Fi.";
   page("offline");
   $("retry").textContent = "Try Again";
 }
@@ -301,6 +306,9 @@ function paint(s, seq) {
   latest = seq;
   const previous = model;
   model = s;
+  channel.learnAway(s);
+  if (sheet === "away" && dialog.open &&
+      (s.awayHost !== previous.awayHost || s.awayState !== previous.awayState)) show("away");
   if (viewer.active() && !canViewScreen()) {
     viewer.close(true);
     notice("Screen View stopped.");
@@ -351,11 +359,14 @@ function connected(s) {
   clearTimeout(joinTimer);
   waiting = false;
   if (!channel.trusted || channel.name !== s.name || !channel.persistent) channel.remember(s.name);
-  if (homeApp && !askedForStorage) {
+  if (!askedForStorage) {
+    if (location.protocol === "https:" && navigator.serviceWorker) {
+      navigator.serviceWorker.register("/worker.js", { updateViaCache: "none" }).catch(() => {});
+    }
     askedForStorage = true;
-    navigator.storage?.persist?.().catch(() => {});
+    if (homeApp) navigator.storage?.persist?.().catch(() => {});
   }
-  if (!homeApp && !installPrepared && location.protocol === "https:" && ["iPhone", "iPad"].includes(label)) {
+  if (!homeApp && channel.origin === location.origin && !installPrepared && location.protocol === "https:" && ["iPhone", "iPad"].includes(label)) {
     // Prepare a one-use handoff even when Safari was paired long before
     // the user chose Add to Home Screen.
     installPrepared = true;
@@ -620,6 +631,7 @@ function show(which, direct = false) {
   }
   const titles = {
     settings: "More controls",
+    away: "Away from Home",
     screenSetup: "Screen View",
     device: "Nearby Macs",
     pointer: "Enable mouse and keyboard",
@@ -655,7 +667,7 @@ function show(which, direct = false) {
           ". Allow screen recording if asked."
         : {
             permission:
-              "Allow AirControl in Mac System Settings → Privacy & Security → Screen & System Audio Recording. Reopen AirControl if asked.",
+              "On your Mac, choose AirControl → Saved Devices → Allow Screen Recording. If asked, enable AirControl under Screen & System Audio Recording.",
             busy: "Another device is viewing this screen. Close Screen View there first.",
             blocked: "Check screen sharing and mouse access for this device on your Mac.",
             unavailable:
@@ -667,9 +679,13 @@ function show(which, direct = false) {
       button.disabled = !model.screenView;
       break;
     }
+    case "away":
+      awayPanel(box, model, channel);
+      break;
     case "settings":
       list(
         row("Nearby Macs", "device", "mac"),
+        row("Away from Home", "away", "away"),
         row("Voice typing", "voice", "mic"),
         row("Trackpad settings", "tune", "tune"),
         button("Send Space bar", { op: "space" }, "play"),
@@ -790,7 +806,8 @@ function show(which, direct = false) {
           : "Connected for this visit. Allow website storage to save this Mac.",
       );
       list(row(model.device || label, "tune", "pad"), row("Connection help", "help", "wifi"));
-      p("On this network · " + location.host);
+      list(row("Away from Home", "away", "away"));
+      p(channel.usingAway ? "Connected over Tailscale" : "On this network · " + new URL(channel.origin).host);
       if (!model.permission) list(row("Enable Mac controls", "permission", "mac"));
       list(button("Forget This Mac", { show: "forget" }, "x", false, true));
       break;
@@ -967,7 +984,7 @@ async function poll() {
       await send("state");
       if (sheet === "device" && dialog.open) await refreshNearby();
     } else if (view === "pair" && !waiting && !dialog.open) await refreshNearby();
-    else if (view === "offline" && !dialog.open) await connect();
+    else if (view === "offline" && (!dialog.open || sheet !== "offlineForget")) await connect();
   } finally {
     polling = false;
   }
@@ -1038,6 +1055,10 @@ async function installVoice(invite) {
     "<p>Open the new icon for Voice.</p>" +
     '<p class="handoff" role="status"></p>' +
     '<button class="tip" disabled>Continue in Safari</button></div>';
+  if (tailnetPage) {
+    box.querySelector("h1").textContent = "AirControl anywhere";
+    box.querySelectorAll("p")[1].textContent = "Keep Tailscale connected on iPhone.";
+  }
   box.querySelector("img").src = document.querySelector('link[rel="apple-touch-icon"]').href;
   const use = box.querySelector("button");
   const next = box.querySelector(".handoff");
@@ -1062,7 +1083,8 @@ async function installVoice(invite) {
     history.replaceState(null, "", "/");
     box.replaceChildren();
     page("loading");
-    void connect(invite?.[2], expected);
+    const join = tailnetPage && !invite && expected && !channel.trusted;
+    void connect(invite?.[2], expected, join ? "join" : undefined);
   };
 }
 ready().then((ok) => {

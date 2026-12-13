@@ -284,7 +284,7 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
       r.node.onprocessorerror = () => {
         if (run === r) reset("Audio stopped", "Tap the mic to retry.");
       };
-      const ws = (r.socket = new WebSocket("wss://" + location.host + "/voice"));
+      const ws = (r.socket = channel.socket("/voice"));
       ws.binaryType = "arraybuffer";
       const fail = () => {
         if (run === r) reset("Voice disconnected", "Check your Mac and tap the mic again.");

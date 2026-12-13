@@ -7,7 +7,7 @@ extension View {
     return background(.white.opacity(0.065), in: shape)
       .overlay(shape.strokeBorder(.white.opacity(0.08), lineWidth: 0.7))
   }
-  @ViewBuilder fileprivate func capsuleButton() -> some View {
+  @ViewBuilder func capsuleButton() -> some View {
     if #available(macOS 26.0, *) {
       self.buttonStyle(.glass).buttonBorderShape(.capsule).foregroundStyle(.white)
     } else {
@@ -74,7 +74,7 @@ struct AirWindow: View {
       Button("Cancel", role: .cancel) {}
     } message: {
       Text(
-        "Allow AirControl under Privacy & Security → Screen & System Audio Recording. Reopen AirControl if asked, then turn on Screen View for this device."
+        "Allow AirControl under Privacy & Security → Screen & System Audio Recording. Reopen AirControl if asked, then retry Screen View."
       )
     }
     .alert("Couldn’t save changes", isPresented: $model.failure) { Button("OK") {} }
@@ -100,6 +100,9 @@ struct AirWindow: View {
         }
       }.frame(width: 340).padding(24)
     }
+    .sheet(isPresented: $model.showAway) {
+      AwaySetup(model: model, away: model.away)
+    }
     .sheet(isPresented: $voiceSetup) {
       VoiceSetup(model: model)
         .onAppear { model.voiceSetup(true) }
@@ -117,7 +120,7 @@ struct AirWindow: View {
           }
         }
         Text(
-          "Keep AirControl running. Use your home network, with both devices on the same Wi-Fi or your Mac connected by Ethernet. Guest Wi-Fi can block nearby devices."
+          "Keep AirControl running. Start on your home Wi-Fi or Ethernet. To connect over cellular, choose Away in AirControl."
         )
         Text(
           "Tap this Mac in Nearby Macs. Turn off automatic connections to review new requests here. Scanning your QR also connects directly."
@@ -225,7 +228,7 @@ struct AirWindow: View {
         ).toggleStyle(.checkbox).font(.system(size: 13, weight: .medium))
         Text(
           model.automaticNearby
-            ? "Anyone on this network can control this Mac."
+            ? "Anyone on this network can view and control this Mac."
             : "Approve new nearby devices on this Mac."
         )
         .font(.caption).foregroundStyle(.white.opacity(0.7))
@@ -283,6 +286,15 @@ struct AirWindow: View {
           Label(model.voiceReady ? "Voice" : "Set Up Voice", systemImage: "mic.fill")
         }.capsuleButton().help("Voice Setup")
       }
+      if model.running {
+        Button { model.showAway = true } label: {
+          if model.awake > 0 || model.sharingWith != nil {
+            Image(systemName: "globe")
+          } else {
+            Label("Away", systemImage: "globe")
+          }
+        }.capsuleButton().help("Away from Home · Tailscale").accessibilityLabel("Away from Home")
+      }
       Button {
         help = true
       } label: {
@@ -293,6 +305,7 @@ struct AirWindow: View {
           model.setPaused(!model.paused)
         }
         if model.running {
+          Button("Away from Home…") { model.showAway = true }
           Button("Copy Bonjour Address") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(model.accessURL, forType: .string)
@@ -338,6 +351,10 @@ struct AirWindow: View {
   var devices: some View {
     VStack(alignment: .leading, spacing: 14) {
       Text("Saved Devices").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+      if model.phones.contains(where: { $0.canViewScreen }) && !CGPreflightScreenCaptureAccess() {
+        Button("Allow Screen Recording") { model.requestScreenPermission() }
+          .capsuleButton().help("Allow AirControl to share the display when you open Screen View.")
+      }
       ScrollView {
         VStack(spacing: 12) {
           ForEach(model.phones.reversed()) { phone in
@@ -380,7 +397,7 @@ struct AirWindow: View {
               ) { Text("Mouse and keyboard").frame(maxWidth: .infinity, alignment: .leading) }
               Toggle(
                 isOn: Binding(
-                  get: { phone.screenView == true },
+                  get: { phone.canViewScreen },
                   set: { model.allowScreen(phone, $0) }
                 )
               ) { Text("Screen View").frame(maxWidth: .infinity, alignment: .leading) }

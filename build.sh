@@ -27,6 +27,7 @@ for arch in $archs; do
 done
 xcrun lipo -create "${slices[@]}" -output "$app/Contents/MacOS/AirControl"
 bash Tools/Lancert/build.sh "$app" "$scratch" $archs
+bash Tools/Away/build.sh "$app" "$scratch" $archs
 # Local identity selection stays in this checkout's .git/config. Distribution
 # builds opt out and use only an explicit Developer ID or an ad hoc signature.
 identity="${SIGN_IDENTITY:-}"
@@ -42,6 +43,7 @@ if [ -z "$identity" ]; then
   identity=-
 fi
 codesign --force --sign "$identity" --options runtime "$timestamp" "$app/Contents/Helpers/lancert"
+codesign --force --sign "$identity" --options runtime "$timestamp" "$app/Contents/Helpers/AirControlAway"
 codesign --force --sign "$identity" --options runtime "$timestamp" "$app"
 codesign --verify --all-architectures --strict --deep "$app"
 

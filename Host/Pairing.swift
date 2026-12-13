@@ -7,8 +7,10 @@ struct Peer: Codable, Equatable, Identifiable {
   let added: Date
   var alias: String?
   var pointer: Bool?
-  // This grant can only be set on the Mac. Nearby enrollment never includes it.
-  var screenView: Bool?
+  // Only new enrollments receive the default. Codable keeps a missing
+  // value on an older device off, including earlier Stop Sharing choices.
+  var screenView: Bool? = true
+  var canViewScreen: Bool { pointer == true && screenView == true }
   var deviceTag: String {
     SHA256.hash(data: Data(id.utf8)).prefix(3).map { String(format: "%02X", $0) }.joined()
   }
@@ -108,6 +110,8 @@ final class Pairing {
   private var locks: [String: (code: String, until: Double)] = [:]
   private(set) var lastSeen: [String: Double] = [:]
   var change: () -> Void = {}
+  var openAway: () -> Void = {}
+  private var lastAwayRequest = -Double.infinity
   var available = true
   var state: () -> Fields = { [:] }
   var keyboardTarget: () -> Fields = { [:] }
@@ -200,7 +204,7 @@ final class Pairing {
     clears[id] = nil
     if let key = list[i].homeKey { clears[key] = nil }
     list[i].pointer = pointer
-    if !pointer { list[i].screenView = nil }
+    if !pointer { list[i].screenView = false }
     try commit(list)
     change()
   }
@@ -208,7 +212,7 @@ final class Pairing {
     var list = phones
     guard let i = list.firstIndex(where: { $0.id == id }), !enabled || list[i].pointer == true
     else { return }
-    list[i].screenView = enabled ? true : nil
+    list[i].screenView = enabled
     try commit(list)
     change()
   }
@@ -242,7 +246,7 @@ final class Pairing {
   // authenticated request nonce. A fresh salt at each launch separates epochs.
   func handle(
     _ input: Data, stream: Bool = false, voiceID: UUID? = nil, screenID: UUID? = nil,
-    address: String = "", home: String? = nil, install: ((String) -> Void)? = nil
+    address: String = "", home: String? = nil, install: ((String) -> Void)? = nil, roaming: Bool = false
   ) -> (Int, Data) {
     let tick = now
     guard available else { return (503, Data()) }
@@ -253,7 +257,7 @@ final class Pairing {
         let packet = Data(base64Encoded: wire.box), packet.count >= 29
       else { return (400, Data()) }
       let approved = phones.contains { $0.owns(wire.key) }
-      if stream && !approved { return (403, Data()) }
+      if (stream || roaming) && !approved { return (403, Data()) }
       let bucket = approved ? wire.key : "pending"
       var window = buckets[bucket] ?? (start: tick, count: 0)
       if tick - window.start >= 1 { window = (tick, 0) }
@@ -296,7 +300,7 @@ final class Pairing {
       tried[raw + nonce] = tick + 2 * skew + 0.1
       if let screenID {
         guard let phone = phones.first(where: { $0.owns(wire.key) }),
-          phone.pointer == true, phone.screenView == true
+          phone.canViewScreen
         else { return (403, Data()) }
         lastSeen[phone.id] = tick
         let frame = screenFrame(screenID, phone.id)
@@ -338,7 +342,7 @@ final class Pairing {
       guard m.op == "join" else { return ["error": "declined"] }
       guard request == nil else { return ["error": "pending"] }
       guard phones.count < 12 else { return ["error": "limit"] }
-      // LocalServer validated the peer on this interface and subnet. A
+      // The listener validated the subnet or Tailscale owner. A
       // discovery advertisement, status poll or unknown command never enrolls.
       if automaticNearby && !address.isEmpty {
         do {
@@ -402,6 +406,15 @@ final class Pairing {
     if ["join", "joinStatus", "cancelJoin", "prepareInstall"].contains(m.op) {
       return ["ok": true, "name": displayName]
     }
+    if m.op == "openAway" {
+      // A paired phone can show setup, never authorize a network or open a supplied URL.
+      guard phone.pointer == true else { return ["error": "pointer"] }
+      if now - lastAwayRequest > 8 {
+        lastAwayRequest = now
+        openAway()
+      }
+      return ["ok": true]
+    }
     if m.op == "keyboardTarget" || m.op == "type" {
       guard phone.pointer == true else {
         return ["error": "Enable mouse and keyboard for this iPhone on your Mac."]
@@ -450,7 +463,7 @@ final class Pairing {
     if m.op != "state" && m.op != "pair" { error = perform(m) }
     var result = state()
     result["pointer"] = phone.pointer == true
-    result["screenView"] = phone.screenView == true && phone.pointer == true
+    result["screenView"] = phone.canViewScreen
     result["deviceTag"] = phone.deviceTag
     result["device"] = phone.displayName
     if let e = error { result["error"] = e }

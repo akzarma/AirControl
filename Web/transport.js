@@ -10,6 +10,12 @@ const join = (...args) => new Uint8Array(args.flatMap((a) => Array.from(a)));
 const random = (count) => crypto.getRandomValues(new Uint8Array(count));
 const store = "aircontrol.identity.v1";
 
+export const isAwayHost = (name) =>
+  typeof name === "string" && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net$/.test(name);
+const isHomeHost = (name) =>
+  typeof name === "string" && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.lancert\.dev$/.test(name);
+const secure = location.protocol === "https:";
+export const tailnetPage = secure && isAwayHost(location.hostname) && location.port === "8430";
 export class Channel {
   constructor() {
     let old;
@@ -24,6 +30,11 @@ export class Channel {
     this.speed = old?.speed ?? 1;
     this.haptics = old?.haptics !== false;
     this.trusted = Boolean(this.savedHost && !old.pending);
+    this.origin = location.origin;
+    if (secure && this.trusted) {
+      if (!tailnetPage && isAwayHost(old?.away)) this.away = old.away;
+      if ((tailnetPage || isHomeHost(location.hostname)) && isHomeHost(old?.home)) this.home = old.home;
+    }
     this.persistent = true;
     this.nearby = [];
   }
@@ -46,6 +57,8 @@ export class Channel {
         store,
         JSON.stringify({
           host: this.savedHost,
+          away: this.away,
+          home: this.home,
           name: this.name,
           pending: !this.trusted,
           speed: this.speed,
@@ -64,10 +77,75 @@ export class Channel {
     } catch {}
     this.trusted = false;
     this.savedHost = undefined;
+    this.away = undefined;
+    this.home = undefined;
+    this.origin = location.origin;
     this.name = undefined;
   }
-  async hello(expectedKey) {
-    const response = await fetch("/hello", {
+  // Only a decrypted reply from the saved Mac may advertise its fallback.
+  learnAway(state) {
+    if (!secure || !this.trusted) return;
+    if (!isAwayHost(state.awayHost) && state.awayState !== "off") return;
+    const name = !tailnetPage && isAwayHost(state.awayHost) ? state.awayHost : undefined;
+    const home = (tailnetPage || isHomeHost(location.hostname)) && isHomeHost(state.homeHost)
+      ? state.homeHost : undefined;
+    if (name !== this.away || home !== this.home) {
+      this.away = name;
+      this.home = home;
+      this.save();
+    }
+  }
+  get awayOrigin() {
+    if (tailnetPage) return location.origin;
+    return this.away ? "https://" + this.away + ":8430" : "";
+  }
+  get usingAway() {
+    return this.origin === this.awayOrigin;
+  }
+  socket(path) {
+    return new WebSocket(this.origin.replace(/^http/, "ws") + path);
+  }
+  async checkAway() {
+    const origin = tailnetPage ? location.origin : this.awayOrigin;
+    if (!origin || !this.trusted) throw Error("unavailable");
+    // A readable hello is insufficient. Verify an authenticated round trip
+    // with this installation's key without touching the working LAN channel.
+    const start = performance.now();
+    const reply = await this.call("state", {}, origin);
+    if (!reply.name || reply.error) throw Error("unavailable");
+    const elapsed = Math.ceil(performance.now() - start);
+    if (reply.pointer) {
+      await new Promise((resolve, reject) => {
+        const socket = new WebSocket(origin.replace(/^https:/, "wss:") + "/pointer");
+        let packet;
+        const done = (ok) => {
+          clearTimeout(deadline);
+          socket.onclose = socket.onerror = socket.onmessage = socket.onopen = null;
+          socket.close();
+          if (ok) resolve();
+          else reject(Error("unavailable"));
+        };
+        const deadline = setTimeout(() => done(false), 4500);
+        socket.binaryType = "arraybuffer";
+        socket.onopen = () => {
+          packet = this.pack("probe");
+          socket.send(utf(packet.body));
+        };
+        socket.onclose = socket.onerror = () => done(false);
+        socket.onmessage = (event) => {
+          try {
+            done(this.unpack(event.data, packet).ok === true);
+          } catch {
+            done(false);
+          }
+        };
+      });
+    }
+    return elapsed;
+  }
+  async hello(expectedKey, origin = this.origin) {
+    const started = performance.now();
+    const response = await fetch(origin + "/hello", {
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(3600),
@@ -78,11 +156,32 @@ export class Channel {
     const host = h.key.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
     if ((expectedKey && host !== expectedKey) || (this.savedHost && host !== this.savedHost))
       throw Error("changed");
-    return { host, h };
+    return { host, h, origin, started };
+  }
+  async route(expectedKey) {
+    if (!this.trusted || !this.awayOrigin || (tailnetPage && !this.home))
+      return this.hello(expectedKey, location.origin);
+    const home = this.home ? "https://" + this.home + ":8429" : location.origin;
+    const local = this.hello(expectedKey, home);
+    // Give Wi-Fi a head start, then race a slow or unreachable home address.
+    // Only this read-only handshake can be duplicated, never a user action.
+    let timer;
+    try {
+      const first = await Promise.race([
+        local.catch(() => null),
+        new Promise((resolve) => (timer = setTimeout(resolve, 300))),
+      ]);
+      if (first) return first;
+      return await Promise.any([local, this.hello(expectedKey, this.awayOrigin)]);
+    } catch (error) {
+      throw error.errors?.find((e) => e.message === "changed") || error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
   async open(expectedKey) {
-    const before = performance.now();
-    const { host, h } = await this.hello(expectedKey);
+    const { host, h, origin, started: before } = await this.route(expectedKey);
+    this.origin = origin;
     this.host = host;
     this.computer = h.name || location.hostname;
     this.nearby = h.nearby || [];
@@ -109,10 +208,10 @@ export class Channel {
   unpack(buffer, packet) {
     return JSON.parse(new TextDecoder().decode(this.decrypt(buffer, packet)));
   }
-  async call(op, extra = {}) {
+  async call(op, extra = {}, origin = this.origin) {
     const packet = this.pack(op, extra);
 
-    const r = await fetch("/control", {
+    const r = await fetch(origin + "/control", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: packet.body,

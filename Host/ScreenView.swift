@@ -22,7 +22,7 @@ final class ScreenView {
   private var now: Double { ProcessInfo.processInfo.systemUptime }
 
   static func authorize() -> Bool {
-    // Only invoked by the local Screen View switch in Saved Devices.
+    // The Mac user initiates this. Pairing and remote requests never prompt.
     CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
   }
 

@@ -21,10 +21,13 @@ codesign --verify --strict --deep --all-architectures "$stage/disk/AirControl.ap
 # Every installer must carry the helper and license files, never the
 # build machine's account, certificates, registrations or pairing data.
 contents="$stage/disk/AirControl.app/Contents"
+test -x "$contents/Helpers/AirControlAway"
+test -s "$contents/Resources/Tailscale-Licenses.txt"
+for arch in $AIR_ARCHS; do xcrun lipo "$contents/Helpers/AirControlAway" -verify_arch "$arch"; done
 test -x "$contents/Helpers/lancert"
 test -s "$contents/Resources/Lancert-Licenses.txt"
 for arch in $AIR_ARCHS; do xcrun lipo "$contents/Helpers/lancert" -verify_arch "$arch"; done
-if find "$contents" \( -iname '*.pem' -o -iname '*.key' -o -iname '*.p12' -o -name AutomaticHTTPS -o -name AirControl.json -o -name VoiceIdentity.json \) -print | grep .; then
+if find "$contents" \( -iname '*.pem' -o -iname '*.key' -o -iname '*.p12' -o -name Tailnet -o -name tailscaled.state -o -name AutomaticHTTPS -o -name AirControl.json -o -name VoiceIdentity.json \) -print | grep .; then
   echo "Refusing to package runtime settings." >&2
   exit 1
 fi

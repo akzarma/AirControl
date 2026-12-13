@@ -5,6 +5,18 @@ import Foundation
   static func main() {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
+    let fresh = Peer(id: "test", name: "iPhone", added: Date(), pointer: true)
+    precondition(fresh.canViewScreen)
+    var disabled = fresh
+    disabled.pointer = false
+    precondition(!disabled.canViewScreen)
+    disabled.pointer = true
+    for value in [false, nil] as [Bool?] {
+      disabled.screenView = value
+      let decoded = try! JSONDecoder().decode(Peer.self, from: JSONEncoder().encode(disabled))
+      precondition(!decoded.canViewScreen && decoded.screenView == value)
+    }
+    print("PASS · Screen View defaults on for new devices, old and revoked grants stay off")
     let firstMac = try! Pairing(folder: root)
     let secondMac = try! Pairing(folder: root.appendingPathComponent("Second"))
     precondition(firstMac.automaticNearby)

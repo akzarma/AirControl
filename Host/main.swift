@@ -24,6 +24,7 @@ final class AirDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     item.button?.target = self
     item.button?.action = #selector(statusClick)
     item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+    model.openWindow = { [weak self] in self?.show() }
     model.didChange = { [weak self] in self?.updateIcon() }
     updateIcon()
     window = NSWindow(
@@ -69,6 +70,7 @@ final class AirDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       let menu = NSMenu()
       for (title, selector) in [
         ("Open AirControl", #selector(show)),
+        ("Away from Home…", #selector(openAway)),
         (model.paused ? "Resume AirControl" : "Pause AirControl", #selector(toggle)),
         ("Quit AirControl", #selector(quit)),
       ] {
@@ -83,6 +85,10 @@ final class AirDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     } else {
       show()
     }
+  }
+  @objc func openAway() {
+    show()
+    model.showAway = true
   }
   @objc func toggle() { model.setPaused(!model.paused) }
   @objc func quit() { NSApp.terminate(nil) }

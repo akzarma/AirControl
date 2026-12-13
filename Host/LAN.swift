@@ -59,7 +59,7 @@ struct LAN: Equatable {
 
 private let mime = [
   "/": "text/html; charset=utf-8", "/mic-worklet.js": "text/javascript; charset=utf-8",
-  "/app.js": "text/javascript; charset=utf-8",
+  "/worker.js": "text/javascript; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
   "/style.css": "text/css; charset=utf-8",
   "/icon-180.png": "image/png", "/icon-192.png": "image/png", "/icon-512.png": "image/png",
   "/app.webmanifest": "application/manifest+json", "/licenses.txt": "text/plain; charset=utf-8",
@@ -74,6 +74,20 @@ final class LocalServer {
   private let styleHash: String
   private let secure: Bool
   private let automaticHost: String?
+  private let bridgeToken: String?
+  var boundPort: UInt16? { listener.port?.rawValue }
+  private(set) var awayHost: String?
+  // Reuse the existing Home Screen key only from this Mac’s own HTTPS sites.
+  var roamingOrigins: () -> Set<String> = { [] }
+  private var addresses: [String] {
+    if bridgeToken != nil { return awayHost.map { [$0 + ":8430"] } ?? [] }
+    return (automaticHost.map { [$0] } ?? [lan.ip, lan.host]).map { "\($0):\(port)" }
+  }
+  func activateBridge(_ host: String) -> Bool {
+    guard bridgeToken != nil, Self.validAwayHost(host) else { return false }
+    awayHost = host
+    return true
+  }
   private var origin: String { secure ? "https://" : "http://" }
   var setupCertificate: Data?
   var voiceCertificateName: String?
@@ -86,8 +100,14 @@ final class LocalServer {
 
   init(
     lan: LAN, port: UInt16, web: URL, engine: Pairing, identity: SecIdentity? = nil,
-    automaticHost: String? = nil, certificates: [SecCertificate] = []
+    automaticHost: String? = nil, certificates: [SecCertificate] = [], bridgeToken: String? = nil
   ) throws {
+    if let bridgeToken {
+      guard bridgeToken.count == 32, lan.ip == "127.0.0.1", lan.interface == "lo0", port == 0,
+        automaticHost == nil, identity == nil
+      else { throw URLError(.badURL) }
+    }
+    self.bridgeToken = bridgeToken
     if let automaticHost {
       guard Self.validAutomaticHost(automaticHost), identity != nil, !certificates.isEmpty else {
         throw URLError(.badURL)
@@ -106,7 +126,7 @@ final class LocalServer {
     self.engine = engine
     let tcp = NWProtocolTCP.Options()
     tcp.noDelay = true
-    secure = identity != nil
+    secure = identity != nil || bridgeToken != nil
     var tls: NWProtocolTLS.Options?
     if let identity {
       let credentials =
@@ -157,7 +177,9 @@ final class LocalServer {
     listener.newConnectionHandler = { [weak self] c in
       guard let self, self.alive, self.clients.count < 32,
         case .hostPort(.ipv4(let peer), _) = c.endpoint,
-        self.lan.admits(peer.debugDescription.components(separatedBy: "%")[0])
+        (self.bridgeToken != nil
+          ? peer == IPv4Address.loopback
+          : self.lan.admits(peer.debugDescription.components(separatedBy: "%")[0]))
       else {
         c.cancel()
         return
@@ -228,6 +250,11 @@ final class LocalServer {
       of: #"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.lancert\.dev\z"#, options: .regularExpression)
       != nil
   }
+  static func validAwayHost(_ host: String) -> Bool {
+    host.range(
+      of: #"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net\z"#, options: .regularExpression)
+      != nil
+  }
   static func validHost(_ host: String) -> Bool {
     host.range(of: #"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local\z"#, options: .regularExpression)
       != nil
@@ -279,23 +306,39 @@ final class LocalServer {
           return
         }
         let key = line[..<colon].lowercased()
-        if h[key] != nil && ["host", "origin", "content-length", "content-type"].contains(key) {
+        if h[key] != nil && [
+          "host", "origin", "content-length", "content-type", "x-aircontrol-bridge", "x-aircontrol-peer",
+        ].contains(key) {
           self.send(c, 400)
           return
         }
         h[key] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
       }
       let host = h["host"]?.lowercased() ?? ""
-      let hosts = self.automaticHost.map { [$0] } ?? [self.lan.ip, self.lan.host]
-      let validHost = hosts.contains { host == "\($0):\(self.port)" }
-      guard validHost, h["transfer-encoding"] == nil else {
+      guard self.addresses.contains(host), h["transfer-encoding"] == nil else {
+        self.send(c, 403)
+        return
+      }
+      if let token = self.bridgeToken,
+        h["x-aircontrol-bridge"] != token || h["x-aircontrol-peer"]?.isEmpty != false
+      {
         self.send(c, 403)
         return
       }
       let path = req[1].components(separatedBy: "?")[0]
+      let source = h["origin"]?.lowercased()
+      let roaming = self.secure && source != self.origin + host
+        && source.map { self.roamingOrigins().contains($0) } == true
+      let trusted = source == self.origin + host || roaming
+      if req[0] == "OPTIONS", path == "/control", roaming,
+        h["access-control-request-method"] == "POST"
+      {
+        self.send(c, 200, setupOrigin: source, preflight: true)
+        return
+      }
       if req[0] == "GET" {
         if path == "/pointer" || path == "/screen" || (self.secure && path == "/voice") {
-          guard self.streams.count < 16, h["origin"]?.lowercased() == self.origin + host,
+          guard self.streams.count < 16, trusted,
             h["upgrade"]?.lowercased() == "websocket",
             h["connection"]?.lowercased().split(separator: ",").contains(where: {
               $0.trimmingCharacters(in: .whitespaces) == "upgrade"
@@ -332,7 +375,8 @@ final class LocalServer {
         } else if path == "/aircontrol.cer", !self.secure, let cert = self.setupCertificate {
           self.send(c, 200, cert, "application/x-x509-ca-cert")
         } else if path == "/hello" {
-          self.send(c, 200, self.engine.hello(ui: self.revision), "application/json")
+          self.send(c, 200, self.engine.hello(ui: self.revision), "application/json",
+            setupOrigin: roaming ? source : nil)
         } else if let page = self.files[path] {
           let type = mime[path] ?? "image/png"
           // Only content-addressed static resources are immutable. Revalidate
@@ -349,7 +393,7 @@ final class LocalServer {
         return
       }
       guard req[0] == "POST", path == "/control",
-        h["origin"]?.lowercased() == self.origin + host,
+        trusted,
         h["content-type"]?.lowercased() == "application/json",
         let length = Int(h["content-length"] ?? ""), (1...12288).contains(length)
       else {
@@ -369,7 +413,7 @@ final class LocalServer {
       let name = "__Host-AirControlSetup="
       var home: String?
       var install: ((String) -> Void)?
-      if self.secure {
+      if self.secure && !roaming {
         home = h["cookie"]?.components(separatedBy: ";")
           .map { $0.trimmingCharacters(in: .whitespaces) }
           .first(where: { $0.hasPrefix(name) }).map { String($0.dropFirst(name.count)) }
@@ -384,31 +428,38 @@ final class LocalServer {
         return
       }
       let result = self.engine.handle(
-        body, address: address.debugDescription, home: home, install: install)
-      self.send(c, result.0, result.1, cookie: cookie)
+        body, address: self.bridgeToken == nil ? address.debugDescription : h["x-aircontrol-peer"]!,
+        home: home, install: install, roaming: roaming)
+      self.send(c, result.0, result.1, setupOrigin: roaming ? source : nil, cookie: cookie)
     }
   }
   private func send(
     _ c: NWConnection, _ code: Int, _ body: Data = Data(), _ type: String = "text/plain",
     cache: String = "no-store", tag: String? = nil, setupOrigin: String? = nil,
-    cookie: String? = nil
+    cookie: String? = nil, preflight: Bool = false
   ) {
     let line = String(code) + " " + (code == 200 ? "OK" : code == 304 ? "Not Modified" : "Error")
     let socket = secure ? "wss" : "ws"
     let probe = secure ? "" : " https://\(lan.host):8428/voice-ready"
-    let connections = (automaticHost.map { [$0] } ?? [lan.ip, lan.host])
-      .map { "\(socket)://\($0):\(port)" }.joined(separator: " ")
+    let connections = addresses.map { "\(socket)://\($0)" }.joined(separator: " ")
+    let routes = secure ? ["*.ts.net:8430", "*.lancert.dev:8429"].map {
+      " https://\($0)/hello https://\($0)/control wss://\($0)/pointer wss://\($0)/screen wss://\($0)/voice"
+    }.joined() : ""
     let microphone = secure ? "(self)" : "()"
     var headers = [
       "HTTP/1.1 " + line, "Content-Type: " + type,
       "Connection: close", "Cache-Control: " + cache, "X-Content-Type-Options: nosniff",
       "Referrer-Policy: no-referrer", "X-Frame-Options: DENY",
       "Cross-Origin-Resource-Policy: same-origin",
-      "Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'sha256-\(styleHash)'; img-src 'self'; connect-src 'self' \(connections)\(probe); manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      "Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'sha256-\(styleHash)'; img-src 'self'; connect-src 'self' \(connections)\(probe)\(routes); manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
       "Permissions-Policy: camera=(), microphone=\(microphone), geolocation=()",
     ]
     if let cookie { headers.append("Set-Cookie: " + cookie) }
     if let setupOrigin { headers.append("Access-Control-Allow-Origin: " + setupOrigin) }
+    if preflight {
+      headers += ["Access-Control-Allow-Methods: POST", "Access-Control-Allow-Headers: Content-Type",
+        "Access-Control-Max-Age: 600", "Vary: Origin"]
+    }
     if let tag { headers.append("ETag: " + tag) }
     if code != 304 { headers.append("Content-Length: \(body.count)") }
     headers += ["", ""]

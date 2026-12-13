@@ -1,8 +1,8 @@
 <p align="center"><img src="Web/icon-180.png" width="80" alt=""></p>
 <h1 align="center">AirControl</h1>
-<p align="center">An iPhone trackpad, keyboard and movie remote for the Mac across the room.</p>
+<p align="center">An iPhone trackpad, keyboard and movie remote for your Mac, at home or away.</p>
 <p align="center"><strong><a href="https://github.com/akzarma/AirControl/releases/latest/download/AirControl.dmg">Download for Mac</a></strong> · <a href="https://github.com/akzarma/AirControl/releases/latest">Release notes and checksum</a></p>
-<p align="center">macOS 14+ · Apple silicon and Intel · iPhone with Safari · Same local network</p>
+<p align="center">macOS 14+ · Apple silicon and Intel · iPhone with Safari · Wi-Fi or Tailscale</p>
 
 <p align="center">
   <img src="Docs/Portrait.png" width="275" alt="The iPhone remote with Screen View beside Keyboard">
@@ -17,7 +17,7 @@
 3. **On your iPhone**, join the same trusted Wi-Fi. For dictation, [enable Voice first](#voice-with-wispr-flow). Scan the QR with Camera or open the address in Safari and tap your Mac in **Nearby Macs**.
 4. **For one-tap access**, choose Share → Add to Home Screen in Safari. Turn on Open as Web App when offered. Saved devices reconnect automatically. There’s no PIN or inactivity deadline.
 
-> **Use a trusted network.** **Auto-connect nearby devices** is on by default. Anyone on your local network can control this Mac, including the mouse and keyboard. Uncheck it in the Mac window to review new nearby requests. This keeps saved devices connected. Remove any you no longer trust.
+> **Use a trusted network.** **Auto-connect nearby devices** is on by default. Anyone on your local network can join, control this Mac and view the unlocked screen once macOS allows recording. Uncheck it in the Mac window to review new nearby requests. This keeps saved devices connected. Remove any you no longer trust.
 
 > **First launch** · The preview is ad hoc signed and has no Apple notarization. macOS may block it. Check the download source and checksum. If you trust the app, follow [Apple’s first-open instructions](https://support.apple.com/en-us/102445) under System Settings → Privacy & Security → Open Anyway. You can also [build from source](#build-from-source).
 
@@ -43,11 +43,26 @@
 
 <p align="center"><img src="Docs/Landscape.png" width="820" alt="Landscape layout with a side rail, trackpad and playback controls"></p>
 
+## Away from Home
+
+<p align="center"><img src="Docs/Away.png" width="250" alt="An AirControl connection check showing Ready anywhere"></p>
+
+1. Open **… → Away from Home** on a connected iPhone. Tap **Open on Mac**. You can also click **Away** on the Mac.
+2. Use your Mac’s existing Tailscale connection or sign in with the built-in client. Only devices owned by the same Tailscale account can use this route. [MagicDNS and HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates) must be enabled. The certificate name is public.
+3. [Connect Tailscale on iPhone](https://tailscale.com/docs/install/ios) with that account. Return to AirControl and tap **Check Again**. **Ready anywhere** means the phone received an encrypted reply through Tailscale.
+4. Before leaving, switch off Wi-Fi on the iPhone and try a tap over cellular. Keep the Mac awake and AirControl running. [VPN On Demand](https://tailscale.com/docs/features/client/ios-vpn-on-demand) can connect Tailscale automatically.
+
+**One icon for both networks.** Open your updated secure Home Screen remote once at home to save the route. For a stable launch address, scan the **Away** QR and save that private HTTPS address in Safari. A new address has its own device key, so tap your Mac once if asked. When the saved home address works, AirControl prefers it.
+
+**If Wi-Fi changes.** AirControl retries automatically. A pre-0.9 icon pointing at a retired IP can fail before any code loads. Use the **Away** QR or current **Add Device** QR once to replace it. A browser that clears the cached app will need a reachable address again.
+
+**Turn Off Away** closes AirControl’s private listener. Your system VPN stays as you left it. You can remove a built-in Mac node in [Tailscale Machines](https://login.tailscale.com/admin/machines).
+
 ## Screen View
 
-1. On the remote, tap **Screen View** beside **Keyboard**. The first time, note the six characters next to the device name.
-2. In AirControl on your Mac, find that device in **Saved Devices**. Leave **Mouse and keyboard** on and enable **Screen View**. Allow screen recording in macOS if prompted. If macOS asks you to reopen AirControl, do so and check the switch again.
-3. Tap **Open Screen View**. Swipe anywhere to move the cursor, tap to click, use two fingers to scroll, or tap with both fingers to right-click. The view follows the display containing your cursor, including a connected TV.
+1. On the remote, tap **Screen View** beside **Keyboard**. New devices with mouse access have the switch on by default.
+2. If macOS needs permission, choose **Saved Devices → Allow Screen Recording** on the Mac. Reopen AirControl if asked, then retry. For older devices or if you previously stopped sharing, check the device’s **Screen View** switch.
+3. Swipe anywhere to move the cursor, tap to click, use two fingers to scroll, or tap with both fingers to right-click. The view follows the display containing your cursor, including a connected TV.
 
 Turn the phone sideways. If portrait lock is on, hold the top of the phone to your left. The sidebar sits to the left of the full Mac picture.
 
@@ -57,7 +72,7 @@ Turn the phone sideways. If portrait lock is on, hold the top of the phone to yo
 
 Switching apps, locking the Mac or disconnecting also ends the stream. **Stop sharing** on the Mac turns off access for that device. Turning off mouse control also removes screen access.
 
-Screen View is off by default for every device, including automatic connections. Only one device can view at once. AirControl keeps frames in memory and sends no display audio. Use this only on trusted networks. The secure Voice icon also supports Screen View. Protected video may appear black.
+Joining never starts capture. Capture starts when the device opens Screen View. Only one device can view at once. AirControl keeps frames in memory and sends no display audio. Use this only on trusted networks. The secure Voice icon also supports Screen View. Protected video may appear black.
 
 ## Voice with Wispr Flow
 
@@ -71,9 +86,9 @@ Voice is an **experimental** option for macOS 15 or newer. It uses the [Wispr Fl
 
 **Already using an old icon?** Existing connections stay available. From an HTTP icon, tap **… → Update version**, then **… → Voice typing → Open secure app**. Alternatively, scan the Mac’s Voice QR. Add the new address once because iOS ties each [Home Screen app](https://developer.apple.com/videos/play/wwdc2023/10120/) to the address it was installed from.
 
-**How it stays local.** Safari requires HTTPS for [microphone capture](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia). AirControl bundles the [Lancert helper](https://github.com/lucor/lancert-cli). With your consent it registers a random hostname for this Mac’s private address and obtains a [Let’s Encrypt certificate](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge). The Mac checks for renewal while AirControl runs. Your phone sends commands and audio directly to the Mac over Wi-Fi. Wispr Flow handles transcription separately.
+**How it stays local.** Safari requires HTTPS for [microphone capture](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia). AirControl bundles the [Lancert helper](https://github.com/lucor/lancert-cli). With your consent it registers a random hostname for this Mac’s private address and obtains a [Let’s Encrypt certificate](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge). The Mac checks for renewal while AirControl runs. At home, your phone sends commands and audio directly to the Mac over Wi-Fi. Wispr Flow handles transcription separately.
 
-**Network requirements.** Setup, renewal and public DNS lookups need internet. [Lancert publishes and retains the hostname and private IP](https://lancert.dev/privacy). If your Mac gets a different IP, enable Voice on that address and scan again. Some DNS resolvers block these names. For offline networks, **Use a Local Certificate** opens the original profile-based setup. Match the full fingerprint on the Mac before enabling [iPhone trust](https://support.apple.com/en-ie/102390). Stop if Safari warns about the connection.
+**Network requirements.** Setup, renewal and public DNS lookups need internet. [Lancert publishes and retains the hostname and private IP](https://lancert.dev/privacy). Automatic setup also covers replacement addresses on the same recognized home network. Each address has its own public DNS name. A different network or an older installation without saved network consent can require setup again. Some DNS resolvers block these names. For offline networks, **Use a Local Certificate** opens the original profile-based setup. Match the full fingerprint on the Mac before enabling [iPhone trust](https://support.apple.com/en-ie/102390). Stop if Safari warns about the connection.
 
 Click a Mac text field. Tap the trackpad mic and allow access. Speak after **Listening…**, then tap Stop. **More → Voice typing** opens the editor silently. AirControl switches Flow’s microphone during dictation and restores the previous input when possible. Your Mac’s default input stays unchanged.
 
@@ -116,15 +131,15 @@ After an ad hoc update, macOS can show the old copy as enabled while refusing th
 - **Typing** follows the active Mac window and focused element while the sheet is open. Most fields that expose macOS Accessibility information work. The draft stays on the phone until Send. Close the sheet to discard it. The limit is 4 KB of UTF-8 per send. Password fields and dialogs are excluded. Some fields accept only one line.
 - **Home Screen** launches use a monochrome logo, and versioned assets are cached in the background. After updating the Mac app, tap **… → Update version** on the phone to load the latest remote. The row shows the installed version. If it’s already current, the menu stays open. Your saved connection and preferences remain in place. If iOS retains an old launch screen, add the updated address to the Home Screen again. The installation guide stays hidden in the installed app. A separate Safari data store may be unable to see that installation. The guide appears in iPhone or iPad Safari after seven successful actions and an idle pause. Choose **Do not show me again** to silence it for this site, or open it manually from **… → Add to Home Screen**. [Apple’s Safari walkthrough](https://support.apple.com/guide/iphone/iphea86e5236/ios) covers toolbar variations.
 
-## Local network and privacy
+## Connections and privacy
 
-The phone talks directly to the Mac over your private Wi-Fi or wired LAN. The Mac hosts every remote asset. AirControl needs no personal account, analytics or VPN. Only the optional automatic Voice setup contacts DNS and certificate services for registration and renewal. Only Screen View sends images of the Mac display. During voice typing, audio goes from iPhone to Mac over the secure local connection. AirControl keeps no recording or transcript. Any app using the virtual input can hear it. Wispr Flow handles transcription under its own account, network and privacy settings.
+The Mac hosts the remote. On a trusted LAN, controls need no account. Automatic Voice uses internet DNS and certificate services. Optional Away uses Tailscale’s account, coordination and encrypted [direct or relayed connections](https://tailscale.com/docs/reference/connection-types). Only Screen View sends images of the Mac display. During voice typing, audio goes from iPhone to Mac over the selected secure connection. AirControl keeps no recording or transcript. Any app using the virtual input can hear it. Wispr Flow handles transcription under its own account, network and privacy settings.
 
 **Use a trusted network.** Commands and responses are authenticated and encrypted, and the regular remote loads its interface over local HTTP. Someone able to alter that page could take control of a pairing. Keep the QR code private. Pause AirControl on shared networks. See [how the connection works](Docs/Architecture.md).
 
 ## Build from source
 
-Use macOS with Xcode 26 or newer selected, Node.js 22+ with npm and Go with automatic toolchain selection enabled (the helper module specifies Go 1.27). The build pins the helper and its dependencies under **Tools/Lancert**. The DMG includes everything needed to run AirControl without Node, Go or Homebrew.
+Use macOS with Xcode 26 or newer selected, Node.js 22+ with npm and Go with automatic toolchain selection enabled (the helper module specifies Go 1.27). The build pins the two helpers under **Tools/Lancert** and **Tools/Away**. The DMG includes everything needed to run AirControl without Node, Go or Homebrew.
 
 ```sh
 git clone https://github.com/akzarma/AirControl.git
@@ -151,6 +166,8 @@ bash Tests/voice.sh --connections
 VOICE_WEBKIT=1 bash Tests/voice.sh
 bash Tests/voice.sh
 ```
+
+Run the Tailscale unit tests with `(cd Tools/Away && go test ./...)`. The optional `bash Tests/away.sh` integration check requires an active personal Tailscale login, HTTPS and an unused tailnet port 8430. It uses a real Tailscale connection with a synthetic desktop and a memory microphone. Turn off Away in AirControl before that check.
 
 The connection check covers automatic and reviewed connections, three host restarts, Voice setup errors, the secure Home Screen handoff, explicit removal and an interrupted approval. The interruption check simulates a silent stream, loss of input, connection errors and backgrounding without creating a virtual device. The two audio tests create a disposable virtual input, use a generated tone in WebKit and Chromium, and measure 20 arrivals in a second Mac process. They use a simulated Fn adapter and leave the physical microphone, system trust and your Flow account alone. A successful result covers the audio path on one Mac. Use **Test Wispr Flow** for actual dictation and a paired iPhone to measure your Wi-Fi experience.
 

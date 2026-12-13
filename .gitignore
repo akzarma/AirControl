@@ -18,6 +18,8 @@ __pycache__/
 VoiceIdentity.json
 AutomaticHTTPS/
 Tools/Lancert/lancert
+Tools/Away/away
+Tailnet/
 *.crt
 *.cer
 *.pfx

@@ -28,7 +28,23 @@ import Foundation
       try outside.enable()
       fatalError("Not a local address")
     } catch AutomaticHTTPS.Failure.disabled {}
+    let first = Data(repeating: 1, count: 32)
+    let other = Data(repeating: 2, count: 32)
+    let network = LAN(ip: moved.ip, mask: 0xffffff00, interface: "en0", host: "test.local")
+    let different = LAN(ip: "192.168.9.5", mask: network.mask, interface: "en0", host: network.host)
+    let elsewhere = AutomaticHTTPS(support: root, ip: different.ip)
+    try home.enable(fingerprint: first)
+    precondition(moved.canRecover(network, fingerprint: first))
+    precondition(!moved.canRecover(network, fingerprint: nil))
+    precondition(!moved.canRecover(network, fingerprint: other))
+    precondition(!elsewhere.canRecover(different, fingerprint: first))
+    try moved.enable(fingerprint: first)
+    precondition(moved.approved && home.changedAddress)
+    try moved.disable()
+    precondition(!moved.canRecover(network, fingerprint: first))
     try home.enable()
+    precondition(!moved.canRecover(network, fingerprint: first))
+    print("PASS · DHCP recovery checks the home router, subnet and active consent")
     precondition(home.approved && moved.changedAddress && !moved.approved)
     for renew in [false, true] {
       do {
@@ -43,6 +59,10 @@ import Foundation
     }
     try home.disable()
     precondition(!home.approved && !moved.changedAddress)
+    precondition(LocalServer.validAwayHost("studio.tail123.ts.net"))
+    for name in ["foo.ts.net", "a.b.ts.net.attacker", "a.b.ts.net:8430", "a.-b.ts.net", "a.b.ts.net\n"] {
+      precondition(!LocalServer.validAwayHost(name))
+    }
     precondition(LocalServer.validAutomaticHost("my-mac-1.lancert.dev"))
     for invalid in [
       "mac.local", "lancert.dev", ".lancert.dev", "sub.mac.lancert.dev",

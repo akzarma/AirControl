@@ -2,6 +2,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import Security
+import SystemConfiguration
 
 // The DNS registration belongs to a single private address. Never register a
 // new network on launch, and never include the runtime directory in a build.
@@ -9,6 +10,47 @@ struct AutomaticHTTPS {
   static let port: UInt16 = 8429
   private let root: URL
   let ip: String
+  // Only a hash of the system's network signature is stored. The signature
+  // covers the router, not the Mac's DHCP lease. A subnet alone is ambiguous.
+  private var home: URL { root.appendingPathComponent("HomeNetwork") }
+  static func fingerprint(_ lan: LAN) -> Data? {
+    guard let store = SCDynamicStoreCreate(nil, "AirControl" as CFString, nil, nil),
+      let global = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
+      global["PrimaryInterface"] as? String == lan.interface,
+      let service = global["PrimaryService"] as? String,
+      let data = SCDynamicStoreCopyValue(store, "State:/Network/Service/\(service)/IPv4" as CFString) as? [String: Any],
+      data["InterfaceName"] as? String == lan.interface,
+      (data["Addresses"] as? [String])?.contains(lan.ip) == true,
+      let signature = data["NetworkSignature"] as? String, !signature.isEmpty,
+      let router = data["Router"] as? String, lan.admits(router)
+    else { return nil }
+    return Data(SHA256.hash(data: Data((lan.interface + "/" + signature + "/" + router).utf8)))
+  }
+  func canRecover(_ lan: LAN, fingerprint: Data?) -> Bool {
+    guard ip == lan.ip, let fingerprint, fingerprint.count == 32,
+      let saved = try? Data(contentsOf: home), saved == fingerprint,
+      let previous = try? String(contentsOf: consent, encoding: .utf8),
+      ip != previous, lan.admits(previous)
+    else { return false }
+    return true
+  }
+
+  // Installed HTTPS apps can still authenticate over Away after their old
+  // DNS address stops reaching the Mac. Never admit an arbitrary Origin.
+  func savedOrigins() -> Set<String> {
+    guard FileManager.default.fileExists(atPath: consent.path),
+      let folders = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+    else { return [] }
+    var origins = Set<String>()
+    for folder in folders where LAN.number(folder.lastPathComponent).map(LAN.isLocal) == true {
+      let certs = folder.appendingPathComponent("certs")
+      let names = (try? FileManager.default.contentsOfDirectory(atPath: certs.path)) ?? []
+      for host in names where LocalServer.validAutomaticHost(host) {
+        origins.insert("https://" + host + ":8429")
+      }
+    }
+    return origins
+  }
   private var consent: URL { root.appendingPathComponent("ActiveAddress") }
   var config: URL { root.appendingPathComponent(ip, isDirectory: true) }
 
@@ -36,18 +78,26 @@ struct AutomaticHTTPS {
   var changedAddress: Bool {
     !approved && FileManager.default.fileExists(atPath: consent.path)
   }
-  func enable() throws {
+  func enable(fingerprint: Data? = nil) throws {
     guard let address = LAN.number(ip), LAN.isLocal(address) else { throw Failure.disabled }
     let files = FileManager.default
     try files.createDirectory(
       at: config, withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700])
     try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+    if let fingerprint, fingerprint.count == 32 {
+      try fingerprint.write(to: home, options: .atomic)
+    } else if files.fileExists(atPath: home.path) {
+      try files.removeItem(at: home)
+    }
     try Data(ip.utf8).write(to: consent, options: .atomic)
   }
   func disable() throws {
     if FileManager.default.fileExists(atPath: consent.path) {
       try FileManager.default.removeItem(at: consent)
+    }
+    if FileManager.default.fileExists(atPath: home.path) {
+      try FileManager.default.removeItem(at: home)
     }
   }
 
@@ -77,7 +127,10 @@ struct AutomaticHTTPS {
       job.standardOutput = FileHandle.nullDevice
       job.standardError = FileHandle.nullDevice
       try job.run()
+      let timeout = DispatchWorkItem { if job.isRunning { job.terminate() } }
+      DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 150, execute: timeout)
       job.waitUntilExit()
+      timeout.cancel()
       guard job.terminationStatus == 0 else { throw Failure.issue }
     }
     guard approved else { throw Failure.disabled }
