@@ -1,6 +1,10 @@
 import Darwin
 import Foundation
 
+#if MEMORY_MIC
+  import CoreImage
+#endif
+
 // Synthetic audio only. This fixture never opens a physical mic, sends a
 // hotkey, or interacts with the user's real pairings or dictation app.
 private final class FakePush: DictationProvider {
@@ -62,6 +66,13 @@ private final class FakePush: DictationProvider {
       ]
     }
     session.keyboardTarget = { ["target": "test", "targetName": "Notes", "editable": true] }
+    #if MEMORY_MIC
+      let card = CIImage(color: CIColor(red: 0.18, green: 0.2, blue: 0.24)).cropped(
+        to: CGRect(x: 0, y: 0, width: 960, height: 540))
+      let jpeg = CIContext().jpegRepresentation(
+        of: card, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)!
+      session.screenFrame = { _, _ in jpeg }
+    #endif
     session.voice = { msg, id, phone in
       if msg.op == "voiceStart" {
         return bridge.start(id: id, phone: phone) { msg.target == "test" }
@@ -83,6 +94,11 @@ private final class FakePush: DictationProvider {
     }
     let _ = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
       #if MEMORY_MIC
+        if let phone = session.phones.first, phone.screenView != true,
+          FileManager.default.fileExists(atPath: folder.appendingPathComponent("screen").path)
+        {
+          try! session.allowScreen(phone.id, enabled: true)
+        }
         let review = folder.appendingPathComponent("review")
         if FileManager.default.fileExists(atPath: review.path) {
           try! session.setAutomaticNearby(false)

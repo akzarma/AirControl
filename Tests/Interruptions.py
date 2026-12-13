@@ -37,6 +37,7 @@ window.mockMic = MediaDevices.prototype.getUserMedia = async () => {
 window.WebSocket = new Proxy(WebSocket, { construct(cls, args) {
   const ws = new cls(...args);
   if (args[0].endsWith("/voice")) window.socket = ws;
+  if (args[0].endsWith("/pointer")) window.pointer = ws;
   return ws;
 }});
 window.AudioWorkletNode = new Proxy(AudioWorkletNode, { construct(cls, args) {
@@ -87,6 +88,7 @@ def check(browser, engine, folder, cfg):
     page.set_default_timeout(5500)
     vibrate = engine == "chromium"
     page.add_init_script("window.testVibration=" + json.dumps(vibrate) + ";\n" + mock)
+    (folder / "screen").touch()
     page.goto("https://127.0.0.1:18429/?home=1#v1." + cfg["key"] + "." + cfg["ticket"])
     assert page.evaluate(
         "!!window.mockMic && navigator.mediaDevices.getUserMedia===mockMic"
@@ -197,6 +199,76 @@ def check(browser, engine, folder, cfg):
     page.tap("#close")
     page.evaluate("window.frozen=false")
     print(engine, "Mac watchdog released the frozen stream and signaled once")
+    # Both sockets run together over HTTPS. Use a synthetic desktop and
+    # silent stream, with the same voice transport as the regular mic sheet.
+    assert not errors, errors
+    page.evaluate("notes.length = buzz.length = 0")
+    expect(page.locator("#remote")).to_be_visible()
+    expect(page.locator("#padMic")).to_be_visible()
+    expect(page.locator("#keyboard + #screenShortcut")).to_be_visible()
+    page.set_viewport_size({"width": 852, "height": 393})
+    page.tap("#screenShortcut")
+    mic = page.locator("#screenMic")
+    expect(mic).to_be_enabled()
+    page.evaluate("window.denied=true")
+    mic.tap()
+    expect(page.locator("#screenStatus")).to_contain_text("Allow")
+    page.evaluate("window.denied=false")
+
+    def dictate():
+        mic.tap()
+        expect(page.locator("#screenMic.listening")).to_have_count(1)
+        expect(page.locator("#screenWindow")).to_be_visible()
+        expect(page.locator("#sheet")).to_be_hidden()
+        expect(page.locator("#screenReturn")).to_be_disabled()
+        expect(page.locator("#screenDelete")).to_be_disabled()
+        assert page.evaluate("screenImage.width===960 && track.readyState==='live'")
+
+    dictate()
+    page.screenshot(path=folder / "inline-voice.png")
+    # Keep the pointer still past the initial socket deadline. A delayed
+    # host timer must not end the view (or the dictation) after a valid probe.
+    page.evaluate("window.originalPointer = window.pointer")
+    page.wait_for_timeout(5500)
+    assert page.evaluate(
+        "pointer === originalPointer && pointer.readyState === WebSocket.OPEN"
+    )
+    expect(page.locator("#screenMic.listening")).to_have_count(1)
+    mic.tap()
+    expect(page.locator("#screenStatus")).to_have_text("Stopped")
+    expect(page.locator("#screenReturn")).to_be_enabled()
+    expect(page.locator("#screenDelete")).to_be_enabled()
+    assert page.evaluate("track.readyState==='ended' && !buzz.length && !notes.length")
+
+    dictate()
+    page.evaluate("track.dispatchEvent(new Event('ended'))")
+    expect(page.locator("#screenStatus.interrupted")).to_contain_text(
+        "Dictation stopped"
+    )
+    expect(page.locator("#screenReturn")).to_be_enabled()
+    page.wait_for_timeout(350)
+    assert page.evaluate("track.readyState==='ended' && notes.length===2")
+
+    dictate()
+    page.tap("#screenExit")
+    expect(page.locator("#screenWindow")).to_be_hidden()
+    page.wait_for_timeout(350)
+    assert page.evaluate("track.readyState==='ended' && notes.length===2")
+
+    page.tap("#screenShortcut")
+    dictate()
+    page.evaluate("background(true)")
+    expect(page.locator("#screenWindow")).to_be_hidden()
+    page.wait_for_timeout(400)
+    with page.expect_response(lambda r: r.url.endswith("/hello")) as hello:
+        page.evaluate("background(false)")
+    assert hello.value.ok
+    expect(page.locator("#notice")).to_have_text("Dictation stopped")
+    assert page.evaluate("track.readyState==='ended'")
+    print(
+        engine,
+        "inline voice, retry, stop, interruption, close and background release passed",
+    )
     assert not errors, errors
     lines = log.read_text().splitlines()
     assert lines.count("Pressed") == lines.count("Released"), lines

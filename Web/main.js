@@ -110,7 +110,7 @@ const link = new PointerLink((reason) => {
   if (view !== "remote" || document.hidden) return;
   resetPad();
   if (viewer.active()) {
-    viewer.close();
+    viewer.close(true);
     notice("Trackpad disconnected. Screen View stopped.");
   }
   if (reason === "pointer") {
@@ -135,11 +135,14 @@ const viewer = screenView(
   link,
   () => channel,
   canViewScreen,
+  () => model,
+  send,
   (reason) => {
     screenIssue = reason;
     show("screenSetup");
     void send("state");
   },
+  reportVoiceStopped,
 );
 let arrows = false;
 function authorize() {
@@ -178,14 +181,6 @@ function setMode() {
     .setAttribute("href", arrows ? "#i-pad" : "#i-arrows");
   $("switch").querySelector("span").textContent = arrows ? "Trackpad" : "Arrows";
   $("switch").setAttribute("aria-label", arrows ? "Show trackpad" : "Show arrows");
-  $("mode").textContent = arrows ? "Navigation" : "Trackpad";
-  $("subhead").textContent = arrows
-    ? model.player || "Open a player on your Mac"
-    : !model.permission
-      ? "Check Mac permissions"
-      : !model.pointer
-        ? "Enable mouse control on Mac"
-        : "Two fingers to scroll";
   $("hint").textContent = model.locked
     ? "Mac locked"
     : !model.permission || !model.pointer
@@ -202,7 +197,7 @@ const page = (id) => {
   if (view !== id) {
     cancelHold();
     interruptVoice();
-    viewer.close();
+    viewer.close(true);
     if (dialog.open) dialog.close();
     $("notice").hidden = true;
   }
@@ -307,7 +302,7 @@ function paint(s, seq) {
   const previous = model;
   model = s;
   if (viewer.active() && !canViewScreen()) {
-    viewer.close();
+    viewer.close(true);
     notice("Screen View stopped.");
   }
   if (sheet === "screenSetup" && dialog.open && $("openScreen")) {
@@ -576,7 +571,7 @@ function show(which, direct = false) {
     }
     which = "screenSetup";
   }
-  viewer.close();
+  viewer.close(true);
   if (which === "keyboard" || which === "voice" || which === "screenSetup") {
     if (model.locked) return show("locked");
     if (!model.permission) return show("permission");
@@ -674,7 +669,6 @@ function show(which, direct = false) {
     }
     case "settings":
       list(
-        row("Screen View", "screen", "screen"),
         row("Nearby Macs", "device", "mac"),
         row("Voice typing", "voice", "mic"),
         row("Trackpad settings", "tune", "tune"),
@@ -713,7 +707,7 @@ function show(which, direct = false) {
       break;
     case "guide":
       p(
-        "Screen View shows your Mac in landscape. Use the entire screen as a trackpad. Tap × to stop sharing.",
+        "Tap the display beside Keyboard to open Screen View. Swipe to move, use the mic to dictate and tap × to close.",
       );
       p(
         "Slide a finger to move the pointer. Tap once to click or twice to double-click. Scroll with two fingers or tap with both to right-click.",
@@ -993,14 +987,16 @@ function interruptVoice() {
   const interrupted = stopVoice?.(dialog.open);
   stopVoice = undefined;
   dialog.close();
-  if (!interrupted) return;
-  // The sheet has gone away. Keep a warning for the next visible frame.
+  if (interrupted) reportVoiceStopped();
+}
+function reportVoiceStopped() {
+  // Keep a warning for the next visible frame after either voice UI closes.
   const report = () => requestAnimationFrame(() => notice("Dictation stopped", 6000));
   if (document.hidden) document.addEventListener("visibilitychange", report, { once: true });
   else report();
 }
 function pause() {
-  viewer.close();
+  viewer.close(true);
   interruptVoice();
   light.cancel();
   sound.cancel();

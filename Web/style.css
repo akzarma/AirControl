@@ -328,25 +328,26 @@ header .round svg {
   gap: clamp(12px, 2.15dvh, 26px);
 }
 .context {
-  padding: 0 2px 0 8px;
-}
-.context h1 {
-  font-size: 23px;
-  font-weight: 650;
-  line-height: 1.18;
-  letter-spacing: -0.65px;
-}
-#subhead {
-  font-size: 16px;
-  color: var(--dim);
-  margin-top: 3px;
-  letter-spacing: -0.32px;
+  justify-content: center;
+  gap: clamp(10px, 4.2vw, 22px);
 }
 .context button {
-  background: radial-gradient(circle, #ffffff18 55%, transparent 58%);
+  background: #ffffff14;
+  box-shadow: inset 0 0.5px 0 #ffffff17;
 }
 .context button svg {
-  width: 19px;
+  width: 20px;
+  height: 20px;
+}
+.context #keyboard svg,
+.context #screenShortcut svg {
+  width: 23px;
+  height: 22px;
+}
+@media (orientation: portrait) and (min-height: 731px) {
+  .controls {
+    margin-top: -10px;
+  }
 }
 .transport {
   width: 93%;
@@ -734,12 +735,6 @@ dialog::backdrop {
   .controls {
     gap: 6px;
   }
-  .context h1 {
-    font-size: 20px;
-  }
-  #subhead {
-    font-size: 14px;
-  }
   .mainKey svg {
     width: 45px;
   }
@@ -819,10 +814,7 @@ dialog::backdrop {
     gap: 5px;
   }
   .context {
-    padding-left: 6px;
-  }
-  #subhead {
-    font-size: 14px;
+    gap: clamp(9px, 2vw, 16px);
   }
   .transport {
     height: clamp(52px, 15dvh, 78px);
@@ -956,23 +948,6 @@ body,
 main,
 dialog {
   touch-action: pan-x pan-y;
-}
-#mic,
-#mic[hidden] + #keyboard {
-  margin-left: auto;
-}
-.context > div:first-child {
-  min-width: 0;
-  margin-right: 3px;
-}
-.context #keyboard svg {
-  width: 22px;
-}
-#subhead {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
 }
 #sheet.keyboardSheet {
   bottom: var(--lift, 0px);
@@ -1118,9 +1093,6 @@ dialog {
 @media (max-width: 365px) {
   .specialKeys button {
     font-size: 14px;
-  }
-  .context #subhead {
-    font-size: 13px;
   }
 }
 
@@ -1749,8 +1721,8 @@ dialog {
   display: none;
 }
 
-/* Keep the entire glass, including the letterbox, available to the pointer.
-   The close button is the only control above the trackpad. */
+/* Letterbox areas still accept swipes. The rail is a sibling of the pad,
+   so pressing its controls can never click through to the Mac. */
 #screenWindow {
   container-type: size;
   position: fixed;
@@ -1780,12 +1752,28 @@ dialog {
     inset 0 0 0 1px #ffffff50,
     0 1px 7px #0003;
 }
+#screenLandscape {
+  container-type: size;
+  --rail-left: max(8px, env(safe-area-inset-left));
+  --rail-end: calc(var(--rail-left) + 64px);
+  --far-edge: env(safe-area-inset-right, 0px);
+}
 #screenImage {
-  display: block;
-  width: 100%;
+  position: absolute;
+  /* Preserve the centered display when the rail fits in the margin.
+     On narrower phones, shift and fit without covering any Mac pixels. */
+  --picture: calc(100cqh * var(--ratio, 1.6));
+  left: var(--rail-end);
+  width: calc(100% - var(--rail-end) - var(--far-edge));
   height: 100%;
   object-fit: contain;
   pointer-events: none;
+}
+@supports (width: 1cqh) {
+  #screenImage {
+    left: max(var(--rail-end), (100% - var(--picture)) / 2);
+    width: min(var(--picture), 100% - var(--rail-end) - var(--far-edge));
+  }
 }
 #screenPad.pressed::after {
   content: "";
@@ -1794,23 +1782,66 @@ dialog {
   box-shadow: inset 0 0 22px #fff3;
   pointer-events: none;
 }
-#screenExit {
+#screenTools {
   position: absolute;
-  left: max(10px, env(safe-area-inset-left));
-  top: max(10px, env(safe-area-inset-top));
+  left: var(--rail-left);
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(4px, 2.3cqh, 12px);
+  border-radius: 30px;
+  padding: 6px;
+  background: linear-gradient(150deg, #323235f0, #1d1d20f5 75%);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+#screenTools button {
+  border-radius: 50%;
   width: 44px;
   height: 44px;
-  background-color: #18181bb8;
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  flex-shrink: 0;
+}
+#screenTools button:active:not(:disabled) {
+  background-color: #ffffff22;
+}
+#screenTools svg {
+  width: 23px;
+  height: 23px;
 }
 #screenExit svg {
-  width: 19px;
-  height: 19px;
+  stroke-width: 2.3;
+}
+#screenDelete svg {
+  width: 25px;
+}
+#screenMic {
+  background-color: #ffffff17;
+}
+#screenMic.preparing {
+  background-color: #ff9f0a;
+  color: #161617;
+}
+#screenMic.listening {
+  background-color: #ff453a;
+  box-shadow: 0 0 0 calc(2px + 3px * var(--peak, 0)) #ff453a44;
+}
+#screenStatus.interrupted {
+  background-color: #a4241df5;
+}
+@container (height < 208px) {
+  #screenTools {
+    gap: 0;
+    padding-block: 2px;
+    max-height: 100%;
+    overflow-y: auto;
+  }
 }
 #screenStatus {
   position: absolute;
-  left: 50%;
+  left: calc((100% + var(--rail-end) - var(--far-edge)) / 2);
+  max-width: min(440px, 100% - var(--rail-end) - var(--far-edge) - 16px);
   bottom: max(16px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
   border-radius: 30px;
@@ -1819,7 +1850,9 @@ dialog {
   border: 1px solid #ffffff26;
   font-size: 14px;
   font-weight: 500;
-  white-space: nowrap;
+  width: max-content;
+  text-align: center;
+  line-height: 1.3;
   pointer-events: none;
 }
 @media (orientation: portrait) {
@@ -1831,8 +1864,11 @@ dialog {
     transform-origin: 0 0;
     transform: rotate(90deg) translateY(-100%);
   }
-  #screenExit {
-    top: 10px;
-    left: max(10px, env(safe-area-inset-top));
+  #screenLandscape {
+    --rail-left: max(8px, env(safe-area-inset-top));
+    --far-edge: env(safe-area-inset-bottom, 0px);
+  }
+  #screenStatus {
+    bottom: 14px;
   }
 }

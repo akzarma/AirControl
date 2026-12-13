@@ -1,6 +1,8 @@
 import { silenceWarning, warnInterrupted } from "./voice-alert.js";
 import { voiceSetup } from "./voice-setup.js";
 
+const normal = "Tap to speak";
+const ready = "Click a text field on your Mac.";
 const secure = location.protocol === "https:" && window.isSecureContext;
 const supportsMic = () => !!(navigator.mediaDevices?.getUserMedia && window.AudioWorkletNode);
 export function canDictate(model) {
@@ -33,8 +35,6 @@ export function microphone(box, model, channel, send, direct = false) {
   const button = view.querySelector("#talk"),
     status = view.querySelector("#voiceState");
   const description = view.querySelector("#voiceDescription");
-  const normal = "Tap to speak";
-  const ready = "Click a text field on your Mac.";
   function say(title, note, interrupted = false) {
     view.classList.toggle("interrupted", interrupted);
     status.setAttribute("aria-live", interrupted ? "assertive" : "polite");
@@ -47,10 +47,10 @@ export function microphone(box, model, channel, send, direct = false) {
   let pending,
     cancelTimer,
     busy = false,
-    run,
+    speech,
     disposed = false,
     manual = false;
-  function blockEdits(lock) {
+  function setEditButtons(lock) {
     for (const action of actions) action.disabled = lock;
   }
   function cancelClear() {
@@ -61,12 +61,12 @@ export function microphone(box, model, channel, send, direct = false) {
   }
   for (const action of actions)
     action.onclick = async () => {
-      if (disposed || run || busy || document.hidden) return;
+      if (disposed || speech?.active() || busy || document.hidden) return;
       const special = action.dataset.edit;
       const second = special === "clearAll" && pending;
       cancelClear();
       busy = true;
-      blockEdits(true);
+      setEditButtons(true);
       try {
         const dest = await send("keyboardTarget");
         if (disposed || document.hidden) return;
@@ -104,7 +104,7 @@ export function microphone(box, model, channel, send, direct = false) {
         } else say("Check your Mac", answer?.error || "Couldn’t confirm the action.");
       } finally {
         busy = false;
-        blockEdits(false);
+        setEditButtons(false);
       }
     };
   if (!secure || !model.voiceEnabled || !supportsMic()) {
@@ -124,11 +124,48 @@ export function microphone(box, model, channel, send, direct = false) {
   else say(normal, ready);
 
   check.onclick = () => {
-    if (disposed || run || busy) return;
+    if (disposed || speech?.active() || busy) return;
     check.hidden = true;
     manual = true;
     say(normal, ready);
   };
+  speech = dictation(button, channel, send, {
+    say,
+    blockEdits(lock) {
+      if (lock) {
+        cancelClear();
+        check.hidden = true;
+      }
+      setEditButtons(lock);
+    },
+    needsInput: () => {
+      check.hidden = false;
+    },
+    takeManual() {
+      const use = manual;
+      manual = false;
+      return use;
+    },
+  });
+  button.onclick = () => {
+    if (!busy) speech.toggle();
+  };
+  // Request access in the original trusted tap, before any network work.
+  if (direct && canDictate(model)) speech.toggle();
+  return (forced = false) => {
+    disposed = true;
+    cancelClear();
+    const warned = view.classList.contains("interrupted");
+    return speech.dispose(forced) || (forced && warned);
+  };
+}
+
+// The voice sheet and Screen View use the same mic lifecycle. Each instance
+// owns its audio tracks and socket, including a pending permission request.
+export function dictation(button, channel, send, { say, blockEdits, needsInput, takeManual }) {
+  let run,
+    disposed = false;
+  const startLabel = button.getAttribute("aria-label");
   function release(r, interrupted = false) {
     clearTimeout(r.timeout);
     clearInterval(r.monitor);
@@ -165,12 +202,12 @@ export function microphone(box, model, channel, send, direct = false) {
       release(r, interrupted);
       r.socket?.close();
     }
-    blockEdits(false);
     button.classList.remove("listening", "preparing");
-    button.setAttribute("aria-label", "Start dictation");
+    button.setAttribute("aria-label", startLabel);
     button.querySelector("use").setAttribute("href", "#i-mic");
     button.disabled = false;
-    say(interrupted ? "Dictation stopped" : title, note, interrupted);
+    blockEdits(false);
+    if (!disposed) say(interrupted ? "Dictation stopped" : title, note, interrupted);
   }
   function push(r, op, extra) {
     if (r.socket?.readyState !== WebSocket.OPEN) return false;
@@ -192,12 +229,10 @@ export function microphone(box, model, channel, send, direct = false) {
     }, 1600);
   }
   async function begin() {
-    if (busy || run || disposed || document.hidden || button.disabled) return;
+    if (run || disposed || document.hidden || button.disabled) return;
     silenceWarning();
-    cancelClear();
-    check.hidden = true;
-    blockEdits(true);
     const r = (run = { waiting: [], accepted: false, live: false });
+    blockEdits(true);
     button.setAttribute("aria-label", "Stop dictation");
     button.querySelector("use").setAttribute("href", "#i-stop");
     button.classList.add("preparing");
@@ -260,8 +295,10 @@ export function microphone(box, model, channel, send, direct = false) {
           return;
         }
         say("Starting Wispr Flow…", "Wait for the red microphone.");
-        push(r, "voiceStart", { target: target.target, ...(manual ? { confirmation: "manualInput" } : {}) });
-        manual = false;
+        push(r, "voiceStart", {
+          target: target.target,
+          ...(takeManual?.() ? { confirmation: "manualInput" } : {}),
+        });
       };
       ws.onclose = ws.onerror = fail;
       clearTimeout(r.timeout);
@@ -280,8 +317,8 @@ export function microphone(box, model, channel, send, direct = false) {
             "Voice stopped",
             r.live && reply.checkInput ? "Flow stopped listening. Tap the mic to retry." : reply.error,
           );
-          if (!r.live && (reply.manualInput || reply.checkInput)) {
-            check.hidden = false;
+          if (!r.live && needsInput && (reply.manualInput || reply.checkInput)) {
+            needsInput();
             say(
               "Check Wispr Flow",
               reply.error + " You can also select AirControl Mic (Virtual) manually in Flow.",
@@ -354,15 +391,18 @@ export function microphone(box, model, channel, send, direct = false) {
         );
     }
   }
-  button.onclick = () => (run ? finish() : void begin());
-  // Start in the original trusted tap, before any network work or animation.
-  if (direct && canDictate(model)) void begin();
-  return (forced = false) => {
-    disposed = true;
-    cancelClear();
-    const interrupted = forced && (view.classList.contains("interrupted") || (run?.live && !run.finishing));
-    if (run && !forced) run.finishing = true;
-    reset();
-    return interrupted;
+  return {
+    active: () => !!run,
+    toggle() {
+      if (run) finish();
+      else void begin();
+    },
+    dispose(forced = false) {
+      disposed = true;
+      const interrupted = !!(forced && run?.live && !run.finishing);
+      if (run && !forced) run.finishing = true;
+      reset();
+      return interrupted;
+    },
   };
 }

@@ -78,9 +78,31 @@ def exercise(browser, name, folder, log):
         flush=True,
     )
 
+    expect(app.locator("#keyboard + #screenShortcut")).to_be_visible()
+    expect(app.locator("#mode, #subhead")).to_have_count(0)
+    app.screenshot(path=root / (name + "-shortcut.png"))
+    app.tap("#menu")
+    expect(app.locator('#sheet [data-show="screen"]')).to_have_count(0)
+    app.tap("#close")
+
     def tap_screen():
-        app.tap("#menu")
-        app.tap('[data-show="screen"]')
+        app.tap("#screenShortcut")
+
+    def check_tools(rotated):
+        tools = app.locator("#screenTools")
+        rail = tools.bounding_box()
+        picture = app.locator("#screenImage").bounding_box()
+        assert rail["x"] >= 0 and rail["y"] >= 0
+        assert rail["x"] + rail["width"] <= app.viewport_size["width"]
+        assert rail["y"] + rail["height"] <= app.viewport_size["height"]
+        axis, length = ("y", "height") if rotated else ("x", "width")
+        assert rail[axis] + rail[length] < picture[axis], (rail, picture)
+        buttons = tools.locator("button")
+        expect(buttons).to_have_count(4)
+        for button in buttons.all():
+            expect(button).to_be_enabled()
+            box = button.bounding_box()
+            assert min(box["width"], box["height"]) >= 44, box
 
     tap_screen()
     expect(app.locator("#screenHelp")).to_contain_text("Saved Devices")
@@ -112,7 +134,15 @@ def exercise(browser, name, folder, log):
     assert app.evaluate("screenImage.width === 960 && screenImage.height === 540")
     pad = app.locator("#screenPad")
     assert pad.bounding_box() == {"x": 0, "y": 0, "width": 393, "height": 793}
+    check_tools(True)
     app.screenshot(path=root / (name + "-portrait.png"))
+    app.tap("#screenMic")
+    expect(app.locator("#screenStatus")).to_contain_text("secure AirControl")
+    expect(app.locator("#sheet")).to_be_hidden()
+    app.tap("#screenReturn")
+    expect(app.locator("#screenReturn")).to_be_enabled()
+    assert log.read_text().count("Key return") == 1
+    assert "Input click" not in log.read_text()
     app.mouse.move(120, 95)
     app.mouse.down()
     app.mouse.move(120, 116)
@@ -125,6 +155,15 @@ def exercise(browser, name, folder, log):
     app.set_viewport_size({"width": 852, "height": 393})
     app.wait_for_timeout(200)
     assert pad.bounding_box() == {"x": 0, "y": 0, "width": 852, "height": 393}
+    check_tools(False)
+    app.tap("#screenDelete")
+    expect(app.locator("#screenDelete")).to_be_enabled()
+    assert log.read_text().count("Key backspace") == 1
+    (folder / "readonly").touch()
+    app.tap("#screenDelete")
+    expect(app.locator("#screenStatus")).to_contain_text("text field")
+    assert log.read_text().count("Key backspace") == 1
+    (folder / "readonly").unlink()
     color = "screenImage.getContext('2d').getImageData(42,42,1,1).data"
     assert app.evaluate(color + "[0] > 220")
     (folder / "blue").touch()
@@ -151,15 +190,17 @@ def exercise(browser, name, folder, log):
         and "Input scroll" in text
         and "Input secondary" in text
     ), text
+    expect(app.locator("#screenStatus")).to_be_hidden()
     app.screenshot(path=root / (name + "-landscape.png"))
     app.tap("#screenExit")
     expect(app.locator("#screenWindow")).to_be_hidden()
+    expect(app.locator("#screenShortcut")).to_be_focused()
     assert app.evaluate("screenImage.width === 1 && screenImage.height === 1")
     app.wait_for_timeout(240)
     assert "End" in log.read_text() and log.read_text().count("Input click") == 1
     print(
         name,
-        "large JPEG frames, rotation, pointer, click, right-click, scroll and close passed",
+        "shortcut, 4 controls, editable target, rotation, pointer, click, right-click, scroll and close passed",
         flush=True,
     )
 

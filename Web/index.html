@@ -122,6 +122,15 @@
         <symbol id="i-stop" viewBox="0 0 24 24">
           <rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor" stroke="none" />
         </symbol>
+        <symbol id="i-return" viewBox="0 0 26 24">
+          <path d="M22.5 5v7a2.8 2.8 0 0 1-2.8 2.8H3.5m5.3-5.3-5.3 5.3 5.3 5.3" stroke-width="2.2" />
+        </symbol>
+        <symbol id="i-backspace" viewBox="0 0 28 24">
+          <path
+            d="M11 3.6h12.6A2.4 2.4 0 0 1 26 6v12a2.4 2.4 0 0 1-2.4 2.4H11a3.8 3.8 0 0 1-2.8-1.2L2 12l6.2-7.2A3.8 3.8 0 0 1 11 3.6Z"
+          />
+          <path d="m13.2 8.9 6.2 6.2m0-6.2-6.2 6.2" />
+        </symbol>
         <symbol id="i-keyboard" viewBox="0 0 28 24">
           <rect x="1.5" y="4" width="25" height="16" rx="3" stroke-width="1.8" />
           <path
@@ -311,16 +320,15 @@
           </div>
         </div>
         <div class="controls">
-          <div class="context">
-            <div>
-              <h1 id="mode">Trackpad</h1>
-              <div id="subhead">Two fingers to scroll</div>
-            </div>
+          <div class="context" role="group" aria-label="Quick controls">
             <button class="round" id="mic" data-show="voice" aria-label="Voice typing">
               <svg><use href="#i-mic" /></svg>
             </button>
             <button class="round" id="keyboard" data-show="keyboard" aria-label="Keyboard">
               <svg><use href="#i-keyboard" /></svg>
+            </button>
+            <button class="round" id="screenShortcut" data-show="screen" aria-label="Screen View">
+              <svg><use href="#i-screen" /></svg>
             </button>
             <button class="round" data-show="tune" aria-label="Trackpad settings">
               <svg><use href="#i-tune" /></svg>
@@ -390,9 +398,20 @@
           <input type="checkbox" switch tabindex="-1" aria-hidden="true" hidden />
           <div class="touch"></div>
         </div>
-        <button class="round glass" id="screenExit" aria-label="Close Screen View">
-          <svg><use href="#i-x" /></svg>
-        </button>
+        <div id="screenTools" class="glass" role="group" aria-label="Screen View controls">
+          <button id="screenExit" aria-label="Close Screen View">
+            <svg><use href="#i-x" /></svg>
+          </button>
+          <button id="screenMic" aria-label="Start dictation with Wispr Flow" disabled>
+            <svg><use href="#i-mic" /></svg>
+          </button>
+          <button id="screenReturn" aria-label="Enter" disabled>
+            <svg><use href="#i-return" /></svg>
+          </button>
+          <button id="screenDelete" aria-label="Delete" disabled>
+            <svg><use href="#i-backspace" /></svg>
+          </button>
+        </div>
         <div id="screenStatus" role="status">Connecting…</div>
       </div>
     </section>

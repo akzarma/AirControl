@@ -5,7 +5,7 @@
 <p align="center">macOS 14+ · Apple silicon and Intel · iPhone with Safari · Same local network</p>
 
 <p align="center">
-  <img src="Docs/Portrait.png" width="275" alt="The trackpad, media buttons and level buttons on iPhone">
+  <img src="Docs/Portrait.png" width="275" alt="The iPhone remote with Screen View beside Keyboard">
   &nbsp;
   <img src="Docs/Devices.png" width="470" alt="The Mac menu bar window showing a saved iPhone and its mouse and keyboard permission">
 </p>
@@ -32,11 +32,11 @@
 | Change tracks or seek | Use Previous and Next. Keep the video in front. Tap the timeline or drag and release to jump. The timeline disappears on pause. |
 | Adjust volume | Swipe **Volume** left or right, or tap for the full slider. Tap the left speaker to mute or unmute. Fixed HDMI outputs need the TV remote. |
 | Adjust brightness | Swipe **Brightness** left or right, or tap for the full slider. The MacBook display takes priority when connected to a TV. Other monitors may need their own controls. |
-| Type or paste | Click a regular text field on the Mac. Open the keyboard next to Trackpad settings, type or paste, check the destination and tap the up arrow to send. Expand **Special keys** for Copy, Paste, Cut, Select All, Undo, Redo and navigation. These act immediately. |
+| Type or paste | Click a regular text field on the Mac. Open the keyboard next to Screen View, type or paste, check the destination and tap the up arrow to send. Expand **Special keys** for Copy, Paste, Cut, Select All, Undo, Redo and navigation. These act immediately. |
 | Dictate into a Mac field | Set up [Voice with Wispr Flow](#voice-with-wispr-flow), then tap the mic in the trackpad corner. |
 | Adjust feedback | Open **Trackpad settings → Haptic feedback**. Direct taps can tick on supported phones. iOS controls the strength. |
 | Navigate a player | Select **Arrows** to reveal the directional pad and Return. Hold an arrow to repeat. Back sends Escape. |
-| Screen View | Choose **… → Screen View** to see your Mac in landscape and use the whole phone as a trackpad. |
+| Screen View | Tap the display icon beside **Keyboard** to see your Mac in landscape. Swipe to move the pointer. |
 | Full screen | Toggle the active supported app’s window with Control-Command-F. |
 | Stay awake | Keep the display on for 30 minutes, 1 hour, 2 hours or 3 hours. |
 | Lock | Tap the separate lock button and confirm. Unlock in person on the Mac. |
@@ -45,11 +45,17 @@
 
 ## Screen View
 
-1. On the phone, open **… → Screen View**. The first time, note the six characters next to the device name.
+1. On the remote, tap **Screen View** beside **Keyboard**. The first time, note the six characters next to the device name.
 2. In AirControl on your Mac, find that device in **Saved Devices**. Leave **Mouse and keyboard** on and enable **Screen View**. Allow screen recording in macOS if prompted. If macOS asks you to reopen AirControl, do so and check the switch again.
 3. Tap **Open Screen View**. Swipe anywhere to move the cursor, tap to click, use two fingers to scroll, or tap with both fingers to right-click. The view follows the display containing your cursor, including a connected TV.
 
-The phone fits the full picture without cropping. Turn the phone sideways. If portrait lock is on, hold the top of the phone to your left. Tap **×** to return. Switching apps, locking the Mac or disconnecting also ends the stream. **Stop sharing** on the Mac turns off access for that device. Turning off mouse control also removes screen access.
+Turn the phone sideways. If portrait lock is on, hold the top of the phone to your left. The sidebar sits to the left of the full Mac picture.
+
+- **×** closes Screen View and stops the microphone.
+- **Mic** starts Wispr Flow in the focused Mac text field. Use the secure [Voice setup](#voice-with-wispr-flow). Speak when the button turns red, then tap it again to stop.
+- **Return** presses Enter. **Delete** removes selected text or the character before the cursor. Both work in editable fields once dictation stops.
+
+Switching apps, locking the Mac or disconnecting also ends the stream. **Stop sharing** on the Mac turns off access for that device. Turning off mouse control also removes screen access.
 
 Screen View is off by default for every device, including automatic connections. Only one device can view at once. AirControl keeps frames in memory and sends no display audio. Use this only on trusted networks. The secure Voice icon also supports Screen View. Protected video may appear black.
 
@@ -135,7 +141,7 @@ python3 -m playwright install webkit chromium
 bash Tests/run.sh
 ```
 
-Tests cover the native timeline and text checks, plus a loopback simulator for pairing, saved settings, gestures, explicit Send, playback, the walkthrough, lock confirmation and reconnection. The remote tests use simulated actions. Screen View tests encode synthetic images and exercise both orientations, clicks, scrolling, access changes and cleanup without capturing the Mac. To check the audio path on macOS 15+, run the following with AirControl and Flow idle.
+Tests cover the native timeline and text checks, plus a loopback simulator for pairing, saved settings, gestures, explicit Send, playback, the walkthrough, lock confirmation and reconnection. The remote tests use simulated actions. Screen View tests use synthetic images to check both orientations, the sidebar, editing, gestures, access changes and cleanup. The interruption suite runs the screen and dictation together with a simulated microphone. To check the audio path on macOS 15+, run the following with AirControl and Flow idle.
 
 ```sh
 bash Tests/voice.sh --interruptions

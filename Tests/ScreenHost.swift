@@ -49,7 +49,16 @@ import Foundation
         "voiceHost": test.host,
       ]
     }
+    engine.keyboardTarget = {
+      ["target": "edit", "targetName": "Notes", "editable": !flag("readonly")]
+    }
     engine.perform = { m in
+      if m.op == "type" {
+        precondition(m.target == "edit" && !flag("readonly"))
+        print("Key", m.special ?? "unknown")
+        fflush(stdout)
+        return nil
+      }
       print("Input", m.op, m.x ?? 0, m.y ?? 0)
       fflush(stdout)
       return nil

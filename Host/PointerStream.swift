@@ -8,7 +8,7 @@ final class PointerStream {
   private let connection: NWConnection
   private let engine: Pairing
   private var buffer = [UInt8]()
-  private var lastActivity: Double
+  private var lastActivity: Double?
   private var writes = 0
   private var closing = false
   private let voiceID: UUID?
@@ -22,7 +22,6 @@ final class PointerStream {
     voiceID = voice ? UUID() : nil
     self.connection = connection
     self.engine = engine
-    lastActivity = engine.now
   }
 
   func start(_ key: String) {
@@ -41,14 +40,18 @@ final class PointerStream {
       })
     checkIdle(5)
   }
-  private func checkIdle(_ seconds: Double) {
-    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+  private func checkIdle(_ delay: Double) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
       guard let self else { return }
-      if self.engine.now - self.lastActivity >= seconds {
+      // Five seconds is the deadline for the first authenticated message.
+      // A pointer can then sit still while the user dictates. Its next
+      // keepalive arrives after eight seconds, even if this timer runs late.
+      guard let last = self.lastActivity else {
         self.connection.cancel()
-      } else {
-        self.checkIdle(22)
+        return
       }
+      let remaining = 22 - (self.engine.now - last)
+      if remaining > 0 { self.checkIdle(remaining) } else { self.connection.cancel() }
     }
   }
   private func read() {
