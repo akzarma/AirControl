@@ -242,7 +242,7 @@ final class AppModel: ObservableObject {
             engine: self.session, identity: cert.identity, automaticHost: cert.host,
             certificates: cert.certificates)
           endpoint.roamingOrigins = { [weak self] in
-            guard let self, let name = self.away.host else { return [] }
+            guard let self, let name = self.away.wifiClientHost else { return [] }
             return self.previousOrigins.union(["https://\(name):8430"])
           }
           self.automaticServer?.stop()
@@ -412,7 +412,10 @@ final class AppModel: ObservableObject {
       var result = self.controls.state()
       result["name"] = self.session.displayName
       result["awayHost"] = self.away.host
-      if self.away.host != nil { result["homeHost"] = self.automaticHost }
+      if let name = self.away.wifiClientHost {
+        result["homeHost"] = self.automaticHost
+        if self.away.host == nil { result["wifiClientHost"] = name }
+      }
       result["awayState"] = self.away.mode == .off ? "off"
         : self.away.login != nil ? "login" : self.away.failed ? "error"
         : self.away.host != nil ? "ready" : "starting"

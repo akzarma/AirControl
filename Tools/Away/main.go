@@ -27,6 +27,7 @@ import (
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/net/tsaddr"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 )
@@ -85,10 +86,10 @@ func signIn(ctx context.Context, s *tsnet.Server, client *local.Client) error {
 }
 
 type identity struct {
-	host  string
-	node  tailcfg.StableNodeID
-	owner tailcfg.UserID
-	ip    netip.Addr
+	host   string
+	node   tailcfg.StableNodeID
+	owner  tailcfg.UserID
+	v4, v6 netip.Addr
 }
 
 func snapshot(ctx context.Context, client *local.Client) (identity, string) {
@@ -110,12 +111,28 @@ func current(s *ipnstate.Status) (identity, string) {
 	if s.Self.UserID == 0 || s.Self.ID == "" {
 		return identity{}, "owner"
 	}
-	for _, ip := range s.Self.TailscaleIPs {
-		if netip.MustParsePrefix("100.64.0.0/10").Contains(ip) {
-			return identity{name, s.Self.ID, s.Self.UserID, ip}, ""
+	id := identity{host: name, node: s.Self.ID, owner: s.Self.UserID}
+	id.v4, id.v6 = privateIPs(s.Self.TailscaleIPs)
+	if !id.v4.IsValid() && !id.v6.IsValid() {
+		return identity{}, "offline"
+	}
+	return id, ""
+}
+
+// Bind only addresses assigned to this node, never a wildcard or a public
+// interface. A phone can prefer a different IP family than the Mac.
+func privateIPs(addrs []netip.Addr) (v4, v6 netip.Addr) {
+	for _, ip := range addrs {
+		if ip.Is4In6() || !tsaddr.IsTailscaleIP(ip) {
+			continue
+		}
+		if ip.Is4() && !v4.IsValid() {
+			v4 = ip
+		} else if ip.Is6() && !v6.IsValid() {
+			v6 = ip
 		}
 	}
-	return identity{}, "offline"
+	return
 }
 
 func (id identity) binding() string {
@@ -166,17 +183,28 @@ func run(ctx context.Context, cfg config) string {
 	if fresh, code := snapshot(ctx, client); code != "" || fresh != id {
 		return "offline"
 	}
-	var ln net.Listener
+	var listeners []net.Listener
 	if embedded != nil {
-		ln, err = embedded.Listen("tcp", ":"+port)
+		if ln, err := embedded.Listen("tcp", ":"+port); err == nil {
+			listeners = append(listeners, ln)
+		}
 	} else {
-		// Never bind INADDR_ANY or a LAN address. No change to Serve or routing.
-		ln, err = net.Listen("tcp4", net.JoinHostPort(id.ip.String(), port))
+		for _, ip := range []netip.Addr{id.v4, id.v6} {
+			if !ip.IsValid() {
+				continue
+			}
+			family := "tcp4"
+			if ip.Is6() {
+				family = "tcp6"
+			}
+			if ln, err := net.Listen(family, net.JoinHostPort(ip.String(), port)); err == nil {
+				listeners = append(listeners, ln)
+			}
+		}
 	}
-	if err != nil {
+	if len(listeners) == 0 {
 		return "busy"
 	}
-	defer ln.Close()
 	tlsCfg := &tls.Config{
 		MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"},
 		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
@@ -191,8 +219,10 @@ func run(ctx context.Context, cfg config) string {
 		MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0),
 	}
 	defer srv.Close()
-	errc := make(chan error, 1)
-	go func() { errc <- srv.Serve(tls.NewListener(ln, tlsCfg)) }()
+	errc := make(chan error, len(listeners))
+	for _, ln := range listeners {
+		go func() { errc <- srv.Serve(tls.NewListener(ln, tlsCfg)) }()
+	}
 	event("ready", id.host)
 	tick := time.NewTicker(12 * time.Second)
 	defer tick.Stop()

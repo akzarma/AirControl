@@ -121,7 +121,7 @@ export class Channel {
     const start = performance.now();
     const reply = await this.call("state", {}, origin);
     if (!reply.name || reply.error) throw Error("unavailable");
-    if (wifi && (reply.homeHost !== wifi || reply.awayHost !== location.hostname))
+    if (wifi && (reply.homeHost !== wifi || (reply.awayHost ?? reply.wifiClientHost) !== location.hostname))
       throw Error("changed");
     const elapsed = Math.ceil(performance.now() - start);
     if (reply.pointer) {
@@ -159,10 +159,9 @@ export class Channel {
     if (!tailnetPage || !this.trusted || !this.usingAway) return false;
     const host = state.awayHost === location.hostname && isHomeHost(state.homeHost)
       ? state.homeHost : undefined;
-    if (this.wifi && this.wifi !== host) {
-      this.wifi = undefined;
-      this.save();
-    }
+    // A Mac that is waking or changing interfaces may briefly have no LAN
+    // address to advertise. Retain the verified route until its replacement
+    // passes both checks. Every reconnect still checks the saved identity.
     if (!host || this.checkingWiFi || performance.now() < this.retryWiFiAt || !idle())
       return false;
     this.checkingWiFi = true;
@@ -192,7 +191,9 @@ export class Channel {
     const response = await fetch(origin + "/hello", {
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(3600),
+      // A cold VPN or cellular radio can take several seconds to wake. This
+      // deadline is for a read-only handshake, never for a control.
+      signal: AbortSignal.timeout(9500),
     });
     if (!response.ok) throw Error("offline");
     const h = await response.json();
@@ -202,39 +203,47 @@ export class Channel {
       throw Error("changed");
     return { host, h, origin, started };
   }
-  async route(expectedKey, preferLocal) {
+  // A candidate has its own clock and derived keys. A late reply on the
+  // losing route must never overwrite the live connection.
+  async candidate(expectedKey, origin) {
+    const next = Object.create(this);
+    next.establish(await this.hello(expectedKey, origin));
+    const reply = tailnetPage && !next.usingAway
+      ? (await next.checkRoute(origin, this.wifi)).reply
+      : await next.call("state");
+    // Only the original origin can direct the user back to the Mac picker.
+    if (!reply.name && (origin !== location.origin || reply.error !== "unpaired"))
+      throw Error("unavailable");
+    return { next, reply };
+  }
+  async open(expectedKey, preferLocal = false) {
     const wifi = tailnetPage ? this.wifi : this.home;
-    if (!this.trusted || !this.awayOrigin ||
-        (tailnetPage && (!preferLocal || !wifi || performance.now() < this.retryWiFiAt)))
-      return this.hello(expectedKey, location.origin);
+    if (!this.trusted || !this.awayOrigin || (tailnetPage && (!preferLocal || !wifi))) {
+      this.establish(await this.hello(expectedKey, location.origin));
+      return;
+    }
     const home = wifi ? "https://" + wifi + ":8429" : location.origin;
-    const local = this.hello(expectedKey, home);
-    // Give Wi-Fi a head start, then race a slow or unreachable home address.
-    // Only this read-only handshake can be duplicated, never a user action.
+    // After a Wi-Fi failure give the private path a head start, without
+    // excluding Wi-Fi if it has already recovered. Only read state and probe
+    // the pointer here. Pairing, clicks, keystrokes and voice are never raced.
+    const preferAway = performance.now() < this.retryWiFiAt;
+    const first = this.candidate(expectedKey, preferAway ? this.awayOrigin : home);
     let timer;
     try {
-      const first = await Promise.race([
-        local.catch(() => null),
+      const fast = await Promise.race([
+        first.catch(() => null),
         new Promise((resolve) => (timer = setTimeout(resolve, tailnetPage ? 90 : 300))),
       ]);
-      if (first) return first;
-      return await Promise.any([local, this.hello(expectedKey, this.awayOrigin)]);
+      const { next, reply } = fast || await Promise.any([
+        first, this.candidate(expectedKey, preferAway ? home : this.awayOrigin),
+      ]);
+      Object.assign(this, next);
+      if (this.usingAway) this.retryWiFiAt = performance.now() + 3000;
+      return reply;
     } catch (error) {
       throw error.errors?.find((e) => e.message === "changed") || error;
     } finally {
       clearTimeout(timer);
-    }
-  }
-  async open(expectedKey, preferLocal = false) {
-    this.establish(await this.route(expectedKey, preferLocal));
-    if (tailnetPage && !this.usingAway) {
-      try {
-        return (await this.checkRoute(this.origin, this.wifi)).reply;
-      } catch {
-        // A reachable hello alone can't prove the LAN accepts this device.
-        this.failedWiFi();
-        this.establish(await this.hello(expectedKey, location.origin));
-      }
     }
   }
   establish({ host, h, origin, started: before }) {
@@ -248,7 +257,9 @@ export class Channel {
     const derive = (dir) => hkdf(sha256, secret, bytes(h.salt), join(context, utf(dir)), 32);
     this.out = derive("command");
     this.incoming = derive("reply");
-    this.offset = h.clock - (before + performance.now()) / 2000;
+    const after = performance.now();
+    this.clockRTT = after - before;
+    this.offset = h.clock - (before + after) / 2000;
   }
   pack(op, extra = {}) {
     const nonce = random(12);
@@ -266,6 +277,7 @@ export class Channel {
     return JSON.parse(new TextDecoder().decode(this.decrypt(buffer, packet)));
   }
   async call(op, extra = {}, origin = this.origin) {
+    const start = performance.now();
     const packet = this.pack(op, extra);
 
     const r = await fetch(origin + "/control", {
@@ -276,9 +288,19 @@ export class Channel {
       credentials:
         op === "prepareInstall" || (op === "pair" && extra.confirmation === "home") ? "same-origin" : "omit",
       redirect: "error",
-      signal: AbortSignal.timeout(3200),
+      signal: AbortSignal.timeout(op === "state" ? 5500 : 3200),
     });
     if (!r.ok) throw Error(r.status === 429 ? "busy" : "refresh");
-    return this.unpack(await r.arrayBuffer(), packet);
+    const buffer = await r.arrayBuffer();
+    const end = performance.now();
+    const reply = this.unpack(buffer, packet);
+    // Discard DNS, VPN and initial TLS setup latency from the stream clock.
+    // Use a fresh authenticated sample from the current route only.
+    if (op === "state" && origin === this.origin && packet.key === this.incoming &&
+        Number.isFinite(reply.clock) && end - start <= Math.max(300, this.clockRTT)) {
+      this.clockRTT = end - start;
+      this.offset = reply.clock - (start + end) / 2000;
+    }
+    return reply;
   }
 }

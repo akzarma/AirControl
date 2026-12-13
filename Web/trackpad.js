@@ -15,9 +15,15 @@ export class PointerLink {
     this.channel = channel;
     const ws = channel.socket("/pointer");
     this.socket = ws;
+    // WebKit can leave a socket connecting across a network change. The
+    // normal heartbeat doesn't start until open, so bound this phase too.
+    this.openTimer = setTimeout(() => {
+      if (this.socket === ws) this.fail();
+    }, 6500);
     ws.binaryType = "arraybuffer";
     ws.onopen = () => {
       if (this.socket !== ws) return;
+      clearTimeout(this.openTimer);
       this.send("probe");
       this.clock = setInterval(() => {
         if (this.pending.length && performance.now() - this.pending[0].at > 1800) this.fail();
@@ -55,6 +61,7 @@ export class PointerLink {
     this.error("reconnect");
   }
   close() {
+    clearTimeout(this.openTimer);
     clearInterval(this.clock);
     const ws = this.socket;
     this.socket = null;

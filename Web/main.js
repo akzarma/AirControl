@@ -86,6 +86,7 @@ let view = "loading",
   model = {},
   epoch = 0,
   polling = false,
+  reconnecting = false,
   connecting = false;
 let toastTimer,
   heldTimer,
@@ -290,15 +291,15 @@ function lost(e) {
   ++epoch;
   connecting = false;
   $("clearSaved").hidden = !channel.trusted;
-  $("unavailable").textContent = channel.name ? channel.name + " is offline" : "Mac out of reach";
+  $("unavailable").textContent = channel.name ? "Reconnecting to " + splitName(channel.name)[0] : "Mac out of reach";
   $("reason").textContent =
     e?.message === "changed"
       ? "The Mac identity has changed. Verify the address on your Mac before forgetting this pairing."
       : e?.message === "version"
         ? "Reload AirControl to use the latest version."
         : channel.away || tailnetPage
-          ? "Check Tailscale on your iPhone. Keep your Mac awake with AirControl open."
-          : "Make sure your Mac is awake, AirControl is on and both devices are on the same Wi-Fi.";
+          ? "Retrying automatically. Keep your Mac awake and Tailscale connected on both devices."
+          : "Retrying automatically. Keep AirControl open on your Mac and join the same Wi-Fi.";
   page("offline");
   $("retry").textContent = "Try Again";
 }
@@ -381,17 +382,22 @@ function paint(s, seq) {
     notice("Controls enabled");
   }
 }
+function cacheRemote() {
+  if (!askedForStorage) {
+    askedForStorage = true;
+    if (location.protocol === "https:" && navigator.serviceWorker) {
+      navigator.serviceWorker.register("/worker.js", { updateViaCache: "none" }).catch(() => {
+        askedForStorage = false;
+      });
+    }
+    if (homeApp) navigator.storage?.persist?.().catch(() => {});
+  }
+}
 function connected(s) {
   clearTimeout(joinTimer);
   waiting = false;
   if (!channel.trusted || channel.name !== s.name || !channel.persistent) channel.remember(s.name);
-  if (!askedForStorage) {
-    if (location.protocol === "https:" && navigator.serviceWorker) {
-      navigator.serviceWorker.register("/worker.js", { updateViaCache: "none" }).catch(() => {});
-    }
-    askedForStorage = true;
-    if (homeApp) navigator.storage?.persist?.().catch(() => {});
-  }
+  cacheRemote();
   if (!homeApp && channel.origin === location.origin && !installPrepared && location.protocol === "https:" && ["iPhone", "iPad"].includes(label)) {
     // Prepare a one-use handoff even when Safari was paired long before
     // the user chose Add to Home Screen.
@@ -408,12 +414,13 @@ function connected(s) {
 async function connect(ticket, expectedKey, action) {
   if (connecting) return;
   connecting = true;
+  reconnecting = channel.trusted && channel.persistent && !ticket && !action;
   const generation = ++epoch;
   $("retry").textContent = "Connecting…";
   try {
     link.close();
     resetPad();
-    const verified = await channel.open(expectedKey, homeApp && !ticket && !action);
+    const verified = await channel.open(expectedKey, !ticket && !action);
     if (generation !== epoch) return;
     warmAssets(channel.ui);
     if (channel.savedHost && action !== "joinStatus") {
@@ -423,13 +430,14 @@ async function connect(ticket, expectedKey, action) {
       // discard this device's key or replay its last control on a retry.
       if (s.error === "unpaired" && channel.trusted && !ticket && !action) {
         await channel.open(expectedKey);
+        if (generation !== epoch) return;
         s = await channel.call("state");
         if (generation !== epoch) return;
       }
       if (s.name) return connected(s);
     }
     let result;
-    if (ticket || claimHome || action) {
+    if (ticket || (claimHome && !channel.trusted) || action) {
       channel.stage();
       if (ticket) {
         result = await channel.call("pair", { proof: ticket, device: label });
@@ -461,7 +469,20 @@ async function connect(ticket, expectedKey, action) {
     if (generation === epoch) connecting = false;
   }
 }
-$("retry").onclick = () => connect();
+// iOS may suspend a fetch before the timeout fires. After a network change
+// discard only a read-only attempt, preserving pairing and pending approvals.
+// The previous attempt holds its own channel and can't replace this one.
+function reconnectNow() {
+  if (connecting) {
+    if (!reconnecting) return;
+    ++epoch;
+    channel = new Channel();
+    connecting = false;
+  }
+  clearTimeout(joinTimer);
+  void connect(undefined, undefined, waiting ? "joinStatus" : undefined);
+}
+$("retry").onclick = reconnectNow;
 
 const navOps = ["select", "up", "down", "left", "right", "back", "full", "space"];
 const free = ["mute", "volume", "brightness", "awake", "forget", "state"];
@@ -916,6 +937,15 @@ function show(which, direct = false) {
       } else tour.mount(box);
       break;
     case "help":
+      if (tailnetPage || channel.away) {
+        steps(
+          "Keep the Mac awake with AirControl open.",
+          "Connect Tailscale on both devices using the same account.",
+          "Return to this app. It retries automatically, even after a network change.",
+        );
+        if (channel.trusted) p("Your Mac is still saved.");
+        break;
+      }
       steps(
         "Join the same private Wi-Fi as your Mac. Guest networks can block nearby devices.",
         "Open AirControl on the Mac. Choose Add Device if you already have a saved phone.",
@@ -1019,8 +1049,11 @@ async function poll() {
 function nextPoll() {
   setTimeout(
     async () => {
-      await poll();
-      nextPoll();
+      try {
+        await poll();
+      } finally {
+        nextPoll();
+      }
     },
     playhead.visible() ? 1150 : 2500,
   );
@@ -1052,20 +1085,18 @@ function pause() {
 }
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) pause();
-  else if (view === "remote" || view === "offline" || view === "pair") {
-    clearTimeout(joinTimer);
-    void connect(undefined, undefined, waiting ? "joinStatus" : undefined);
-  }
+  else if (view === "remote" || view === "offline" || view === "pair" ||
+           (view === "loading" && connecting && reconnecting)) reconnectNow();
 });
 window.addEventListener("pagehide", pause);
 window.addEventListener("online", () => {
   channel.retryWiFiAt = 0;
   if (document.hidden) return;
-  if (view === "offline") void connect();
+  if (view === "offline" || (connecting && reconnecting)) reconnectNow();
   else if (view === "remote") void poll();
 });
 window.addEventListener("pageshow", (e) => {
-  if (e.persisted && view !== "voiceStart") void connect();
+  if (e.persisted && view !== "voiceStart") reconnectNow();
 });
 window.addEventListener("hashchange", () => {
   if (/^#(v1|voice|install)\./.test(location.hash)) location.reload();
@@ -1120,6 +1151,8 @@ async function installVoice(invite) {
 ready().then((ok) => {
   if (ok) {
     sizeStandalone();
+    // Refresh the recovery shell even if the first handshake never finishes.
+    if (homeApp) cacheRemote();
     if (voiceInstall && homeApp) history.replaceState(null, "", "/?home=1");
     if (voiceQR && location.hostname.endsWith(".local")) {
       page("voiceStart");

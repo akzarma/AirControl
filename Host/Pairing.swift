@@ -462,6 +462,9 @@ final class Pairing {
     var error: String?
     if m.op != "state" && m.op != "pair" { error = perform(m) }
     var result = state()
+    // Sample after reading the controls. A phone's first HTTPS request can
+    // spend seconds waking its VPN before the Mac sees any traffic.
+    if m.op == "state" { result["clock"] = now }
     result["pointer"] = phone.pointer == true
     result["screenView"] = phone.canViewScreen
     result["deviceTag"] = phone.deviceTag

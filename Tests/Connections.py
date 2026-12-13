@@ -76,6 +76,48 @@ def voice_setup(context, engine):
     )
 
 
+def cold_start(app, engine):
+    # Model radio/VPN setup *before* a request reaches the Mac. Delaying the
+    # server reply alone would test the wrong side of the clock estimate.
+    app.add_init_script("""
+      const real = window.fetch.bind(window);
+      window.fetch = async (url, opts) => {
+        if (typeof url === "string" && url.endsWith("/hello")) {
+          const delay = +sessionStorage.coldStart;
+          delete sessionStorage.coldStart;
+          if (delay) {
+            window.waitingForNetwork = true;
+            await new Promise(r => setTimeout(r, delay));
+            opts.signal.throwIfAborted();
+          }
+        }
+        return real(url, opts);
+      };
+    """)
+    received = []
+    def observe(ws):
+        if ws.url.endswith("/pointer"):
+            ws.on("framereceived", lambda _: received.append(True))
+    app.on("websocket", observe)
+    try:
+        for delay in (1350, 4150, 12500):
+            app.evaluate("ms => sessionStorage.coldStart = ms", delay)
+            received.clear()
+            app.reload(wait_until="domcontentloaded")
+            app.wait_for_function("window.waitingForNetwork === true")
+            if delay == 12500:
+                app.evaluate("dispatchEvent(new Event('online'))")
+            expect(app.locator("#remote")).to_be_visible(timeout=2500 if delay == 12500 else 7200)
+            for _ in range(30):
+                if received:
+                    break
+                app.wait_for_timeout(50)
+            assert received, "The remote appeared but no pointer probe was acknowledged"
+        print(engine, "cold tunnel, clock resync and interrupted network recovery passed")
+    finally:
+        app.remove_listener("websocket", observe)
+
+
 def exercise(browser, engine):
     folder = root / engine
     folder.mkdir()
@@ -237,6 +279,7 @@ def exercise(browser, engine):
             engine,
             "revocation, dropped approval response, relaunch and three restarts passed",
         )
+        cold_start(app, engine)
     assert not errors, errors
     context.close()
 

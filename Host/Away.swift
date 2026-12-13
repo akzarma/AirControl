@@ -11,6 +11,10 @@ final class Away: ObservableObject {
   @Published private(set) var host: String? {
     didSet { if host != oldValue { onAvailabilityChange() } }
   }
+  // A saved Home Screen app is still served from this origin while a
+  // temporary VPN outage leaves only Wi-Fi working. Never advertise it as
+  // an available private listener unless the helper is actually ready.
+  private(set) var wifiClientHost: String?
   var onAvailabilityChange: () -> Void = {}
   @Published private(set) var message = ""
   @Published private(set) var login: URL?
@@ -34,6 +38,11 @@ final class Away: ObservableObject {
   }
 
   func stop() {
+    wifiClientHost = nil
+    stopService()
+  }
+
+  private func stopService() {
     endpoint?.stop()
     endpoint = nil
     let previous = job
@@ -147,6 +156,7 @@ final class Away: ObservableObject {
       message = "Preparing your private HTTPS address…"
     case "ready":
       guard endpoint?.activateBridge(value) == true else { return fail("https") }
+      wifiClientHost = value
       host = value
       failures = 0
       message = ""
@@ -155,7 +165,11 @@ final class Away: ObservableObject {
   }
 
   private func fail(_ code: String) {
-    stop()
+    if code == "offline" || code == "start" {
+      stopService()
+    } else {
+      stop()
+    }
     failed = true
     failures += 1
     switch code {

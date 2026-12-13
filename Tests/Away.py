@@ -112,6 +112,10 @@ def check(p, name):
                 url.startsWith(location.origin + "/"))
               return Promise.reject(new TypeError("Private path offline"));
             if (typeof url === "string" && url.includes(secureLAN)) {
+              if (window.dropOnce && url.endsWith("/control")) {
+                window.dropOnce = false;
+                return Promise.reject(new TypeError("Wi-Fi briefly changed"));
+              }
               if (window.blockLAN && (!window.helloOnly || !url.endsWith("/hello")))
                 return Promise.reject(new TypeError("Wi-Fi disconnected"));
               url = url.replace(secureLAN, localFixture);
@@ -166,15 +170,32 @@ def check(p, name):
         expect(direct.locator("#sheet")).to_contain_text("On this network")
         direct.tap("#close")
         assert any(ws.url == "wss://127.0.0.1:18439/pointer" for ws in streams)
+        # A single failed Wi-Fi poll used to suppress the only working route
+        # for ten seconds, even with a fresh reply available immediately.
+        direct.evaluate("window.dropOnce = true; dispatchEvent(new Event('online'))")
+        direct.wait_for_function("window.dropOnce === false", timeout=3500)
+        expect(direct.locator("#remote")).to_be_visible(timeout=3500)
+        direct.tap("#device")
+        expect(direct.locator("#sheet")).to_contain_text("On this network")
+        direct.tap("#close")
+        print(name, "settled back on Wi-Fi with Tailscale unavailable after one dropped poll")
         direct.evaluate("delete sessionStorage.testRoute; window.blockLAN = true")
         direct.evaluate("dispatchEvent(new Event('online'))")
         wait(direct, "document.querySelector('#remote').hidden === false && performance.getEntriesByType('resource').filter(e => e.name === location.origin + '/hello').length > 0")
         direct.tap("#device")
         expect(direct.locator("#sheet")).to_contain_text("Connected over Tailscale")
         direct.tap("#close")
+        # Count only sockets opened after Wi-Fi was restored. Earlier retries
+        # can already have made several local HTTP requests on this page.
+        streams.clear()
         direct.evaluate("window.blockLAN = false; dispatchEvent(new Event('online'))")
-        wait(direct, "performance.getEntriesByType('resource').filter(e => e.name.endsWith('18439/control')).length >= 3")
-        direct.wait_for_timeout(350)
+        for _ in range(85):
+            direct.wait_for_timeout(100)
+            local_streams = [ws for ws in streams if ws.url == "wss://127.0.0.1:18439/pointer"]
+            if len(local_streams) >= 2 and not local_streams[-1].is_closed():
+                break
+        else:
+            raise AssertionError("Wi-Fi did not regain a working pointer")
         direct.tap("#device")
         expect(direct.locator("#sheet")).to_contain_text("On this network")
         direct.tap("#close")
