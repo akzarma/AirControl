@@ -33,7 +33,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(r.url);
   if (url.origin !== self.location.origin || r.method !== "GET") return;
   if (r.mode === "navigate" && url.pathname === "/" &&
-      (url.search === "" || url.search === "?home=1")) {
+      (url.search === "" || url.search === "?home=1" || url.search === "?setup=away")) {
     event.respondWith((async () => {
       const cache = await caches.open(cacheName);
       const cached = await cache.match("/");

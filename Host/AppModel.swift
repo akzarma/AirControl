@@ -15,14 +15,22 @@ final class AppModel: ObservableObject {
   @Published var preferAwayQR = true {
     didSet { if oldValue != preferAwayQR { refresh() } }
   }
-  var usingAwayQR: Bool { preferAwayQR && awayInstallURL != nil && !setupOpen }
+  var usingAwayQR: Bool {
+    awayInstallURL != nil && (!lanRunning || (setupOpen ? privateVoiceReady : preferAwayQR))
+  }
+  var waitingForAwayQR: Bool {
+    !setupOpen && preferAwayQR && away.mode != .off && awayInstallURL == nil
+  }
   var openWindow: () -> Void = {}
   func chooseAway(_ mode: Away.Mode) {
+    objectWillChange.send()
     away.select(mode)
+    preferAwayQR = true
     startAway()
+    refresh()
   }
   private func startAway() {
-    guard running, !paused else { return }
+    guard !paused else { return }
     away.startIfNeeded(session: session, web: web, support: support)
   }
   private let controls = Controls()
@@ -40,7 +48,8 @@ final class AppModel: ObservableObject {
   private var wakeObserver: NSObjectProtocol?
   private var httpsFailures = 0
   var didChange: (() -> Void)?
-  @Published var running = false
+  @Published private(set) var lanRunning = false
+  var running: Bool { !paused && (lanRunning || awayInstallURL != nil) }
   @Published var paused = UserDefaults.standard.bool(forKey: "paused")
   @Published var permission = false
   @Published var issue: String?
@@ -59,7 +68,7 @@ final class AppModel: ObservableObject {
   var accessURL: String { "http://" + stableAddress }
   private let support: URL
   private var voiceServer: LocalServer?
-  private var voiceBridge: VoiceBridge?
+  @Published private var voiceBridge: VoiceBridge?
   private var setupOpen = false
   private var publicCertificate: Data?
   @Published var voiceStatus = ""
@@ -73,15 +82,21 @@ final class AppModel: ObservableObject {
   private var automaticGeneration = UUID()
   private var automaticCheck = Date.distantFuture
   private let certificateQueue = DispatchQueue(label: "AirControl.HTTPS", qos: .utility)
-  var voiceReady: Bool { localVoiceReady || automaticHost != nil }
+  var lanVoiceReady: Bool { localVoiceReady || automaticHost != nil }
+  private var privateVoiceReady: Bool { awayInstallURL != nil && voiceBridge != nil }
+  var voiceReady: Bool { lanVoiceReady || privateVoiceReady }
   var automatic: AutomaticHTTPS? { local.map { AutomaticHTTPS(support: support, ip: $0.ip) } }
   @Published var speaking = false
   @Published var voiceStarting = false
   var voiceURL: String {
+    if setupOpen, usingAwayQR, let awayInstallURL { return awayInstallURL }
     if let automaticHost { return "https://\(automaticHost):\(AutomaticHTTPS.port)" }
     return "https://" + (local?.host ?? "") + ":8428"
   }
   var voiceWanted: Bool { UserDefaults.standard.bool(forKey: "voiceEnabled") }
+  private var privateVoiceWanted: Bool {
+    voiceWanted || !previousOrigins.isEmpty || UserDefaults.standard.bool(forKey: "privateVoiceEnabled")
+  }
 
   func voiceSetup(_ show: Bool) {
     setupOpen = show
@@ -93,13 +108,14 @@ final class AppModel: ObservableObject {
     }
   }
   func voicePair() {
-    guard setupOpen, voiceReady, opened, running, !paused else { return }
-    session.begin()
+    guard setupOpen, voiceReady, opened, running else { return }
+    if session.invite == nil { session.begin() } else { refresh() }
   }
-  private func closeVoice() {
+  // Changing interfaces invalidates LAN listeners and in-flight certificate
+  // callbacks. Each closed stream releases only its own audio or screen feed.
+  private func closeLANVoice() {
     automaticGeneration = UUID()
     automaticCheck = .distantFuture
-    previousOrigins.removeAll()
     httpsFailures = 0
     automaticServer?.stop()
     automaticServer = nil
@@ -108,6 +124,8 @@ final class AppModel: ObservableObject {
     automaticStatus = ""
     automaticBusy = false
     closeLocalVoice()
+  }
+  private func closeBridge() {
     voiceBridge?.stop()
     voiceBridge = nil
   }
@@ -123,13 +141,28 @@ final class AppModel: ObservableObject {
     voiceStatus = ""
   }
   func disableVoice() {
-    do { try automatic?.disable() } catch {
+    do { try AutomaticHTTPS.disable(support: support) } catch {
       automaticStatus = "Couldn’t save this change. Try again."
       return
     }
     UserDefaults.standard.set(false, forKey: "voiceEnabled")
-    closeVoice()
+    UserDefaults.standard.set(false, forKey: "privateVoiceEnabled")
+    previousOrigins.removeAll()
+    closeLANVoice()
+    closeBridge()
     session.close()
+  }
+  func enablePrivateVoice() {
+    guard #available(macOS 15.0, *), awayInstallURL != nil, !paused else {
+      voiceStatus = "Voice needs macOS 15 and an active Tailscale connection."
+      return
+    }
+    do {
+      try ensureBridge()
+      UserDefaults.standard.set(true, forKey: "privateVoiceEnabled")
+      voiceStatus = ""
+      voicePair()
+    } catch { voiceStatus = error.localizedDescription }
   }
   @available(macOS 15.0, *)
   private func ensureBridge() throws {
@@ -144,7 +177,7 @@ final class AppModel: ObservableObject {
 
   // Explicit Mac consent also covers later leases on this same home network.
   func enableAutomatic() {
-    guard #available(macOS 15.0, *), let automatic, running, !paused else {
+    guard #available(macOS 15.0, *), let automatic, lanRunning, !paused else {
       automaticStatus = "Voice needs macOS 15 and a private Wi-Fi network."
       return
     }
@@ -155,7 +188,7 @@ final class AppModel: ObservableObject {
   }
 
   private func recoverHTTPS() {
-    guard !automaticBusy, running, !paused, let lan = local, let automatic else { return }
+    guard !automaticBusy, lanRunning, !paused, let lan = local, let automatic else { return }
     if automatic.approved {
       prepareAutomatic(renew: automaticHost != nil)
       return
@@ -180,7 +213,7 @@ final class AppModel: ObservableObject {
   }
 
   private func prepareAutomatic(renew: Bool = false) {
-    guard #available(macOS 15.0, *), !automaticBusy, running, !paused, let lan = local,
+    guard #available(macOS 15.0, *), !automaticBusy, lanRunning, !paused, let lan = local,
       let automatic, automatic.approved
     else { return }
     automaticBusy = true
@@ -189,7 +222,7 @@ final class AppModel: ObservableObject {
     certificateQueue.async { [weak self] in
       let result = Result { try automatic.prepare(renew: renew) }
       DispatchQueue.main.async { [weak self] in
-        guard let self, self.automaticGeneration == generation, self.local == lan, self.running
+        guard let self, self.automaticGeneration == generation, self.local == lan, self.lanRunning
         else { return }
         self.automaticBusy = false
         do {
@@ -229,6 +262,7 @@ final class AppModel: ObservableObject {
               self.httpsFailures = 0
               self.automaticDigest = cert.digest
               self.automaticHost = cert.host
+              self.previousOrigins.insert("https://\(cert.host):8429")
               if self.setupOpen { self.voicePair() }
             }
             self.refresh()
@@ -245,7 +279,7 @@ final class AppModel: ObservableObject {
 
   func stopSpeaking() { voiceBridge?.stop() }
   func enableVoice(renew: Bool = false) {
-    guard !voiceStarting, !localVoiceReady, let lan = local, running else { return }
+    guard !voiceStarting, !localVoiceReady, let lan = local, lanRunning else { return }
     guard #available(macOS 15.0, *) else {
       voiceStatus = "Voice needs macOS 15 or later."
       return
@@ -254,10 +288,12 @@ final class AppModel: ObservableObject {
     retryVoice = Date().addingTimeInterval(30)
     voiceStatus = "Preparing the secure address…"
     let folder = support
+    let generation = automaticGeneration
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let result = Result { try VoiceIdentity(host: lan.host, folder: folder, renew: renew) }
       DispatchQueue.main.async { [weak self] in
-        guard let self, self.voiceStarting, self.local == lan, self.running else { return }
+        guard let self, self.automaticGeneration == generation,
+          self.voiceStarting, self.local == lan, self.lanRunning else { return }
         do {
           let cert = try result.get()
           let endpoint = try LocalServer(
@@ -323,7 +359,7 @@ final class AppModel: ObservableObject {
     return nil
   }
   private func voice(_ message: Message, _ stream: UUID, _ phone: String) -> Fields {
-    guard let bridge = voiceBridge, voiceReady, running, !paused else {
+    guard let bridge = voiceBridge, voiceReady, running else {
       return ["error": "Enable Voice on the Mac first."]
     }
     if message.op == "voiceStart" {
@@ -342,17 +378,23 @@ final class AppModel: ObservableObject {
   }
 
   private let web: URL
-  init() throws {
+  convenience init() throws {
     let root = try FileManager.default.url(
       for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-    support = root.appendingPathComponent("AirControl", isDirectory: true)
-    session = try Pairing(folder: support)
-    automaticNearby = session.automaticNearby
-    session.computerName = Host.current().localizedName ?? "Mac"
     guard let website = Bundle.main.resourceURL?.appendingPathComponent("Site") else {
       throw CocoaError(.fileNoSuchFile)
     }
-    web = website
+    try self.init(support: root.appendingPathComponent("AirControl", isDirectory: true), web: website)
+  }
+  init(support: URL, web: URL) throws {
+    self.support = support
+    self.web = web
+    session = try Pairing(folder: support)
+    session.available = false
+    automaticNearby = session.automaticNearby
+    session.computerName = Host.current().localizedName ?? "Mac"
+    previousOrigins = AutomaticHTTPS.savedOrigins(support: support)
+    away.onAvailabilityChange = { [weak self] in self?.updateAvailability() }
     session.openAway = { [weak self] in
       guard let self, !self.controls.locked else { return }
       self.openWindow()
@@ -377,12 +419,12 @@ final class AppModel: ObservableObject {
       result["voiceEnabled"] = self.voiceReady
       if self.voiceReady, let bridge = self.voiceBridge {
         result["flowRunning"] = bridge.running
-        result["voiceHost"] = self.automaticHost ?? self.local?.host
+        if self.lanVoiceReady { result["voiceHost"] = self.automaticHost ?? self.local?.host }
       }
       return result
     }
     screen.allowed = { [weak self] device in
-      guard let self, self.running, !self.paused, self.controls.permission, !self.controls.locked
+      guard let self, self.running, self.controls.permission, !self.controls.locked
       else { return false }
       return self.session.phones.contains {
         $0.id == device && $0.canViewScreen
@@ -418,8 +460,7 @@ final class AppModel: ObservableObject {
       self.session.refreshRequest()
       if self.ticks % 3 == 0 {
         self.network()
-        self.startAway()
-        if self.running && self.voiceWanted && !self.localVoiceReady && !self.voiceStarting
+        if self.lanRunning && self.voiceWanted && !self.localVoiceReady && !self.voiceStarting
           && Date() >= self.retryVoice {
           self.enableVoice()
         }
@@ -436,9 +477,12 @@ final class AppModel: ObservableObject {
   func stop() {
     timer?.invalidate()
     if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+    away.onAvailabilityChange = {}
+    session.available = false
     away.stop()
     screen.stop()
-    closeVoice()
+    closeLANVoice()
+    closeBridge()
     server?.stop()
     controls.endAwake()
   }
@@ -454,7 +498,7 @@ final class AppModel: ObservableObject {
   }
   func newInvite() {
     picture = true
-    if running && !paused && opened { session.begin() }
+    if running && opened { session.begin() }
   }
   func devices() {
     picture = false
@@ -505,25 +549,51 @@ final class AppModel: ObservableObject {
     copied = true
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.7) { [weak self] in self?.copied = false }
   }
-  func network(force: Bool = false) {
-    let lan = paused ? nil : LAN.current()
-    if !force, local == lan, (paused || issue != nil && lan == nil || running || Date() < retryLAN) {
+  // Away terminates on loopback. A Wi-Fi rebind must never take down its
+  // helper, rotate a live invitation or reset the shared phone session.
+  private func updateAvailability() {
+    if awayInstallURL != away.address { awayInstallURL = away.address }
+    let wasAvailable = session.available
+    session.available = running
+    if !running {
+      screen.stop()
+      closeBridge()
+      if wasAvailable {
+        controls.playback.reset()
+        session.resetConnection()
+      }
+    } else {
+      if #available(macOS 15.0, *), awayInstallURL != nil, voiceBridge == nil, privateVoiceWanted {
+        // Tailscale provides its own HTTPS. Reuse existing Voice consent
+        // without waiting for a LAN address or issuing a certificate.
+        do { try ensureBridge() } catch { voiceStatus = error.localizedDescription }
+      }
+      if opened && session.invite == nil && (setupOpen ? voiceReady : picture) { session.begin() }
+    }
+    refresh()
+  }
+  func network(force: Bool = false, current: LAN? = LAN.current()) {
+    let lan = paused ? nil : current
+    if paused {
+      if !force && !session.available && server == nil { return }
+      away.stop()
+    } else {
+      if force || local != lan { away.networkChanged() }
+      startAway()
+    }
+    if !force, local == lan, (paused || issue != nil && lan == nil || lanRunning || Date() < retryLAN) {
       return
     }
     retryLAN = Date().addingTimeInterval(9)
-    away.stop()
-    screen.stop()
-    closeVoice()
+    closeLANVoice()
     server?.stop()
     server = nil
-    running = false
-    session.available = false
-    controls.playback.reset()
-    session.resetConnection()
+    lanRunning = false
+    updateAvailability()
     issue = nil
     if paused { return }
     guard let lan else {
-      issue = "Join a private Wi-Fi or Ethernet network. AirControl needs a local IPv4 address."
+      issue = "Join a private Wi-Fi network or choose Away to connect over Tailscale."
       return
     }
     do {
@@ -531,12 +601,11 @@ final class AppModel: ObservableObject {
       server = created
       created.start { [weak self, weak created] problem in
         guard let self, let created, self.server === created else { return }
-        self.running = problem == nil
+        self.lanRunning = problem == nil
+        if problem != nil { self.closeLANVoice() }
         self.issue = problem
-        self.session.available = self.running
-        if self.running {
-          self.previousOrigins = self.automatic?.savedOrigins() ?? []
-          self.startAway()
+        self.updateAvailability()
+        if self.lanRunning {
           if self.voiceWanted { self.enableVoice() }
           if self.automatic?.approved == true {
             self.prepareAutomatic()
@@ -545,8 +614,6 @@ final class AppModel: ObservableObject {
             self.automaticCheck = Date().addingTimeInterval(6)
           }
         }
-        if !self.running { self.away.stop() }
-        if self.running && self.picture && self.opened { self.newInvite() } else { self.refresh() }
       }
     } catch { issue = error.localizedDescription }
   }
@@ -567,8 +634,7 @@ final class AppModel: ObservableObject {
       localVoiceReady && automaticHost == nil && opened
         && (setupOpen || (picture && session.invite != nil))
       ? publicCertificate : nil
-    if awayInstallURL != away.address { awayInstallURL = away.address }
-    if let invite = session.invite {
+    if let invite = session.invite, running, !waitingForAwayQR {
       let start: String
       if usingAwayQR, let awayInstallURL {
         start = awayInstallURL + "#install."

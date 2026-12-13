@@ -31,9 +31,9 @@ export class Channel {
     this.haptics = old?.haptics !== false;
     this.trusted = Boolean(this.savedHost && !old.pending);
     this.origin = location.origin;
-    if (secure && this.trusted) {
-      if (!tailnetPage && isAwayHost(old?.away)) this.away = old.away;
-      if ((tailnetPage || isHomeHost(location.hostname)) && isHomeHost(old?.home)) this.home = old.home;
+    if (secure && this.trusted && !tailnetPage) {
+      if (isAwayHost(old?.away)) this.away = old.away;
+      if (isHomeHost(location.hostname) && isHomeHost(old?.home)) this.home = old.home;
     }
     this.persistent = true;
     this.nearby = [];
@@ -84,10 +84,10 @@ export class Channel {
   }
   // Only a decrypted reply from the saved Mac may advertise its fallback.
   learnAway(state) {
-    if (!secure || !this.trusted) return;
+    if (!secure || !this.trusted || tailnetPage) return;
     if (!isAwayHost(state.awayHost) && state.awayState !== "off") return;
-    const name = !tailnetPage && isAwayHost(state.awayHost) ? state.awayHost : undefined;
-    const home = (tailnetPage || isHomeHost(location.hostname)) && isHomeHost(state.homeHost)
+    const name = isAwayHost(state.awayHost) ? state.awayHost : undefined;
+    const home = isHomeHost(location.hostname) && isHomeHost(state.homeHost)
       ? state.homeHost : undefined;
     if (name !== this.away || home !== this.home) {
       this.away = name;
@@ -159,7 +159,9 @@ export class Channel {
     return { host, h, origin, started };
   }
   async route(expectedKey) {
-    if (!this.trusted || !this.awayOrigin || (tailnetPage && !this.home))
+    // A private install has one origin on every network. Tailscale routes it
+    // to the Mac's loopback bridge. Never probe a previous DHCP lease here.
+    if (tailnetPage || !this.trusted || !this.awayOrigin)
       return this.hello(expectedKey, location.origin);
     const home = this.home ? "https://" + this.home + ":8429" : location.origin;
     const local = this.hello(expectedKey, home);

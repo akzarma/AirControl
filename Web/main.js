@@ -1032,7 +1032,9 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", pause);
 window.addEventListener("online", () => {
+  if (document.hidden) return;
   if (view === "offline") void connect();
+  else if (view === "remote") void poll();
 });
 window.addEventListener("pageshow", (e) => {
   if (e.persisted && view !== "voiceStart") void connect();

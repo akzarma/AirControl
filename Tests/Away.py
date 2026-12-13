@@ -93,9 +93,55 @@ def check(p, name):
           const files = await (await caches.open(names[0])).keys();
           return files.length === 8 && files.every(f => !/hello|control$|voice$|screen$/.test(f.url));
         }""")
+        # A second Home Screen app was installed directly on the private
+        # origin. Even an old saved Wi-Fi route must never be dialled.
+        private = browser.new_context(
+            has_touch=True, is_mobile=True, viewport={"width": 393, "height": 793},
+            user_agent=page.evaluate("navigator.userAgent"),
+        )
+        private.add_init_script(mock)
+        direct = private.new_page()
+        direct.on("pageerror", lambda e: errors.append(str(e)))
+        stale = []
+        def reject_lan(route):
+            stale.append(route.request.url)
+            route.abort()
+        private.route("https://*.lancert.dev:8429/**", reject_lan)
+        streams = []
+        direct.on("websocket", lambda ws: streams.append(ws))
+        start = away + "?home=1"
+        direct.goto(start)
+        direct.tap("#connect", timeout=8000)
+        expect(direct.locator("#remote")).to_be_visible()
+        wait(direct, "!!navigator.serviceWorker.controller")
+        direct.evaluate("""() => {
+            const key = 'aircontrol.identity.v1';
+            const data = JSON.parse(localStorage.getItem(key));
+            data.home = 'old-demo.lancert.dev';
+            localStorage.setItem(key, JSON.stringify(data));
+        }""")
+        direct.reload()
+        expect(direct.locator("#remote")).to_be_visible()
+        direct.tap("#screenShortcut")
+        wait(direct, "screenImage.width === 960")
+        screen = next(ws for ws in streams if ws.url.endswith("/screen"))
         sockets.clear()
         (root / "no-lan").touch()
-        page.wait_for_timeout(270)
+        page.wait_for_timeout(350)
+        assert not screen.is_closed()
+        (root / "restore-lan").touch()
+        for _ in range(50):
+            if (root / "restored").exists():
+                break
+            page.wait_for_timeout(100)
+        assert (root / "restored").exists() and not screen.is_closed()
+        direct.tap("#screenExit")
+        direct.reload()
+        expect(direct.locator("#remote")).to_be_visible()
+        assert direct.url == start and not stale, stale
+        assert all(ws.url.startswith(away.replace("https:", "wss:")) for ws in streams)
+        print(name, "same private app and Screen View survived LAN removal and rebind")
+
         page.reload(timeout=9000)
         expect(page.locator("#remote")).to_be_visible(timeout=10000)
         page.tap("#screenShortcut")
@@ -110,8 +156,20 @@ def check(p, name):
         page.tap('[data-show="away"]')
         expect(page.locator(".awayPanel p")).to_contain_text("Using Tailscale")
         expect(page.locator(".awayPanel a")).to_be_visible()
-        assert not errors, errors
         print(name, "cached relaunch, saved pairing, controls, screen and synthetic voice passed")
+        page.close()
+        # An actual interruption of the Mac listener should expose the
+        # offline UI, then reconnect the same installation without a tap.
+        (root / "pause").touch()
+        expect(direct.locator("#offline")).to_be_visible(timeout=12000)
+        direct.reload(timeout=9000)
+        expect(direct.locator("#offline")).to_be_visible(timeout=10000)
+        (root / "pause").unlink()
+        expect(direct.locator("#remote")).to_be_visible(timeout=15000)
+        assert direct.url == start and not stale, stale
+        assert not errors, errors
+        assert process.poll() is None
+        print(name, "offline cold start and automatic private-only recovery passed")
     finally:
         if browser:
             browser.close()

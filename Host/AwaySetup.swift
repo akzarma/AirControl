@@ -30,8 +30,8 @@ struct AwaySetup: View {
           .foregroundStyle(away.host == nil ? Color.accentColor : .green)
         Text(away.host == nil ? "Away from Home" : "This Mac is ready")
           .font(.title2.bold())
-        if !model.running {
-          Text("Resume AirControl on your home network first.")
+        if model.paused {
+          Text("Resume AirControl first.")
         } else if let link = away.address {
           Text("Use this link on your Home Screen. It stays the same when Wi-Fi changes.")
           if let qr = AppModel.qrCode(link + "?setup=away#mac." + model.session.advertisedKey) {

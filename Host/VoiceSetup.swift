@@ -42,14 +42,14 @@ struct VoiceSetup: View {
               ? "Try Again" : (model.voiceReady ? "Switch to Automatic HTTPS" : "Enable Voice")
           ) {
             model.enableAutomatic()
-          }.buttonStyle(.borderedProminent).disabled(!model.running || model.voiceStarting)
+          }.buttonStyle(.borderedProminent).disabled(!model.lanRunning || model.voiceStarting)
           if !model.voiceReady {
             Button(
               model.voiceStatus.contains("expired")
                 ? "Renew Local Certificate" : "Use a Local Certificate…"
             ) {
               model.enableVoice(renew: model.voiceStatus.contains("expired"))
-            }.disabled(model.voiceStarting || !model.running)
+            }.disabled(model.voiceStarting || !model.lanRunning)
           }
         }
       }
@@ -68,7 +68,13 @@ struct VoiceSetup: View {
         if model.voiceStarting {
           ProgressView("Starting Voice…").controlSize(.small)
         } else {
-          automaticSetup
+          if model.awayInstallURL != nil {
+            Text("Use the private link already on your iPhone.")
+            Button("Enable Voice over Tailscale") { model.enablePrivateVoice() }
+              .buttonStyle(.borderedProminent)
+          } else {
+            automaticSetup
+          }
           if !model.voiceStatus.isEmpty { Text(model.voiceStatus).foregroundStyle(.orange) }
           if model.automatic?.approved == true {
             Button("Disable Voice", role: .destructive) { model.disableVoice() }
@@ -98,7 +104,7 @@ struct VoiceSetup: View {
           VStack(alignment: .leading, spacing: 16) {
             Text(paired ? "Tap the trackpad mic" : "Scan with your iPhone").font(.headline)
             Text("Open Wispr Flow on Mac. Set Push to talk to Fn.")
-            if model.automaticHost != nil {
+            if model.usingAwayQR || model.automaticHost != nil {
               Label("No iPhone profile needed", systemImage: "checkmark.shield")
                 .font(.callout).foregroundStyle(.green)
             } else if !paired {
@@ -108,9 +114,13 @@ struct VoiceSetup: View {
               .foregroundStyle(.secondary)
           }.fixedSize(horizontal: false, vertical: true)
         }
-        if model.automaticHost == nil {
+        if model.lanRunning && model.automaticHost == nil {
           Divider()
-          automaticSetup
+          if model.usingAwayQR {
+            DisclosureGroup("Wi-Fi only setup") { automaticSetup }
+          } else {
+            automaticSetup
+          }
         } else if !model.automaticStatus.isEmpty {
           Text(model.automaticStatus).foregroundStyle(.orange)
         }

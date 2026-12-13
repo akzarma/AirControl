@@ -8,7 +8,10 @@ final class Away: ObservableObject {
   private static let preference = "aircontrol.away"
   @Published private(set) var mode = Mode(
     rawValue: UserDefaults.standard.string(forKey: preference) ?? "") ?? .off
-  @Published private(set) var host: String?
+  @Published private(set) var host: String? {
+    didSet { if host != oldValue { onAvailabilityChange() } }
+  }
+  var onAvailabilityChange: () -> Void = {}
   @Published private(set) var message = ""
   @Published private(set) var login: URL?
   @Published private(set) var failed = false
@@ -17,6 +20,7 @@ final class Away: ObservableObject {
   private var input: FileHandle?
   private var endpoint: LocalServer?
   private var retryAt = Date.distantPast
+  private var waitingForNetwork = false
   private var failures = 0
   private var bindingKey: String { Self.preference + ".node." + mode.rawValue }
   var address: String? { host.map { "https://\($0):8430/" } }
@@ -38,15 +42,23 @@ final class Away: ObservableObject {
     input = nil
     if let previous, previous.isRunning { previous.terminate() }
     retryAt = .distantPast
+    waitingForNetwork = false
     host = nil
     login = nil
     message = ""
     failed = false
   }
 
+  // Bypass only the transient offline backoff on wake or interface change.
+  // Sign-in, account binding and certificate errors keep their own policy.
+  func networkChanged() {
+    if waitingForNetwork { retryAt = .distantPast }
+  }
+
   func startIfNeeded(session: Pairing, web: URL, support: URL) {
     guard mode != .off, endpoint == nil, Date() >= retryAt else { return }
     failed = false
+    waitingForNetwork = false
     message = "Connecting to Tailscale…"
     let token = Invite.token()
     do {
@@ -159,6 +171,9 @@ final class Away: ObservableObject {
     default: message = "Couldn’t start Away. Try again."
     }
     switch code {
+    case "offline":
+      waitingForNetwork = true
+      retryAt = Date().addingTimeInterval(Double(min(15, 5 * failures)))
     case "changed", "owner", "signin", "storage": retryAt = .distantFuture
     case "certificate", "https": retryAt = Date().addingTimeInterval(900)
     default: retryAt = Date().addingTimeInterval(Double(min(60, 5 * failures)))

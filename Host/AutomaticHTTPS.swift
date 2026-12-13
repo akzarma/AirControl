@@ -37,8 +37,9 @@ struct AutomaticHTTPS {
 
   // Installed HTTPS apps can still authenticate over Away after their old
   // DNS address stops reaching the Mac. Never admit an arbitrary Origin.
-  func savedOrigins() -> Set<String> {
-    guard FileManager.default.fileExists(atPath: consent.path),
+  static func savedOrigins(support: URL) -> Set<String> {
+    let root = directory(support)
+    guard FileManager.default.fileExists(atPath: root.appendingPathComponent("ActiveAddress").path),
       let folders = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
     else { return [] }
     var origins = Set<String>()
@@ -67,8 +68,11 @@ struct AutomaticHTTPS {
       }
     }
   }
+  private static func directory(_ support: URL) -> URL {
+    support.appendingPathComponent("AutomaticHTTPS", isDirectory: true)
+  }
   init(support: URL, ip: String) {
-    root = support.appendingPathComponent("AutomaticHTTPS", isDirectory: true)
+    root = Self.directory(support)
     self.ip = ip
   }
   var approved: Bool {
@@ -92,7 +96,10 @@ struct AutomaticHTTPS {
     }
     try Data(ip.utf8).write(to: consent, options: .atomic)
   }
-  func disable() throws {
+  static func disable(support: URL) throws {
+    let root = directory(support)
+    let consent = root.appendingPathComponent("ActiveAddress")
+    let home = root.appendingPathComponent("HomeNetwork")
     if FileManager.default.fileExists(atPath: consent.path) {
       try FileManager.default.removeItem(at: consent)
     }

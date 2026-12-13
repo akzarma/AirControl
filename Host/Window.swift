@@ -168,7 +168,9 @@ struct AirWindow: View {
             : (connecting
               ? (model.usingAwayQR
                 ? "Connect Tailscale on your iPhone. Scan the code and add AirControl to your Home Screen."
-                : "Scan on the same Wi-Fi. If your Mac’s address changes, scan again.")
+                : model.waitingForAwayQR
+                  ? "Waiting for your private address. Your saved Home Screen app will reconnect automatically."
+                  : "Scan on the same Wi-Fi. For one link across networks, choose Away.")
               : model.session.displayName)
       )
       .font(.system(size: 15)).lineSpacing(2)
@@ -182,7 +184,9 @@ struct AirWindow: View {
           .font(.callout).foregroundStyle(.green)
         Text(link).font(.caption.monospaced()).textSelection(.enabled)
           .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-      } else if model.running && connecting && model.voiceReady && model.qr != nil && model.request == nil
+      } else if model.running && connecting && model.waitingForAwayQR && model.request == nil {
+        Button("Check Tailscale") { model.showAway = true }.capsuleButton()
+      } else if model.lanRunning && connecting && model.lanVoiceReady && model.qr != nil && model.request == nil
       {
         if model.automaticHost != nil {
           Label("Voice ready · No iPhone profile needed", systemImage: "checkmark.shield")
@@ -192,7 +196,7 @@ struct AirWindow: View {
         } else {
           VoiceFingerprint(fingerprint: model.fingerprint)
         }
-      } else if model.running && connecting && model.request == nil {
+      } else if model.lanRunning && connecting && model.request == nil {
         VStack(alignment: .leading, spacing: 4) {
           Text("Or enter this address in Safari").font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(.white.opacity(0.65))
@@ -270,7 +274,7 @@ struct AirWindow: View {
       Circle().fill(model.running ? Color.green : Color.orange).frame(width: 8, height: 8)
       Text(
         model.running
-          ? (model.local?.interface == "en0" ? "Local network" : "Connected locally")
+          ? (model.lanRunning ? "Local network" : "Tailscale")
           : (model.paused ? "Paused" : "Offline")
       )
       .fontWeight(.medium)
@@ -295,7 +299,7 @@ struct AirWindow: View {
           Label(model.voiceReady ? "Voice" : "Set Up Voice", systemImage: "mic.fill")
         }.capsuleButton().help("Voice Setup")
       }
-      if model.running {
+      if !model.paused {
         Button { model.showAway = true } label: {
           if model.awake > 0 || model.sharingWith != nil {
             Image(systemName: "globe")
@@ -313,7 +317,7 @@ struct AirWindow: View {
         Button(model.paused ? "Resume AirControl" : "Pause AirControl") {
           model.setPaused(!model.paused)
         }
-        if model.running {
+        if !model.paused {
           Button("Away from Home…") { model.showAway = true }
           if let link = model.awayInstallURL {
             Button("Copy Home Screen Link") {
@@ -321,6 +325,8 @@ struct AirWindow: View {
               NSPasteboard.general.setString(link + "?setup=away", forType: .string)
             }
           }
+        }
+        if model.lanRunning {
           Button("Copy Bonjour Address") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(model.accessURL, forType: .string)
@@ -343,7 +349,7 @@ struct AirWindow: View {
           .frame(width: 194, height: 194).padding(18)
           .background(.white, in: RoundedRectangle(cornerRadius: 22))
           .accessibilityLabel("Scan to connect with AirControl")
-        if model.awayInstallURL != nil {
+        if model.away.mode != .off && model.lanRunning {
           Picker("Connection", selection: $model.preferAwayQR) {
             Text("Tailscale").tag(true)
             Text("Wi-Fi only").tag(false)
@@ -353,6 +359,12 @@ struct AirWindow: View {
             .font(.system(size: 15, weight: .medium))
         }
         Text(model.session.serviceSuffix).font(.callout).foregroundStyle(.secondary)
+      }
+    } else if model.waitingForAwayQR {
+      VStack(spacing: 16) {
+        Image(systemName: "globe").font(.largeTitle)
+        Text("Waiting for Tailscale").font(.headline)
+        Button("Use Wi-Fi only") { model.preferAwayQR = false }.capsuleButton()
       }
     } else {
       Button("Show QR") { model.newInvite() }.controlSize(.large).capsuleButton()

@@ -14,7 +14,7 @@
 
 1. **On your Mac**, open [AirControl.dmg](https://github.com/akzarma/AirControl/releases/latest/download/AirControl.dmg), drag AirControl to Applications and open it. Look for the remote icon in the menu bar.
 2. **Allow controls** using Enable in the Mac window. macOS asks for Accessibility so AirControl can move the pointer, insert text and send media shortcuts. Allow Local Network access if asked.
-3. **On your iPhone**, join the same trusted Wi-Fi. For dictation, [enable Voice first](#voice-with-wispr-flow). Scan the QR with Camera or open the address in Safari and tap your Mac in **Nearby Macs**.
+3. **On your iPhone**, [use Tailscale for one address across networks](#away-from-home) or join the same trusted Wi-Fi. For dictation, [enable Voice first](#voice-with-wispr-flow). Scan the QR with Camera or open the address in Safari and tap your Mac in **Nearby Macs**.
 4. **For one-tap access**, choose Share → Add to Home Screen in Safari. Turn on Open as Web App when offered. Saved devices reconnect automatically. There’s no PIN or inactivity deadline.
 
 > **Use a trusted network.** **Auto-connect nearby devices** is on by default. Anyone on your local network can join, control this Mac and view the unlocked screen once macOS allows recording. Uncheck it in the Mac window to review new nearby requests. This keeps saved devices connected. Remove any you no longer trust.
@@ -52,9 +52,9 @@
 3. [Connect Tailscale on iPhone](https://tailscale.com/docs/install/ios) with that account. Return to AirControl and tap **Check Again**. **Ready anywhere** means the phone received an encrypted reply through Tailscale.
 4. Before leaving, switch off Wi-Fi on the iPhone and try a tap over cellular. Keep the Mac awake and AirControl running. [VPN On Demand](https://tailscale.com/docs/features/client/ios-vpn-on-demand) can connect Tailscale automatically.
 
-**Save one link for both networks.** After Away connects, choose **Add Device → Tailscale** on the Mac. Connect Tailscale on the iPhone, scan once, then choose **Share → Add to Home Screen** in Safari. Leave **Open as Web App** on. You can also use **… → Copy Home Screen Link** on the Mac or **Away from Home → Save a stable Home Screen link** on a connected Wi-Fi remote. Tap the Mac once if asked. The private link keeps the same name when the router changes the Mac’s local address. Keep Tailscale connected for a fresh launch.
+**Save one link for both networks.** After Away connects, choose **Add Device → Tailscale** on the Mac. Connect Tailscale on the iPhone, scan once, then choose **Share → Add to Home Screen** in Safari. Leave **Open as Web App** on. You can also use **… → Copy Home Screen Link** on the Mac or **Away from Home → Save a stable Home Screen link** on a connected Wi-Fi remote. Tap the Mac once if asked. Keep Tailscale connected on the phone. The private app always connects to the Mac’s Tailscale name, even on home Wi-Fi. AirControl forwards requests to a local listener inside the Mac. Changing networks or renewing the Wi-Fi address leaves that listener and your pairing in place. After an interruption the app retries automatically. Keep the same icon.
 
-**An old Wi-Fi icon won’t open?** A Lancert name points to the address it was issued for. Once the router assigns a different address, Safari may fail before AirControl can run. Replace that icon once using the Tailscale link above. Without Tailscale, select **Wi-Fi only** under **Add Device** and scan the current QR. A DHCP reservation on the router can keep a Wi-Fi address fixed.
+**An old Wi-Fi icon won’t open?** Turn on Tailscale and try the icon first. A cached app that already learned its private route can reconnect. A Lancert name points to the address it was issued for. Once the router assigns a different address, Safari may fail before AirControl can run. Replace that icon once using the Tailscale link above. Without Tailscale, select **Wi-Fi only** under **Add Device** and scan the current QR. A DHCP reservation on the router can keep a Wi-Fi address fixed.
 
 **Turn Off Away** closes AirControl’s private listener. Your system VPN stays as you left it. You can remove a built-in Mac node in [Tailscale Machines](https://login.tailscale.com/admin/machines).
 
@@ -79,6 +79,10 @@ Joining never starts capture. Capture starts when the device opens Screen View. 
 Voice is an **experimental** option for macOS 15 or newer. It uses the [Wispr Flow desktop app](https://wisprflow.ai/) already on your Mac. AirControl supplies the virtual mic. There is no separate audio driver, Wispr API key or AirControl cloud service. The regular remote also works without Voice.
 
 <p align="center"><img src="Docs/Voice.png" width="245" alt="Voice typing with the red Stop button during a simulated dictation"> &nbsp; <img src="Docs/Shortcuts.png" width="245" alt="Keyboard with Special keys expanded"></p>
+
+**Already using Tailscale?** Choose **Set Up Voice → Enable Voice over Tailscale** if Voice is off. Use the mic in the existing private app. The private link already provides HTTPS, so you can skip the Wi-Fi certificate and installation steps.
+
+**Wi-Fi only**
 
 1. On the Mac, open Wispr Flow with [Push to talk](https://docs.wisprflow.ai/articles/6409258247-starting-your-first-dictation) set to **Fn**. In AirControl choose **Set Up Voice → Enable Voice**. Existing local Voice users can choose **Voice → Switch to Automatic HTTPS**.
 2. Scan the QR once the Mac shows **Voice ready**. In Safari tap **Share → Add to Home Screen** with **Open as Web App** on.
@@ -167,7 +171,7 @@ VOICE_WEBKIT=1 bash Tests/voice.sh
 bash Tests/voice.sh
 ```
 
-Run the Tailscale unit tests with `(cd Tools/Away && go test ./...)`. The optional `bash Tests/away.sh` integration check requires an active personal Tailscale login, HTTPS and an unused tailnet port 8430. It uses a real Tailscale connection with a synthetic desktop and a memory microphone. Turn off Away in AirControl before that check.
+Run the Tailscale unit tests with `(cd Tools/Away && CGO_ENABLED=0 go test ./...)`. The optional `bash Tests/away.sh` integration check requires an active personal Tailscale login, HTTPS and an unused tailnet port 8430. It uses a real Tailscale connection with a synthetic desktop and a memory microphone. It checks private startup without a LAN, live Screen View through a LAN rebind, a cached launch while offline and automatic reconnection. Turn off Away in AirControl before that check.
 
 The connection check covers automatic and reviewed connections, three host restarts, Voice setup errors, the secure Home Screen handoff, explicit removal and an interrupted approval. The interruption check simulates a silent stream, loss of input, connection errors and backgrounding without creating a virtual device. The two audio tests create a disposable virtual input, use a generated tone in WebKit and Chromium, and measure 20 arrivals in a second Mac process. They use a simulated Fn adapter and leave the physical microphone, system trust and your Flow account alone. A successful result covers the audio path on one Mac. Use **Test Wispr Flow** for actual dictation and a paired iPhone to measure your Wi-Fi experience.
 

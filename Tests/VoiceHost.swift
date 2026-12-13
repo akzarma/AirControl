@@ -49,17 +49,26 @@ private final class FakePush: DictationProvider {
       print("Mac alert")
       fflush(stdout)
     }
-    let session = try Pairing(folder: folder.appendingPathComponent("Fixture"))
+    let support = folder.appendingPathComponent("Fixture")
+    #if AIRCONTROL_AWAY_TEST
+      let model = try AppModel(support: support, web: folder.appendingPathComponent("Site"))
+      let session = model.session
+      session.perform = { _ in nil }
+      model.paused = false
+      var startedLAN = false, droppedLAN = false, restoredLAN = false, paused = false
+    #else
+      let session = try Pairing(folder: support)
+    #endif
     let identity = try VoiceIdentity(host: "aircontrol-test.local", folder: folder)
     try identity.certificate.write(to: folder.appendingPathComponent("fixture.cer"))
     let loop = LAN(
       ip: "127.0.0.1", mask: 0xff00_0000, interface: "lo0", host: "aircontrol-test.local")
     #if AIRCONTROL_AWAY_TEST
       let testPort: UInt16 = 18439
-      let away = Away()
+      let away = model.away
       away.origins = { ["https://127.0.0.1:18439"] }
       away.select(.system)
-      away.startIfNeeded(session: session, web: folder.appendingPathComponent("Site"), support: folder)
+      model.network(current: nil)  // A private-only launch must be enough.
       session.openAway = {
         try! Data().write(to: folder.appendingPathComponent("open-request"))
       }
@@ -80,6 +89,7 @@ private final class FakePush: DictationProvider {
         if !FileManager.default.fileExists(atPath: folder.appendingPathComponent("hide").path) {
           result["awayHost"] = away.host
           result["awayState"] = "ready"
+          result["homeHost"] = droppedLAN ? "new-demo.lancert.dev" : "old-demo.lancert.dev"
         } else {
           result["awayState"] = "off"
         }
@@ -109,21 +119,48 @@ private final class FakePush: DictationProvider {
       }
       try! json([
         "uid": mic.uid,
-        "key": session.advertisedKey, "ticket": session.invite!.ticket,
+        "key": session.advertisedKey, "ticket": session.invite?.ticket ?? "",
       ]).write(
         to: folder.appendingPathComponent("test.json"), options: .atomic)
     }
     let _ = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
       #if MEMORY_MIC
         #if AIRCONTROL_AWAY_TEST
+          func exists(_ name: String) -> Bool {
+            FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path)
+          }
           if away.failed { print(away.message); exit(1) }
-          if let address = away.address, !FileManager.default.fileExists(atPath: folder.appendingPathComponent("address").path) {
+          if !startedLAN, away.address != nil {
+            precondition(model.running && session.available && !model.lanRunning && model.usingAwayQR)
+            startedLAN = true
+            model.network(current: loop)
+          }
+          if let address = away.address, model.lanRunning, !exists("address") {
             try! Data(address.utf8).write(to: folder.appendingPathComponent("address"), options: .atomic)
           }
-          if FileManager.default.fileExists(atPath: folder.appendingPathComponent("no-lan").path) {
+          if exists("no-lan"), !droppedLAN {
+            let address = away.address
+            droppedLAN = true
             server.stop()
+            model.network(current: nil)
+            precondition(model.running && session.available && !model.lanRunning && address == away.address)
           }
-          if FileManager.default.fileExists(atPath: folder.appendingPathComponent("done").path) {
+          if exists("restore-lan"), !restoredLAN {
+            restoredLAN = true
+            model.network(force: true, current: loop)
+            precondition(model.running && session.available && away.address != nil)
+          }
+          if restoredLAN && model.lanRunning && !exists("restored") {
+            try! Data().write(to: folder.appendingPathComponent("restored"))
+          }
+          if paused != exists("pause") {
+            paused.toggle()
+            model.paused = paused
+            model.network(force: true, current: nil)
+            if paused { precondition(!session.available && away.address == nil) }
+          }
+          if exists("done") {
+            model.stop()
             away.select(.off)
           }
         #endif

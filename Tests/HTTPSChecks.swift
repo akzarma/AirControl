@@ -38,9 +38,18 @@ import Foundation
     precondition(!moved.canRecover(network, fingerprint: nil))
     precondition(!moved.canRecover(network, fingerprint: other))
     precondition(!elsewhere.canRecover(different, fingerprint: first))
+    let certs = home.config.appendingPathComponent("certs")
+    try FileManager.default.createDirectory(at: certs, withIntermediateDirectories: true)
+    for name in ["previous-demo.lancert.dev", "not-ours.example.org"] {
+      try FileManager.default.createDirectory(
+        at: certs.appendingPathComponent(name), withIntermediateDirectories: true)
+    }
     try moved.enable(fingerprint: first)
     precondition(moved.approved && home.changedAddress)
-    try moved.disable()
+    // A private-only cold start has no current LAN from which to read consent.
+    precondition(AutomaticHTTPS.savedOrigins(support: root) == ["https://previous-demo.lancert.dev:8429"])
+    try AutomaticHTTPS.disable(support: root)
+    precondition(AutomaticHTTPS.savedOrigins(support: root).isEmpty)
     precondition(!moved.canRecover(network, fingerprint: first))
     try home.enable()
     precondition(!moved.canRecover(network, fingerprint: first))
@@ -57,7 +66,7 @@ import Foundation
         + (renew ? ["renew", ""] : ["--accept-terms", home.ip, ""])
       precondition(argv == args)
     }
-    try home.disable()
+    try AutomaticHTTPS.disable(support: root)
     precondition(!home.approved && !moved.changedAddress)
     precondition(LocalServer.validAwayHost("studio.tail123.ts.net"))
     for name in ["foo.ts.net", "a.b.ts.net.attacker", "a.b.ts.net:8430", "a.-b.ts.net", "a.b.ts.net\n"] {
