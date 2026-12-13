@@ -166,14 +166,23 @@ struct AirWindow: View {
           : model.request != nil
             ? "Only allow a request you started. Check that the address matches your phone."
             : (connecting
-              ? "Scan once on the same Wi-Fi. Your iPhone will reconnect automatically."
+              ? (model.usingAwayQR
+                ? "Connect Tailscale on your iPhone. Scan the code and add AirControl to your Home Screen."
+                : "Scan on the same Wi-Fi. If your Mac’s address changes, scan again.")
               : model.session.displayName)
       )
       .font(.system(size: 15)).lineSpacing(2)
       .foregroundStyle(.white.opacity(0.74)).fixedSize(horizontal: false, vertical: true)
       .padding(.top, 8).frame(maxWidth: 300, alignment: .leading)
       Spacer()
-      if model.running && connecting && model.voiceReady && model.qr != nil && model.request == nil
+      if model.running && connecting && model.usingAwayQR && model.request == nil,
+        let link = model.awayInstallURL
+      {
+        Label("Same link even if Wi-Fi changes", systemImage: "checkmark.shield")
+          .font(.callout).foregroundStyle(.green)
+        Text(link).font(.caption.monospaced()).textSelection(.enabled)
+          .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      } else if model.running && connecting && model.voiceReady && model.qr != nil && model.request == nil
       {
         if model.automaticHost != nil {
           Label("Voice ready · No iPhone profile needed", systemImage: "checkmark.shield")
@@ -306,6 +315,12 @@ struct AirWindow: View {
         }
         if model.running {
           Button("Away from Home…") { model.showAway = true }
+          if let link = model.awayInstallURL {
+            Button("Copy Home Screen Link") {
+              NSPasteboard.general.clearContents()
+              NSPasteboard.general.setString(link + "?setup=away", forType: .string)
+            }
+          }
           Button("Copy Bonjour Address") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(model.accessURL, forType: .string)
@@ -328,8 +343,15 @@ struct AirWindow: View {
           .frame(width: 194, height: 194).padding(18)
           .background(.white, in: RoundedRectangle(cornerRadius: 22))
           .accessibilityLabel("Scan to connect with AirControl")
-        Label("Scan with Camera", systemImage: "qrcode.viewfinder")
-          .font(.system(size: 15, weight: .medium))
+        if model.awayInstallURL != nil {
+          Picker("Connection", selection: $model.preferAwayQR) {
+            Text("Tailscale").tag(true)
+            Text("Wi-Fi only").tag(false)
+          }.labelsHidden().pickerStyle(.segmented).frame(width: 230)
+        } else {
+          Label("Scan with Camera", systemImage: "qrcode.viewfinder")
+            .font(.system(size: 15, weight: .medium))
+        }
         Text(model.session.serviceSuffix).font(.callout).foregroundStyle(.secondary)
       }
     } else {

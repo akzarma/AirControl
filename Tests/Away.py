@@ -81,6 +81,10 @@ def check(p, name):
         (root / "hide").unlink()
         expect(page.locator(".awayPanel h1")).to_have_text("Ready anywhere", timeout=12000)
         print(name, "paired Mac setup, Wi-Fi priority, encrypted cross-origin test passed")
+        # The permanent install link must remain available after the service
+        # worker takes control, even following an offline restart.
+        expect(page.locator(".awayPanel a")).to_be_visible()
+        assert page.locator(".awayPanel a").get_attribute("href").startswith(away + "?setup=away#mac.")
         page.screenshot(path=root / "away.png")
         page.tap("#close")
         wait(page, "!!navigator.serviceWorker.controller")
@@ -105,6 +109,7 @@ def check(p, name):
         page.tap("#menu")
         page.tap('[data-show="away"]')
         expect(page.locator(".awayPanel p")).to_contain_text("Using Tailscale")
+        expect(page.locator(".awayPanel a")).to_be_visible()
         assert not errors, errors
         print(name, "cached relaunch, saved pairing, controls, screen and synthetic voice passed")
     finally:

@@ -52,9 +52,9 @@
 3. [Connect Tailscale on iPhone](https://tailscale.com/docs/install/ios) with that account. Return to AirControl and tap **Check Again**. **Ready anywhere** means the phone received an encrypted reply through Tailscale.
 4. Before leaving, switch off Wi-Fi on the iPhone and try a tap over cellular. Keep the Mac awake and AirControl running. [VPN On Demand](https://tailscale.com/docs/features/client/ios-vpn-on-demand) can connect Tailscale automatically.
 
-**One icon for both networks.** Open your updated secure Home Screen remote once at home to save the route. For a stable launch address, scan the **Away** QR and save that private HTTPS address in Safari. A new address has its own device key, so tap your Mac once if asked. When the saved home address works, AirControl prefers it.
+**Save one link for both networks.** After Away connects, choose **Add Device → Tailscale** on the Mac. Connect Tailscale on the iPhone, scan once, then choose **Share → Add to Home Screen** in Safari. Leave **Open as Web App** on. You can also use **… → Copy Home Screen Link** on the Mac or **Away from Home → Save a stable Home Screen link** on a connected Wi-Fi remote. Tap the Mac once if asked. The private link keeps the same name when the router changes the Mac’s local address. Keep Tailscale connected for a fresh launch.
 
-**If Wi-Fi changes.** AirControl retries automatically. A pre-0.9 icon pointing at a retired IP can fail before any code loads. Use the **Away** QR or current **Add Device** QR once to replace it. A browser that clears the cached app will need a reachable address again.
+**An old Wi-Fi icon won’t open?** A Lancert name points to the address it was issued for. Once the router assigns a different address, Safari may fail before AirControl can run. Replace that icon once using the Tailscale link above. Without Tailscale, select **Wi-Fi only** under **Add Device** and scan the current QR. A DHCP reservation on the router can keep a Wi-Fi address fixed.
 
 **Turn Off Away** closes AirControl’s private listener. Your system VPN stays as you left it. You can remove a built-in Mac node in [Tailscale Machines](https://login.tailscale.com/admin/machines).
 

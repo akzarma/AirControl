@@ -33,14 +33,14 @@ struct AwaySetup: View {
         if !model.running {
           Text("Resume AirControl on your home network first.")
         } else if let link = away.address {
-          Text("On your iPhone, open AirControl → Away from Home to check the connection.")
+          Text("Use this link on your Home Screen. It stays the same when Wi-Fi changes.")
           if let qr = AppModel.qrCode(link + "?setup=away#mac." + model.session.advertisedKey) {
             Image(nsImage: qr).interpolation(.none).resizable().frame(width: 134, height: 134)
               .padding(10).background(.white, in: RoundedRectangle(cornerRadius: 16))
               .accessibilityLabel("Scan for the private remote")
           }
-          Button(copied ? "Copied" : "Copy Private Link") { copy(link) }.capsuleButton()
-          Text("Or scan with Tailscale connected on your iPhone. Keep this Mac awake.")
+          Button(copied ? "Copied" : "Copy Home Screen Link") { copy(link + "?setup=away") }.capsuleButton()
+          Text("Connect Tailscale on your iPhone before scanning. Keep this Mac awake.")
             .font(.callout).foregroundStyle(.secondary)
         } else if away.mode == .off {
           Text("Reach this Mac over cellular or another Wi-Fi network. Only your own Tailscale devices can connect.")

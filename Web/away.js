@@ -62,8 +62,9 @@ export function awayPanel(box, model, channel) {
       const ms = await channel.checkAway();
       panel.classList.add("ready");
       show("Ready anywhere", (channel.usingAway ? "Using Tailscale" : "Wi-Fi first, Tailscale when away") + " · " + ms + " ms", "Check Again", check);
-      if (!tailnetPage && (!channel.persistent || !navigator.serviceWorker?.controller))
-        link("Save a private Home Screen link", direct);
+      // iOS can evict a cache. The original Lancert URL cannot bootstrap
+      // a fresh launch after the Mac gets a different Wi-Fi address.
+      if (!tailnetPage) link("Save a stable Home Screen link", direct);
     } catch {
       show("Connect Tailscale", "On iPhone, turn on Tailscale with the same account as your Mac.", "Check Again", check);
       link("Get Tailscale for iPhone", "https://apps.apple.com/app/tailscale/id1470499037");

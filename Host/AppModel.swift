@@ -9,6 +9,13 @@ final class AppModel: ObservableObject {
   let session: Pairing
   let away = Away()
   @Published var showAway = false
+  // Keep the QR and its label in sync as Away starts or stops. A stable
+  // Tailscale origin survives a new DHCP lease, even without a cached shell.
+  @Published private(set) var awayInstallURL: String?
+  @Published var preferAwayQR = true {
+    didSet { if oldValue != preferAwayQR { refresh() } }
+  }
+  var usingAwayQR: Bool { preferAwayQR && awayInstallURL != nil && !setupOpen }
   var openWindow: () -> Void = {}
   func chooseAway(_ mode: Away.Mode) {
     away.select(mode)
@@ -560,11 +567,16 @@ final class AppModel: ObservableObject {
       localVoiceReady && automaticHost == nil && opened
         && (setupOpen || (picture && session.invite != nil))
       ? publicCertificate : nil
+    if awayInstallURL != away.address { awayInstallURL = away.address }
     if let invite = session.invite {
-      let start =
-        automaticHost != nil
-        ? voiceURL + "/#install."
-        : accessURL + (localVoiceReady ? "/#voice." : "/#v1.")
+      let start: String
+      if usingAwayQR, let awayInstallURL {
+        start = awayInstallURL + "#install."
+      } else if automaticHost != nil {
+        start = voiceURL + "/#install."
+      } else {
+        start = accessURL + (localVoiceReady ? "/#voice." : "/#v1.")
+      }
       let link = start + session.advertisedKey + "." + invite.ticket
       if link != imageTicket {
         imageTicket = link
