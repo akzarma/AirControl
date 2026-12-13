@@ -126,9 +126,10 @@ const link = new PointerLink((reason) => {
     void send("state");
     return;
   }
+  const fallback = channel.failedWiFi();
   setTimeout(() => {
     if (view === "remote" && !document.hidden && !connecting && !link.socket) void connect();
-  }, 1350);
+  }, fallback ? 0 : 1350);
 }, tour.used);
 function canViewScreen() {
   return view === "remote" && !model.locked && model.permission && model.pointer && model.screenView;
@@ -301,6 +302,19 @@ function offerSetupOnce() {
   } catch {}
   return true;
 }
+function preferWiFi(state) {
+  if (!homeApp || !tailnetPage) return;
+  const current = channel, generation = epoch;
+  const idle = () =>
+    current === channel && generation === epoch && model.homeHost === state.homeHost &&
+    view === "remote" && !document.hidden && !viewer.active() && !dialog.open &&
+    !heldKey && !link.pending.length && !document.querySelector(":active");
+  void current.preferWiFi(state, idle).then((changed) => {
+    if (!changed || generation !== epoch || current !== channel) return;
+    link.close();
+    if (model.pointer && model.permission && !model.locked) link.open(current);
+  });
+}
 function paint(s, seq) {
   if (seq < latest) return;
   latest = seq;
@@ -347,6 +361,7 @@ function paint(s, seq) {
   $("awakeLabel").textContent = s.awake > 0 ? Math.ceil(s.awake / 60) + " min left" : "Stay awake";
   const fresh = view !== "remote";
   page("remote");
+  preferWiFi(s);
   if (s.locked && (!previous.locked || fresh)) show("locked");
   else if (!s.locked && sheet === "locked" && dialog.open) dialog.close();
   else if (!s.permission && !s.locked && fresh && offerSetupOnce()) show("permission");
@@ -387,11 +402,11 @@ async function connect(ticket, expectedKey, action) {
   try {
     link.close();
     resetPad();
-    await channel.open(expectedKey);
+    const verified = await channel.open(expectedKey, homeApp && !ticket && !action);
     if (generation !== epoch) return;
     warmAssets(channel.ui);
     if (channel.savedHost && action !== "joinStatus") {
-      let s = await channel.call("state");
+      let s = verified || await channel.call("state");
       if (generation !== epoch) return;
       // A wake or Mac restart can race the previous connection. Never
       // discard this device's key or replay its last control on a retry.
@@ -507,6 +522,7 @@ async function send(op, extra = {}) {
       notice("Please slow down.");
       return;
     }
+    channel.failedWiFi();
     lost(e);
     if (!document.hidden) void connect(); // Refresh state only. Never replay a control.
   }
@@ -1032,6 +1048,7 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", pause);
 window.addEventListener("online", () => {
+  channel.retryWiFiAt = 0;
   if (document.hidden) return;
   if (view === "offline") void connect();
   else if (view === "remote") void poll();
@@ -1059,7 +1076,7 @@ async function installVoice(invite) {
     '<button class="tip" disabled>Continue in Safari</button></div>';
   if (tailnetPage) {
     box.querySelector("h1").textContent = "AirControl anywhere";
-    box.querySelectorAll("p")[1].textContent = "Keep Tailscale connected on iPhone.";
+    box.querySelectorAll("p")[1].textContent = "AirControl prefers Wi-Fi. Keep Tailscale on for automatic backup.";
   }
   box.querySelector("img").src = document.querySelector('link[rel="apple-touch-icon"]').href;
   const use = box.querySelector("button");

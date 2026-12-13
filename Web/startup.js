@@ -92,7 +92,7 @@ export function updateButton(button, channel) {
         status.textContent = "Up to date";
         return;
       }
-      if (channel.origin !== location.origin) {
+      if (channel.origin !== location.origin && channel.awayOrigin !== location.origin) {
         status.textContent = "Update on home Wi-Fi";
         return;
       }

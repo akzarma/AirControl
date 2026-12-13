@@ -78,6 +78,12 @@ private final class FakePush: DictationProvider {
     let server = try LocalServer(
       lan: loop, port: testPort, web: folder.appendingPathComponent("Site"), engine: session,
       identity: identity.identity)
+    #if AIRCONTROL_AWAY_TEST
+      server.roamingOrigins = {
+        guard let address = away.address else { return [] }
+        return [String(address.dropLast())]
+      }
+    #endif
     session.computerName = "Living Room Mac"
     session.state = {
       var result: Fields = [
@@ -89,7 +95,9 @@ private final class FakePush: DictationProvider {
         if !FileManager.default.fileExists(atPath: folder.appendingPathComponent("hide").path) {
           result["awayHost"] = away.host
           result["awayState"] = "ready"
-          result["homeHost"] = droppedLAN ? "new-demo.lancert.dev" : "old-demo.lancert.dev"
+          if !droppedLAN, FileManager.default.fileExists(atPath: folder.appendingPathComponent("advertise").path) {
+            result["homeHost"] = "wifi-demo.lancert.dev"
+          }
         } else {
           result["awayState"] = "off"
         }

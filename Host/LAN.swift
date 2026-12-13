@@ -442,7 +442,12 @@ final class LocalServer {
     let socket = secure ? "wss" : "ws"
     let probe = secure ? "" : " https://\(lan.host):8428/voice-ready"
     let connections = addresses.map { "\(socket)://\($0)" }.joined(separator: " ")
-    let routes = secure ? ["*.ts.net:8430", "*.lancert.dev:8429"].map {
+    #if AIRCONTROL_AWAY_TEST
+      let destinations = ["*.ts.net:8430", "*.lancert.dev:8429", "127.0.0.1:18439"]
+    #else
+      let destinations = ["*.ts.net:8430", "*.lancert.dev:8429"]
+    #endif
+    let routes = secure ? destinations.map {
       " https://\($0)/hello https://\($0)/control wss://\($0)/pointer wss://\($0)/screen wss://\($0)/voice"
     }.joined() : ""
     let microphone = secure ? "(self)" : "()"

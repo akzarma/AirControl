@@ -31,6 +31,10 @@ export class Channel {
     this.haptics = old?.haptics !== false;
     this.trusted = Boolean(this.savedHost && !old.pending);
     this.origin = location.origin;
+    // Older private installs saved untested LAN hints in "home". Only use
+    // a Wi-Fi route that passed both encrypted checks on this installation.
+    this.retryWiFiAt = 0;
+    if (tailnetPage && this.trusted && isHomeHost(old?.wifi)) this.wifi = old.wifi;
     if (secure && this.trusted && !tailnetPage) {
       if (isAwayHost(old?.away)) this.away = old.away;
       if (isHomeHost(location.hostname) && isHomeHost(old?.home)) this.home = old.home;
@@ -59,6 +63,7 @@ export class Channel {
           host: this.savedHost,
           away: this.away,
           home: this.home,
+          wifi: this.wifi,
           name: this.name,
           pending: !this.trusted,
           speed: this.speed,
@@ -79,6 +84,7 @@ export class Channel {
     this.savedHost = undefined;
     this.away = undefined;
     this.home = undefined;
+    this.wifi = undefined;
     this.origin = location.origin;
     this.name = undefined;
   }
@@ -106,13 +112,17 @@ export class Channel {
     return new WebSocket(this.origin.replace(/^http/, "ws") + path);
   }
   async checkAway() {
-    const origin = tailnetPage ? location.origin : this.awayOrigin;
+    return (await this.checkRoute(this.awayOrigin)).elapsed;
+  }
+  async checkRoute(origin, wifi) {
     if (!origin || !this.trusted) throw Error("unavailable");
     // A readable hello is insufficient. Verify an authenticated round trip
     // with this installation's key without touching the working LAN channel.
     const start = performance.now();
     const reply = await this.call("state", {}, origin);
     if (!reply.name || reply.error) throw Error("unavailable");
+    if (wifi && (reply.homeHost !== wifi || reply.awayHost !== location.hostname))
+      throw Error("changed");
     const elapsed = Math.ceil(performance.now() - start);
     if (reply.pointer) {
       await new Promise((resolve, reject) => {
@@ -141,7 +151,41 @@ export class Channel {
         };
       });
     }
-    return elapsed;
+    return { elapsed, reply };
+  }
+  // The app, pairing cookies and updates always live at the private URL.
+  // Only a paired Mac can advertise a direct route for the live controls.
+  async preferWiFi(state, idle) {
+    if (!tailnetPage || !this.trusted || !this.usingAway) return false;
+    const host = state.awayHost === location.hostname && isHomeHost(state.homeHost)
+      ? state.homeHost : undefined;
+    if (this.wifi && this.wifi !== host) {
+      this.wifi = undefined;
+      this.save();
+    }
+    if (!host || this.checkingWiFi || performance.now() < this.retryWiFiAt || !idle())
+      return false;
+    this.checkingWiFi = true;
+    const origin = "https://" + host + ":8429";
+    try {
+      await this.checkRoute(origin, host);
+      if (!idle() || !this.usingAway) return false;
+      this.wifi = host;
+      this.save();
+      this.origin = origin;
+      return true;
+    } catch {
+      // Stay on the working private connection while away from this LAN.
+      this.retryWiFiAt = performance.now() + 15000;
+      return false;
+    } finally {
+      this.checkingWiFi = false;
+    }
+  }
+  failedWiFi() {
+    if (!tailnetPage || this.usingAway) return false;
+    this.retryWiFiAt = performance.now() + 10000;
+    return true;
   }
   async hello(expectedKey, origin = this.origin) {
     const started = performance.now();
@@ -158,12 +202,12 @@ export class Channel {
       throw Error("changed");
     return { host, h, origin, started };
   }
-  async route(expectedKey) {
-    // A private install has one origin on every network. Tailscale routes it
-    // to the Mac's loopback bridge. Never probe a previous DHCP lease here.
-    if (tailnetPage || !this.trusted || !this.awayOrigin)
+  async route(expectedKey, preferLocal) {
+    const wifi = tailnetPage ? this.wifi : this.home;
+    if (!this.trusted || !this.awayOrigin ||
+        (tailnetPage && (!preferLocal || !wifi || performance.now() < this.retryWiFiAt)))
       return this.hello(expectedKey, location.origin);
-    const home = this.home ? "https://" + this.home + ":8429" : location.origin;
+    const home = wifi ? "https://" + wifi + ":8429" : location.origin;
     const local = this.hello(expectedKey, home);
     // Give Wi-Fi a head start, then race a slow or unreachable home address.
     // Only this read-only handshake can be duplicated, never a user action.
@@ -171,7 +215,7 @@ export class Channel {
     try {
       const first = await Promise.race([
         local.catch(() => null),
-        new Promise((resolve) => (timer = setTimeout(resolve, 300))),
+        new Promise((resolve) => (timer = setTimeout(resolve, tailnetPage ? 90 : 300))),
       ]);
       if (first) return first;
       return await Promise.any([local, this.hello(expectedKey, this.awayOrigin)]);
@@ -181,8 +225,19 @@ export class Channel {
       clearTimeout(timer);
     }
   }
-  async open(expectedKey) {
-    const { host, h, origin, started: before } = await this.route(expectedKey);
+  async open(expectedKey, preferLocal = false) {
+    this.establish(await this.route(expectedKey, preferLocal));
+    if (tailnetPage && !this.usingAway) {
+      try {
+        return (await this.checkRoute(this.origin, this.wifi)).reply;
+      } catch {
+        // A reachable hello alone can't prove the LAN accepts this device.
+        this.failedWiFi();
+        this.establish(await this.hello(expectedKey, location.origin));
+      }
+    }
+  }
+  establish({ host, h, origin, started: before }) {
     this.origin = origin;
     this.host = host;
     this.computer = h.name || location.hostname;

@@ -96,10 +96,32 @@ def check(p, name):
         # A second Home Screen app was installed directly on the private
         # origin. Even an old saved Wi-Fi route must never be dialled.
         private = browser.new_context(
-            has_touch=True, is_mobile=True, viewport={"width": 393, "height": 793},
+            ignore_https_errors=name=="webkit", has_touch=True, is_mobile=True, viewport={"width": 393, "height": 793},
             user_agent=page.evaluate("navigator.userAgent"),
         )
         private.add_init_script(mock)
+        # Map the advertised test name to the isolated TLS fixture. Keep the
+        # real CORS, encrypted control, pairing and WebSocket checks in place.
+        private.add_init_script("""
+          const secureLAN = "wifi-demo.lancert.dev:8429/";
+          const localFixture = "127.0.0.1:18439/";
+          const realFetch = window.fetch.bind(window);
+          window.blockLAN = window.helloOnly = sessionStorage.testRoute === "helloOnly";
+          window.fetch = (url, ...args) => {
+            if (typeof url === "string" && sessionStorage.testRoute === "wifiOnly" &&
+                url.startsWith(location.origin + "/"))
+              return Promise.reject(new TypeError("Private path offline"));
+            if (typeof url === "string" && url.includes(secureLAN)) {
+              if (window.blockLAN && (!window.helloOnly || !url.endsWith("/hello")))
+                return Promise.reject(new TypeError("Wi-Fi disconnected"));
+              url = url.replace(secureLAN, localFixture);
+            }
+            return realFetch(url, ...args);
+          };
+          window.WebSocket = class extends WebSocket {
+            constructor(url, ...args) { super(url.replace(secureLAN, localFixture), ...args); }
+          };
+        """)
         direct = private.new_page()
         direct.on("pageerror", lambda e: errors.append(str(e)))
         stale = []
@@ -122,6 +144,47 @@ def check(p, name):
         }""")
         direct.reload()
         expect(direct.locator("#remote")).to_be_visible()
+        assert not stale, stale
+        (root / "advertise").touch()
+        wait(direct, """JSON.parse(localStorage.getItem("aircontrol.identity.v1")).wifi === "wifi-demo.lancert.dev" """)
+        direct.tap("#device")
+        expect(direct.locator("#sheet")).to_contain_text("On this network")
+        direct.tap("#close")
+        # A reachable LAN hello followed by a failed encrypted request
+        # must never strand the installed app or send it to the Mac picker.
+        direct.evaluate("sessionStorage.testRoute = 'helloOnly'")
+        direct.reload()
+        expect(direct.locator("#remote")).to_be_visible()
+        direct.tap("#device")
+        expect(direct.locator("#sheet")).to_contain_text("Connected over Tailscale")
+        direct.tap("#close")
+        # Verify the saved local route with private API requests unavailable.
+        direct.evaluate("sessionStorage.testRoute = 'wifiOnly'")
+        direct.reload()
+        expect(direct.locator("#remote")).to_be_visible()
+        direct.tap("#device")
+        expect(direct.locator("#sheet")).to_contain_text("On this network")
+        direct.tap("#close")
+        assert any(ws.url == "wss://127.0.0.1:18439/pointer" for ws in streams)
+        direct.evaluate("delete sessionStorage.testRoute; window.blockLAN = true")
+        direct.evaluate("dispatchEvent(new Event('online'))")
+        wait(direct, "document.querySelector('#remote').hidden === false && performance.getEntriesByType('resource').filter(e => e.name === location.origin + '/hello').length > 0")
+        direct.tap("#device")
+        expect(direct.locator("#sheet")).to_contain_text("Connected over Tailscale")
+        direct.tap("#close")
+        direct.evaluate("window.blockLAN = false; dispatchEvent(new Event('online'))")
+        wait(direct, "performance.getEntriesByType('resource').filter(e => e.name.endsWith('18439/control')).length >= 3")
+        direct.wait_for_timeout(350)
+        direct.tap("#device")
+        expect(direct.locator("#sheet")).to_contain_text("On this network")
+        direct.tap("#close")
+        print(name, "Wi-Fi preference, failed control after hello, Tailscale fallback and Wi-Fi return passed")
+        # Keep an active screen session on the private route through a LAN rebind.
+        (root / "advertise").unlink()
+        direct.evaluate("window.blockLAN = true; dispatchEvent(new Event('online'))")
+        wait(direct, "performance.getEntriesByType('resource').filter(e => e.name === location.origin + '/hello').length >= 2")
+        expect(direct.locator("#remote")).to_be_visible()
+        streams.clear()
         direct.tap("#screenShortcut")
         wait(direct, "screenImage.width === 960")
         screen = next(ws for ws in streams if ws.url.endswith("/screen"))
@@ -139,7 +202,7 @@ def check(p, name):
         direct.reload()
         expect(direct.locator("#remote")).to_be_visible()
         assert direct.url == start and not stale, stale
-        assert all(ws.url.startswith(away.replace("https:", "wss:")) for ws in streams)
+        assert screen.url.startswith(away.replace("https:", "wss:"))
         print(name, "same private app and Screen View survived LAN removal and rebind")
 
         page.reload(timeout=9000)
