@@ -49,7 +49,37 @@ struct MediaPosition {
 }
 
 enum PlaybackMotion {
-  case inferred, playing, hiddenControls, buffering, stopped
+  case inferred, playing, hiddenControls, buffering, paused, stopped
+}
+
+// A browser window by itself is not evidence of playback. Take skip support
+// only from enabled player controls, independently of the timeline.
+struct MediaButtons {
+  var pause = false
+  var play = false
+  var previous = false
+  var next = false
+
+  mutating func observe(_ label: String, classes: Set<String>, native: Bool) {
+    guard !classes.contains("ytp-button-disabled") else { return }
+    let name = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let youtube = classes.contains("ytp-play-button")
+    if classes.contains("ytp-prev-button") || ["previous track", "previous song", "previous video"].contains(name)
+      || (native && name == "previous") { previous = true }
+    if classes.contains("ytp-next-button") || ["next track", "next song", "next video"].contains(name)
+      || (native && name == "next") { next = true }
+    if (native || youtube) && ["pause", "pause (k)", "pause playback"].contains(name) { pause = true }
+    if (native || youtube) && ["play", "play (k)", "resume", "resume playback"].contains(name) { play = true }
+  }
+
+  func state(motion: PlaybackMotion, moving: Bool, resumable: Bool) -> Fields? {
+    if motion == .stopped { return nil }
+    if motion == .paused || (motion == .inferred && play && !pause && resumable) {
+      return resumable ? ["status": "paused"] : nil
+    }
+    guard moving || (motion == .inferred && pause && !play) else { return nil }
+    return ["status": "playing", "previous": previous, "next": next]
+  }
 }
 
 struct PlayingTrack {
@@ -58,7 +88,7 @@ struct PlayingTrack {
   let id: String
   let rate: Double
   private let observed: Double
-  private static let lifetime = 2.45
+  fileprivate static let lifetime = 2.45
 
   init(
     _ position: MediaPosition, at now: Double, previous: PlayingTrack?,
@@ -94,7 +124,7 @@ struct PlayingTrack {
     }
     self.position = position
     time = now
-    if motion == .stopped || motion == .buffering {
+    if motion == .stopped || motion == .paused || motion == .buffering {
       id = UUID().uuidString
       rate = 0
     } else if motion != .inferred {
@@ -147,10 +177,16 @@ struct PlayingTrack {
 // window of an allowed foreground player, while a paired remote is polling.
 // Discard all AX references when the app changes or the phone leaves.
 final class Playback {
+  static let standalonePlayers: Set<String> = [
+    "com.apple.TV", "com.apple.Music", "com.apple.QuickTimePlayerX", "org.videolan.vlc",
+    "com.colliderli.iina", "io.mpv", "com.spotify.client", "tv.plex.desktop",
+    "com.amazon.PrimeVideo", "com.plexapp.plex",
+  ]
   private struct Slider {
     let window: AXUIElement
     let element: AXUIElement
     let position: MediaPosition
+    let writable: Bool
     let youtube: YouTubePlayer?
     var motion: PlaybackMotion { youtube?.motion ?? .inferred }
     func matches(_ old: Slider) -> Bool {
@@ -164,6 +200,28 @@ final class Playback {
       }
     }
   }
+  // Collect buttons during the existing window search. Inspect their labels
+  // on the playback queue with a separate time budget, after finding the track.
+  private final class ButtonScan {
+    var elements: [AXUIElement] = []
+    var web = false
+    func read(standalonePlayer: Bool) -> MediaButtons {
+      var result = MediaButtons()
+      let end = ProcessInfo.processInfo.systemUptime + 0.055
+      for button in elements.prefix(96) {
+        if ProcessInfo.processInfo.systemUptime >= end { break }
+        guard let role = KeyboardInput.attribute(button, kAXRoleAttribute) as? String,
+          role == kAXButtonRole || role == "AXLink",
+          KeyboardInput.attribute(button, kAXEnabledAttribute) as? Bool != false
+        else { continue }
+        let classes = web ? YouTubePlayer.classes(button) : []
+        let label = KeyboardInput.attribute(button, kAXDescriptionAttribute) as? String
+          ?? KeyboardInput.attribute(button, kAXTitleAttribute) as? String ?? ""
+        result.observe(label, classes: classes, native: standalonePlayer)
+      }
+      return result
+    }
+  }
   private enum Sample {
     case found(Slider)
     case gap, changed
@@ -174,6 +232,9 @@ final class Playback {
   private var pid: pid_t?
   private var slider: Slider?
   private var track: PlayingTrack?
+  private var buttons: Fields?
+  private var observedAt = 0.0
+  var media: Fields? { now - observedAt < PlayingTrack.lifetime ? buttons : nil }
   private var generation = 0
   private var settlingUntil = 0.0
   private var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -184,6 +245,7 @@ final class Playback {
     pid = nil
     slider = nil
     track = nil
+    buttons = nil
     generation += 1
   }
   func state(for app: NSRunningApplication?) -> Fields? {
@@ -196,6 +258,7 @@ final class Playback {
       pid = app.processIdentifier
     }
     requestedUntil = now + 4.5
+    guard slider?.writable == true, media?["status"] as? String == "playing" else { return nil }
     return track?.state(at: now)
   }
   func tick(_ active: @autoclosure () -> NSRunningApplication?) {
@@ -211,7 +274,9 @@ final class Playback {
     let previous = slider
     let chrome = app.bundleIdentifier == "com.google.Chrome"
     queue.async {
-      let result = Self.find(pid, previous: previous, requestWebArea: chrome && app.isActive)
+      let scan = ButtonScan()
+      let result = Self.find(pid, previous: previous, requestWebArea: chrome && app.isActive, scan: scan)
+      let actions = scan.read(standalonePlayer: Self.standalonePlayers.contains(app.bundleIdentifier ?? ""))
       let stamp = ProcessInfo.processInfo.systemUptime
       DispatchQueue.main.async {
         self.querying = false
@@ -222,12 +287,19 @@ final class Playback {
           self.track = PlayingTrack(
             found.position, at: stamp, previous: same ? self.track : nil, motion: found.motion)
           self.slider = found
+          let sameMedia = same && self.media != nil && previous?.position.duration == found.position.duration
+          let resumable = found.position.seconds > 0 && (found.motion == .paused || sameMedia)
+          self.buttons = actions.state(
+            motion: found.motion, moving: self.track?.state(at: stamp) != nil, resumable: resumable)
+          self.observedAt = stamp
         case .gap where self.track?.state(at: stamp) != nil:
           // A single missed poll does not refresh or invalidate an existing clock.
           break
         case .changed, .gap:
           self.slider = nil
           self.track = nil
+          self.buttons = actions.state(motion: .inferred, moving: false, resumable: false)
+          self.observedAt = stamp
         }
       }
     }
@@ -241,7 +313,8 @@ final class Playback {
     // Re-find the slider in the selected tab before acting. A cached AX
     // element alone can outlive a tab switch in the same browser window.
     guard case .found(let current) = Self.find(app.processIdentifier, previous: slider),
-      current.matches(slider), current.motion != .stopped, current.motion != .buffering,
+      current.matches(slider), current.writable, current.motion != .stopped,
+      current.motion != .paused, current.motion != .buffering,
       app.isActive,
       let value = track.destination(seconds, target: target, latest: current.position, now: now)
     else {
@@ -290,7 +363,7 @@ final class Playback {
     let pid = app.processIdentifier
     queue.asyncAfter(deadline: .now() + 0.10) { [weak self] in
       guard app.isActive, case .found(let latest) = Self.find(pid, previous: slider),
-        latest.matches(slider), latest.motion != .stopped,
+        latest.matches(slider), latest.motion != .stopped, latest.motion != .paused,
         latest.position.duration == slider.position.duration
       else { return }
       DispatchQueue.main.async {
@@ -318,10 +391,8 @@ final class Playback {
   }
   private static func read(_ element: AXUIElement, window: AXUIElement) -> Slider? {
     var writable: DarwinBoolean = false
-    guard
-      AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &writable) == .success,
-      writable.boolValue
-    else { return nil }
+    let canSeek = AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &writable)
+      == .success && writable.boolValue
     func get(_ key: String) -> CFTypeRef? { KeyboardInput.attribute(element, key) }
     guard get(kAXRoleAttribute) as? String == kAXSliderRole,
       get(kAXEnabledAttribute) as? Bool != false
@@ -332,7 +403,7 @@ final class Playback {
       let position = YouTubePlayer.position(description)
         ?? YouTubePlayer.position(get(kAXValueAttribute) as? String ?? "")
     {
-      return Slider(window: window, element: element, position: position, youtube: player)
+      return Slider(window: window, element: element, position: position, writable: canSeek, youtube: player)
     }
     guard let value = get(kAXValueAttribute) as? NSNumber,
       let max = get(kAXMaxValueAttribute) as? NSNumber,
@@ -345,11 +416,12 @@ final class Playback {
       let position = MediaPosition.read(
         label: label, description: description, value: value.doubleValue, maximum: max.doubleValue)
     else { return nil }
-    return Slider(window: window, element: element, position: position, youtube: nil)
+    return Slider(window: window, element: element, position: position, writable: canSeek, youtube: nil)
   }
 
-  private static func find(_ pid: pid_t, previous: Slider?, requestWebArea: Bool = false) -> Sample
-  {
+  private static func find(
+    _ pid: pid_t, previous: Slider?, requestWebArea: Bool = false, scan: ButtonScan? = nil
+  ) -> Sample {
     let root = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(root, 0.055)
     guard let window = KeyboardInput.element(root, kAXFocusedWindowAttribute), normal(window) else {
@@ -370,12 +442,14 @@ final class Playback {
       let el = queue[index]
       index += 1
       guard let role = KeyboardInput.attribute(el, kAXRoleAttribute) as? String else { continue }
+      if role == kAXButtonRole || role == "AXLink" { scan?.elements.append(el) }
       if role == kAXSliderRole, let found = read(el, window: window) {
         return .found(found)
       }
       guard containers.contains(role), queue.count < 460 else { continue }
       if role == "AXWebArea" {
         sawWeb = true
+        scan?.web = true
         if let page = previous?.youtube?.page, !CFEqual(page, el) { sameWindow = false }
         let query: [String: Any] = [
           "AXSearchKey": "AXControlSearchKey", "AXResultsLimit": 96, "AXVisibleOnly": false,
@@ -387,6 +461,7 @@ final class Playback {
           == .success,
           let controls = result as? [AXUIElement]
         {
+          scan?.elements = controls
           for item in controls.prefix(96) where ProcessInfo.processInfo.systemUptime < end {
             if KeyboardInput.attribute(item, kAXRoleAttribute) as? String == kAXSliderRole,
               let found = read(item, window: window)

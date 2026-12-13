@@ -70,17 +70,13 @@ final class Controls {
   private var awakeID = IOPMAssertionID(0)
   private var awakeUntil: Date?
   private var busyUntil: Double = 0
-  private let mediaApps: Set<String> = [
+  private let mediaApps = Playback.standalonePlayers.union([
     "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome",
     "org.mozilla.firefox",
     "com.microsoft.edgemac", "company.thebrowser.Browser", "com.brave.Browser",
     "com.vivaldi.Vivaldi",
-    "com.apple.TV", "com.apple.Music", "com.apple.QuickTimePlayerX", "org.videolan.vlc",
-    "com.colliderli.iina",
-    "io.mpv", "com.spotify.client", "tv.plex.desktop", "com.amazon.PrimeVideo",
-    "com.kagi.kagimacOS",
-    "com.openai.atlas", "com.operasoftware.Opera", "com.plexapp.plex", "app.zen-browser.zen",
-  ]
+    "com.kagi.kagimacOS", "com.openai.atlas", "com.operasoftware.Opera", "app.zen-browser.zen",
+  ])
   var awake: Int {
     if let until = awakeUntil { return max(0, Int(ceil(until.timeIntervalSinceNow))) }
     return 0
@@ -105,12 +101,14 @@ final class Controls {
   }
   func state() -> Fields {
     let sound = Sound()
+    let front = self.front
     var result: Fields = [
       "permission": permission, "accessPane": Self.accessPane, "awake": awake, "locked": locked,
       "player": front?.localizedName ?? "",
     ]
     if permission && !locked {
       result["playback"] = playback.state(for: front)
+      result["media"] = playback.media
     } else {
       playback.reset()
     }

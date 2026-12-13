@@ -166,6 +166,9 @@ header .round svg {
   gap: 7px;
   max-width: calc(100% - 110px);
 }
+header:has([data-op="back"][hidden]) #device {
+  max-width: calc(100% - 56px);
+}
 .deviceName {
   display: grid;
   min-width: 0;
@@ -349,8 +352,17 @@ header .round svg {
     margin-top: -10px;
   }
 }
+.context:has(.mainKey:not([hidden])) {
+  gap: clamp(8px, 3vw, 17px);
+}
+@media (orientation: landscape) {
+  .context:has(.mainKey:not([hidden])) {
+    gap: 7px;
+  }
+}
 .transport {
-  width: 93%;
+  justify-content: space-evenly;
+  width: 100%;
   margin: auto;
   height: clamp(62px, 9dvh, 85px);
 }
@@ -369,9 +381,17 @@ header .round svg {
 [data-op="previous"] svg {
   transform: scaleX(-1);
 }
-.mainKey svg {
-  width: 53px;
-  height: 51px;
+.transport .mainKey svg {
+  width: 45px;
+  height: 45px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .transport, .context .mainKey {
+    animation: showPlayback 170ms ease-out;
+  }
+  @keyframes showPlayback {
+    from { opacity: 0; transform: translateY(4px); }
+  }
 }
 .dock {
   gap: 13px;
@@ -396,6 +416,13 @@ header .round svg {
   font-size: 11px;
   letter-spacing: -0.15px;
   white-space: nowrap;
+}
+@media (orientation: portrait) {
+  .tools:has(#switch[hidden]) #timer {
+    flex-direction: row;
+    font-size: 15px;
+    gap: 9px;
+  }
 }
 .tools svg {
   width: 23px;
@@ -735,8 +762,9 @@ dialog::backdrop {
   .controls {
     gap: 6px;
   }
-  .mainKey svg {
-    width: 45px;
+  .transport .mainKey svg {
+    width: 38px;
+    height: 38px;
   }
   .transport {
     height: 54px;
@@ -785,6 +813,10 @@ dialog::backdrop {
     grid-area: control;
     align-content: space-evenly;
   }
+  .controls:has(.transport[hidden]):has(#scrubber[hidden]) {
+    align-content: center;
+    gap: clamp(18px, 7dvh, 36px);
+  }
   .dock {
     grid-area: dock;
     flex-direction: column;
@@ -822,8 +854,9 @@ dialog::backdrop {
   .transport svg {
     width: 33px;
   }
-  .mainKey svg {
-    width: 48px;
+  .transport .mainKey svg {
+    width: 38px;
+    height: 38px;
   }
   #pair {
     display: grid;

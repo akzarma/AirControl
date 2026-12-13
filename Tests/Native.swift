@@ -129,7 +129,25 @@ import Foundation
     ] {
       precondition(YouTubePlayer.position(bad) == nil)
     }
-    for mode in ["paused-mode", "ended-mode", "unstarted-mode", "ad-showing", "ytp-live"] {
+    var buttons = MediaButtons()
+    buttons.observe("Next", classes: [], native: false)
+    buttons.observe("Pause", classes: [], native: false)
+    precondition(!buttons.next && buttons.state(motion: .inferred, moving: false, resumable: false) == nil)
+    buttons.observe("Next track", classes: ["ytp-button-disabled"], native: false)
+    precondition(!buttons.next)
+    buttons.observe("Next", classes: ["ytp-next-button"], native: false)
+    buttons.observe("Pause (k)", classes: ["ytp-play-button"], native: false)
+    precondition(buttons.state(motion: .inferred, moving: false, resumable: false)?["status"] as? String == "playing")
+    let skips = buttons.state(motion: .playing, moving: true, resumable: false)
+    precondition(skips?["next"] as? Bool == true && skips?["previous"] as? Bool == false)
+    precondition(buttons.state(motion: .stopped, moving: true, resumable: true) == nil)
+    precondition(buttons.state(motion: .paused, moving: false, resumable: false) == nil)
+    precondition(buttons.state(motion: .paused, moving: false, resumable: true)?["status"] as? String == "paused")
+    precondition(YouTubePlayer.motion(["paused-mode"]) == .paused)
+    precondition(YouTubePlayer.motion(["paused-mode", "ended-mode"]) == .stopped)
+    precondition(PlayingTrack(advanced, at: 22, previous: moving, motion: .paused).state(at: 22) == nil)
+    print("PASS · Idle tabs, enabled skip controls, unseekable playback, resume and end")
+    for mode in ["ended-mode", "unstarted-mode", "ad-showing", "ytp-live"] {
       precondition(YouTubePlayer.motion(["playing-mode", mode]) == .stopped)
     }
     let buffering = YouTubePlayer.motion(["playing-mode", "buffering-mode"])

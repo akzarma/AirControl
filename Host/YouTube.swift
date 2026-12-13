@@ -10,12 +10,13 @@ struct YouTubePlayer {
   let motion: PlaybackMotion
 
   static func motion(_ classes: Set<String>) -> PlaybackMotion {
-    guard classes.contains("playing-mode"),
-      classes.isDisjoint(with: [
-        "unstarted-mode", "ended-mode", "paused-mode",
+    guard classes.isDisjoint(with: [
+        "unstarted-mode", "ended-mode",
         "ad-showing", "ad-interrupting", "ytp-ad-player-overlay", "ytp-live", "ytp-live-stream",
       ])
     else { return .stopped }
+    if classes.contains("paused-mode") { return .paused }
+    guard classes.contains("playing-mode") else { return .stopped }
     if classes.contains("buffering-mode") { return .buffering }
     return classes.contains("ytp-autohide") ? .hiddenControls : .playing
   }

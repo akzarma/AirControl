@@ -161,6 +161,15 @@
             <rect x="33" y="4.1" width="5" height="27.8" rx="1.8" />
           </g>
         </symbol>
+        <symbol id="i-pause" viewBox="0 0 32 32">
+          <g stroke="none" fill="currentColor">
+            <rect x="6" y="3" width="7.3" height="26" rx="2.4" />
+            <rect x="18.7" y="3" width="7.3" height="26" rx="2.4" />
+          </g>
+        </symbol>
+        <symbol id="i-resume" viewBox="0 0 32 32">
+          <path fill="currentColor" stroke="none" d="M7 5.8c0-2.1 1.6-3 3.4-1.9l16 10.1c1.7 1 1.7 3 0 4l-16 10.1C8.6 29.2 7 28.3 7 26.2Z" />
+        </symbol>
         <symbol id="i-speaker" viewBox="0 0 31 26">
           <path
             d="M2 10.5c0-1.2.6-1.8 1.9-1.8h3.4l5.5-5.1c1-.9 2.1-.5 2.1.9v17c0 1.4-1.1 1.8-2.1.9l-5.5-5H3.9C2.6 17.4 2 16.8 2 15.5z"
@@ -345,12 +354,12 @@
             <input type="range" id="seek" min="0" step="1" aria-label="Playback position" />
             <div aria-hidden="true"><span id="elapsed"></span><span id="remaining"></span></div>
           </div>
-          <div class="transport">
+          <div class="transport" role="group" aria-label="Playback" hidden>
             <button data-op="previous" aria-label="Previous track">
               <svg><use href="#i-track" /></svg>
             </button>
-            <button data-op="play" class="mainKey" aria-label="Play or pause">
-              <svg><use href="#i-play" /></svg>
+            <button data-op="play" class="mainKey round" aria-label="Pause" hidden>
+              <svg><use href="#i-pause" /></svg>
             </button>
             <button data-op="next" aria-label="Next track">
               <svg><use href="#i-track" /></svg>

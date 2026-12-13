@@ -28,8 +28,8 @@
 | Move the pointer | Slide one finger. Adjust tracking speed with the sliders button. |
 | Click, double-click or right-click | Tap once, twice or with two fingers. |
 | Scroll | Slide two fingers vertically or horizontally. |
-| Play or pause | Use the large center control. If a website ignores it, click the video and choose **… → Send Space bar**. |
-| Change tracks or seek | Use Previous and Next. Keep the video in front. Tap the timeline or drag and release to jump. The timeline disappears on pause. |
+| Play or pause | Keep the player in front. Pause appears when AirControl detects playback. A paused track can show a single Resume button beside the quick controls. If a site ignores media keys, click the video and choose **… → Send Space bar**. |
+| Change tracks or seek | Previous and Next appear when the player exposes those controls. Tap or drag the timeline to seek during playback. When media stops, the trackpad expands. |
 | Adjust volume | Swipe **Volume** left or right, or tap for the full slider. Tap the left speaker to mute or unmute. Fixed HDMI outputs need the TV remote. |
 | Adjust brightness | Swipe **Brightness** left or right, or tap for the full slider. The MacBook display takes priority when connected to a TV. Other monitors may need their own controls. |
 | Type or paste | Click a regular text field on the Mac. Open the keyboard next to Screen View, type or paste, check the destination and tap the up arrow to send. Expand **Special keys** for Copy, Paste, Cut, Select All, Undo, Redo and navigation. These act immediately. |

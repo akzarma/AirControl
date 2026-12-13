@@ -174,7 +174,18 @@ const feedback = clickFeedback($("pad"), () => channel.haptics);
 const sound = levels("volume", send, feedback, tour.used);
 const light = levels("brightness", send, feedback, tour.used);
 const resetPad = trackpad($("pad"), link, authorize, () => channel.speed, notice, feedback);
+function canNavigate() {
+  return !!model.player && model.permission && !model.locked;
+}
 function setMode() {
+  const navigation = canNavigate();
+  if (!navigation && arrows) {
+    cancelHold();
+    arrows = false;
+  }
+  $("switch").hidden = !navigation;
+  document.querySelector('[data-op="full"]').hidden = !navigation;
+  document.querySelector('[data-op="back"]').hidden = !navigation;
   $("pad").hidden = arrows;
   const quick = !arrows && canDictate(model);
   $("voiceCorner").hidden = !quick;
@@ -704,7 +715,7 @@ function show(which, direct = false) {
         row("Away from Home", "away", "away"),
         row("Voice typing", "voice", "mic"),
         row("Trackpad settings", "tune", "tune"),
-        button("Send Space bar", { op: "space" }, "play"),
+        ...(canNavigate() ? [button("Send Space bar", { op: "space" }, "play")] : []),
       );
       list(
         ...(!isInstalled() ? [row("Add to Home Screen", "install", "share")] : []),
@@ -745,7 +756,7 @@ function show(which, direct = false) {
         "Slide a finger to move the pointer. Tap once to click or twice to double-click. Scroll with two fingers or tap with both to right-click.",
       );
       p(
-        "Play and pause works like the media key on your Mac. Choose Send Space bar in More controls if a website ignores it.",
+        "Playback controls appear when your Mac detects media. Tap Pause while playing or Resume in the quick controls. If a website ignores media keys, try Send Space bar.",
       );
       p("Use Arrows to navigate a player or browser. Hold to repeat. OK sends Return and Back sends Escape.");
       p(

@@ -178,6 +178,9 @@ def routine(pw, engine):
     visible("#pad")
     hidden(".wheel")
     assert "#" not in page.url
+    hidden(".transport")
+    hidden('[data-op="play"]')
+    hidden("#seek")
     capture("remote")
     expect(page.locator("#serviceLabel")).to_contain_text("Air Control ")
     click("#device")
@@ -342,6 +345,10 @@ def routine(pw, engine):
         )
     click("#close")
     hidden("#volume")
+    playing = config / "playing"
+    playing.touch()
+    visible(".transport")
+    expect(page.locator('[data-op="play"]')).to_have_attribute("aria-label", "Pause")
     for op in [
         "play",
         "previous",
@@ -365,6 +372,9 @@ def routine(pw, engine):
     capture("add")
     click("#noInstall")
     hidden("#sheet")
+    playing.unlink()
+    hidden(".transport")
+    hidden('[data-op="play"]')
     assert page.evaluate(
         "JSON.parse(localStorage.getItem('aircontrol.install.v1')).never"
     )
@@ -474,9 +484,13 @@ def routine(pw, engine):
     hidden("#draft")
     assert runtime.read_text().count("Simulated type") == count + 9
     print("Zoom blocked, Unicode drafts, explicit Send and special keys passed")
-    playing = config / "playing"
+    idle_pad = page.locator("#pad").bounding_box()
+    dock = page.locator("#timer").bounding_box()
     playing.touch()
     visible("#seek")
+    visible(".transport")
+    assert page.locator("#pad").bounding_box()["height"] < idle_pad["height"] - 60
+    assert page.locator("#timer").bounding_box() == dock
     expect(page.locator("#seek")).to_have_attribute("max", "5437")
     capture("playing")
     seeker = page.locator("#seek")
@@ -501,12 +515,41 @@ def routine(pw, engine):
     page.wait_for_timeout(240)
     assert runtime.read_text().count("Simulated seek") == seeks + 3
     page.mouse.down()
-    playing.rename(config / (engine + "-paused"))
+    playing.rename(config / "paused")
     hidden("#seek")
     page.mouse.up()
     page.wait_for_timeout(180)
     assert runtime.read_text().count("Simulated seek") == seeks + 3
+    hidden(".transport")
+    hidden('[data-op="previous"]')
+    hidden('[data-op="next"]')
+    visible('.context [data-op="play"]')
+    expect(page.locator('[data-op="play"]')).to_have_attribute("aria-label", "Resume")
+    assert page.locator("#timer").bounding_box() == dock
+    capture("resume")
     print("Single seek on tap, drag and keyboard, cancelled on pause passed")
+    (config / "paused").rename(config / "stream")
+    expect(page.locator('.context [data-op="play"]')).to_have_attribute("aria-label", "Pause")
+    hidden("#seek")
+    hidden(".transport")
+    (config / "nextTrack").touch()
+    visible('[data-op="next"]')
+    hidden('[data-op="previous"]')
+    hidden("#seek")
+    (config / "nextTrack").unlink()
+    (config / "stream").rename(config / "desktop")
+    hidden(".transport")
+    hidden('[data-op="play"]')
+    hidden('[data-op="full"]')
+    hidden('[data-op="back"]')
+    hidden("#switch")
+    visible("#timer")
+    capture("idle")
+    assert page.locator("#pad").bounding_box() == idle_pad
+    (config / "desktop").unlink()
+    visible("#switch")
+    hidden(".transport")
+    print(engine, "idle, active, paused, non-seekable and partial playback controls passed")
     click("#menu")
     assert (
         page.evaluate("getComputedStyle(document.getElementById('close')).outlineStyle")
@@ -583,11 +626,14 @@ def routine(pw, engine):
     hidden("#fixed")
     expect(page.locator("#hint")).to_have_text("Tap to click")
     print("Permission prompt, relaunch, manual help and live grant passed")
+    playing.touch()
+    visible(".transport")
     count = runtime.read_text().count("Simulated play")
     page.context.set_offline(True)
     click('[data-op="play"]')
     visible("#offline")
     visible("#clearSaved")
+    playing.unlink()
     expect(page.locator("#unavailable")).to_contain_text("Living Room Mac")
     page.context.set_offline(False)
     visible("#remote")

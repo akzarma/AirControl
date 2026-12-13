@@ -4,7 +4,29 @@ export function timeline(send) {
   const $ = (id) => document.getElementById(id);
   const bar = $("scrubber"),
     field = $("seek");
-  let active, held, pending, interval, pointer;
+  const row = document.querySelector(".transport");
+  const quick = document.querySelector(".context");
+  const toggle = row.querySelector('[data-op="play"]');
+  const previous = row.querySelector('[data-op="previous"]');
+  const next = row.querySelector('[data-op="next"]');
+  let active, held, pending, interval, pointer, updatedAt, lastControls;
+  function controls(media) {
+    const playing = media?.status === "playing";
+    const paused = media?.status === "paused";
+    if (lastControls?.status === media?.status && lastControls?.previous === media?.previous &&
+        lastControls?.next === media?.next) return;
+    lastControls = media;
+    previous.hidden = !playing || !media.previous;
+    next.hidden = !playing || !media.next;
+    row.hidden = previous.hidden && next.hidden;
+    toggle.hidden = !playing && !paused;
+    if (toggle.hidden) return;
+    // Reuse one button so a pause never leaves a row of unusable skips.
+    if (row.hidden && toggle.parentNode !== quick) quick.prepend(toggle);
+    if (!row.hidden && toggle.parentNode !== row) row.insertBefore(toggle, next);
+    toggle.setAttribute("aria-label", paused ? "Resume" : "Pause");
+    toggle.querySelector("use").setAttribute("href", paused ? "#i-resume" : "#i-pause");
+  }
   function time(seconds) {
     const n = Math.max(0, Math.floor(seconds)),
       hours = Math.floor(n / 3600);
@@ -23,16 +45,20 @@ export function timeline(send) {
     $("remaining").textContent = "−" + time(active.duration - Math.floor(position));
     field.setAttribute("aria-valuetext", time(position) + " of " + time(active.duration));
   }
-  function clear() {
+  function clearTimeline() {
     active = held = pending = pointer = undefined;
-    clearInterval(interval);
-    interval = undefined;
     bar.hidden = true;
   }
+  function clear() {
+    clearTimeline();
+    controls(null);
+    clearInterval(interval);
+    interval = undefined;
+  }
   function tick() {
-    if (!active) return;
-    const elapsed = (performance.now() - active.at) / 1000;
+    const elapsed = (performance.now() - updatedAt) / 1000;
     if (elapsed > 5 || document.hidden) return clear();
+    if (!active) return;
     if (held || pending) return;
     const position = active.position + elapsed * active.rate;
     if (position >= active.duration) return clear();
@@ -40,26 +66,22 @@ export function timeline(send) {
   }
   function update(state) {
     const item = state.playback;
-    if (
-      !state.permission ||
-      state.locked ||
-      !item?.id ||
-      !Number.isFinite(item.duration) ||
-      !Number.isFinite(item.position) ||
-      !(
-        item.duration > 1 &&
-        item.position >= 0 &&
-        item.position < item.duration &&
-        item.rate > 0 &&
-        item.rate <= 5
-      )
-    )
-      return clear();
-    if (active?.id !== item.id) clear();
-    active = { ...item, at: performance.now() };
+    if (!state.permission || state.locked || document.hidden) return clear();
+    const moving = item?.id && Number.isFinite(item.duration) && Number.isFinite(item.position) &&
+      Number.isFinite(item.rate) && item.duration > 1 && item.position >= 0 &&
+      item.position < item.duration && item.rate > 0 && item.rate <= 5;
+    // An older Mac can still confirm motion through its timeline. A browser
+    // name alone says nothing about whether there is media to control.
+    const media = state.media ?? (moving ? { status: "playing" } : null);
+    if (media?.status !== "playing" && media?.status !== "paused") return clear();
+    controls(media);
+    updatedAt = performance.now();
+    if (!interval) interval = setInterval(tick, 250);
+    if (!moving || media.status !== "playing") return clearTimeline();
+    if (active?.id !== item.id) clearTimeline();
+    active = item;
     field.max = String(Math.floor(item.duration));
     bar.hidden = false;
-    if (!interval) interval = setInterval(tick, 250);
     tick();
   }
   // Mobile WebKit can finish a tap on the range track without a native
@@ -117,5 +139,5 @@ export function timeline(send) {
   field.onchange = () => {
     if (pointer === undefined) void commit();
   };
-  return { update, clear, visible: () => !bar.hidden };
+  return { update, clear, visible: () => !toggle.hidden };
 }

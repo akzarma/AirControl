@@ -39,9 +39,18 @@ import Foundation
         f["volume"] = nil
         f["muted"] = nil
       }
-      if FileManager.default.fileExists(atPath: folder.appendingPathComponent("playing").path) {
-        f["playback"] = ["id": "track-1", "duration": 5437, "position": 2174, "rate": 1] as Fields
+      func has(_ flag: String) -> Bool {
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent(flag).path)
       }
+      if has("playing") {
+        f["playback"] = ["id": "track-1", "duration": 5437, "position": 2174, "rate": 1] as Fields
+        f["media"] = ["status": "playing", "previous": true, "next": true] as Fields
+      } else if has("paused") {
+        f["media"] = ["status": "paused"]
+      } else if has("stream") {
+        f["media"] = ["status": "playing", "next": has("nextTrack")] as Fields
+      }
+      if has("desktop") { f["player"] = "" }
       return f
     }
     engine.keyboardTarget = {
