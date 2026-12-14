@@ -31,7 +31,8 @@ import Foundation
         "accessPane": "Device Control and Data Access",
         "permission": !FileManager.default.fileExists(
           atPath: folder.appendingPathComponent("denied").path),
-        "player": "Safari", "awake": minutes * 60, "locked": false,
+        "player": "Safari", "awake": minutes * 60,
+        "locked": FileManager.default.fileExists(atPath: folder.appendingPathComponent("locked").path),
       ]
       if FileManager.default.fileExists(atPath: folder.appendingPathComponent("fixed").path) {
         f["brightness"] = nil

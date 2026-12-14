@@ -296,6 +296,17 @@
             <svg><use href="#i-menu" /></svg>
           </button>
         </header>
+        <div id="lockPanel" class="entry" hidden>
+          <div class="logo glass" aria-hidden="true">
+            <svg><use href="#i-lock" /></svg>
+          </div>
+          <h1 role="status">Mac locked</h1>
+          <p id="unlockHelp">Select this Mac in Chrome Remote Desktop, unlock it, then return here.</p>
+          <a id="unlockMac" class="primary remoteAccess" href="https://remotedesktop.google.com/access"
+            target="_blank" rel="noopener noreferrer" aria-describedby="unlockHelp">
+            Unlock Mac <svg aria-hidden="true"><use href="#i-out" /></svg>
+          </a>
+        </div>
         <div class="panel">
           <div
             id="pad"
@@ -395,6 +406,9 @@
         <h1 id="unavailable">Mac out of reach</h1>
         <p id="reason">Check that AirControl is open and both devices are on the same Wi-Fi.</p>
         <button class="primary" id="retry">Try Again</button>
+        <a id="offlineAccess" class="tip remoteAccess" target="_blank" rel="noopener noreferrer" hidden>
+          Open Chrome Remote Desktop <svg aria-hidden="true"><use href="#i-out" /></svg>
+        </a>
         <button class="tip" data-show="help">Connection help</button>
         <button class="tip danger" id="clearSaved" data-show="offlineForget" hidden>Forget Saved Mac</button>
       </section>

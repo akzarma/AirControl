@@ -38,7 +38,13 @@ The web remote opens the pointer socket as soon as the device has mouse access a
 
 One finger moves, a tap clicks, and the Mac’s double-click interval groups taps. Two fingers scroll, or tap together for secondary click. A secondary panel holds Return and the arrows. Supported browser and player shortcuts target the foreground app and avoid detected text fields or modal dialogs. macOS media keys control the system player. Core Audio reads the current output device and exposes volume or mute only where supported. A timed IOKit assertion prevents idle display sleep. Lock requires a second tap and a short-lived confirmation from the host.
 
-The phone refreshes state roughly every 2.5 seconds while visible and every 1.15 seconds during playback. The pointer stream runs independently. The first authenticated message must arrive within five seconds. The Mac then measures the 22-second idle timeout from the last accepted message. While the pointer is still, the phone checks in after eight seconds. This keeps the display connected during hands-free dictation. When the phone goes to the background it clears outstanding gestures. A locked Mac must be unlocked in person.
+The phone refreshes state roughly every 2.5 seconds while visible and every 1.15 seconds during playback. The pointer stream runs independently. The first authenticated message must arrive within five seconds. The Mac then measures the 22-second idle timeout from the last accepted message. While the pointer is still, the phone checks in after eight seconds. This keeps the display connected during hands-free dictation. When the phone goes to the background it clears outstanding gestures. AirControl suspends remote input whenever the Mac locks.
+
+## Locked Mac
+
+The signed-in Mac session reports lock state over the existing authenticated channel. Locking hides the remote controls, ends Screen View and closes any open keyboard or voice sheet. **Unlock Mac** is an external link to the [Chrome Remote Desktop device picker](https://remotedesktop.google.com/access). The link opens only on a tap. It sends no Mac identifier, credential, referral URL or callback. Google handles authentication and remote access separately from AirControl's Wi-Fi or Tailscale connection. The auto-connect preference grants no login permission.
+
+An external tab closing or returning to the PWA cannot signal success. On return the PWA checks the Mac again. Only the Mac can confirm the unlocked state. The user must explicitly reopen Screen View or dictation. If a saved Mac is unreachable, its reconnect page offers the same link.
 
 ## Screen View
 

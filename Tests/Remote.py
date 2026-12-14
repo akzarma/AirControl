@@ -439,6 +439,50 @@ def routine(pw, engine):
     click('[data-confirm="lock"]')
     expect(page.locator("#notice")).to_have_text("Lock shortcut sent")
     visible("#pad")
+    hidden("#unlockMac")
+    # Only the authenticated Mac can report the lock state. Intercept the
+    # external page in this test so no Google account or real Mac is used.
+    access = "https://remotedesktop.google.com/access"
+    requests = []
+
+    def desktop_page(route):
+        requests.append((route.request.url, route.request.headers.get("referer")))
+        route.fulfill(status=200, content_type="text/html", body="<p>Remote Access</p>")
+
+    page.context.route("https://remotedesktop.google.com/**", desktop_page)
+    (config / "locked").touch()
+    visible("#unlockMac")
+    hidden("#keyboard")
+    hidden("#screenShortcut")
+    hidden("#pad")
+    hidden('[data-show="lock"]')
+    expect(page.locator("#lockPanel input, #lockPanel textarea")).to_have_count(0)
+    expect(page.locator("#unlockMac")).to_have_attribute("href", access)
+    expect(page.locator("#unlockMac")).to_have_attribute("rel", "noopener noreferrer")
+    assert not requests
+    capture("locked")
+    for w, h in [(844, 390), (320, 568), (393, 800)]:
+        page.set_viewport_size({"width": w, "height": h})
+        expect(page.locator("#unlockMac")).to_be_in_viewport(ratio=1)
+    with page.context.expect_page() as opened:
+        click("#unlockMac")
+    external = opened.value
+    expect(external.get_by_text("Remote Access")).to_be_visible()
+    assert requests == [(access, None)]
+    assert external.evaluate("window.opener === null")
+    external.close()
+    page.bring_to_front()
+    page.reload()
+    visible("#unlockMac")
+    hidden("#pad")
+    (config / "locked").unlink()
+    page.evaluate('dispatchEvent(new Event("focus"))')
+    visible("#pad")
+    hidden("#unlockMac")
+    expect(page.locator("#notice")).to_have_text("Mac unlocked")
+    assert requests == [(access, None)]
+    page.context.unroute("https://remotedesktop.google.com/**", desktop_page)
+    print("Lock, external unlock link, locked relaunch and confirmed return passed")
     assert page.evaluate(
         """!document.dispatchEvent(new Event("gesturestart",{cancelable:true}))"""
     )
@@ -564,8 +608,9 @@ def routine(pw, engine):
         page.evaluate("getComputedStyle(document.getElementById('close')).outlineStyle")
         == "none"
     )
-    expect(page.locator("a")).to_have_count(2)
-    expect(page.locator("a").first).to_have_attribute(
+    expect(page.locator("a:visible")).to_have_count(2)
+    expect(page.locator("#sheet a")).to_have_count(2)
+    expect(page.locator("#sheet a").first).to_have_attribute(
         "href", "https://github.com/akzarma/AirControl"
     )
     capture("more")
@@ -660,6 +705,8 @@ def routine(pw, engine):
     click('[data-op="play"]')
     visible("#offline")
     visible("#clearSaved")
+    visible("#offlineAccess")
+    expect(page.locator("#offlineAccess")).to_have_attribute("href", access)
     playing.unlink()
     expect(page.locator("#unavailable")).to_contain_text("Living Room Mac")
     page.context.set_offline(False)

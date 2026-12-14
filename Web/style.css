@@ -480,6 +480,61 @@ header:has([data-op="back"][hidden]) #device {
   width: 43px;
   height: 43px;
 }
+#remote.macLocked {
+  grid-template: "header" 48px "lock" minmax(0, 1fr) / minmax(0, 1fr);
+  max-width: 500px;
+  row-gap: 0;
+}
+#remote.macLocked > :is(.panel, .controls, .dock) {
+  display: none;
+}
+#lockPanel {
+  grid-area: lock;
+  min-height: 0;
+  width: 100%;
+  max-width: 330px;
+  padding: 8px 4px clamp(8px, 6dvh, 48px);
+}
+#lockPanel .logo {
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+#lockPanel .logo svg {
+  width: 34px;
+  height: 34px;
+}
+.remoteAccess {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  flex-shrink: 0;
+  text-decoration: none;
+  touch-action: manipulation;
+}
+.remoteAccess:active {
+  opacity: 0.75;
+}
+#unlockMac {
+  min-height: 52px;
+  margin-top: 26px;
+}
+#unlockMac svg {
+  width: 17px;
+  height: 17px;
+}
+@media (max-height: 430px) {
+  #lockPanel {
+    padding-bottom: 4px;
+  }
+  #lockPanel .logo {
+    display: none;
+  }
+  #unlockMac {
+    margin-top: 14px;
+  }
+}
 #pairOptions {
   display: flex;
   flex-direction: column;

@@ -182,6 +182,8 @@ function canNavigate() {
   return !!model.player && model.permission && !model.locked;
 }
 function setMode() {
+  $("remote").classList.toggle("macLocked", !!model.locked);
+  $("lockPanel").hidden = !model.locked;
   const navigation = canNavigate();
   if (!navigation && arrows) {
     cancelHold();
@@ -298,6 +300,7 @@ function lost(e) {
   ++epoch;
   connecting = false;
   $("clearSaved").hidden = !channel.trusted;
+  $("offlineAccess").hidden = !channel.trusted || e?.message === "changed";
   $("unavailable").textContent = channel.name ? "Reconnecting to " + splitName(channel.name)[0] : "Mac out of reach";
   $("reason").textContent =
     e?.message === "changed"
@@ -384,8 +387,12 @@ function paint(s, seq) {
     interruptedDraft = undefined;
   if (fresh && interruptedDraft) notice("Your draft is in Keyboard.");
   preferWiFi(s);
-  if (s.locked && (!previous.locked || fresh)) show("locked");
-  else if (!s.locked && sheet === "locked" && dialog.open) dialog.close();
+  if (s.locked && (!previous.locked || fresh)) {
+    interruptVoice();
+    cancelHold();
+    if (dialog.open) dialog.close();
+    $("notice").hidden = true;
+  } else if (previous.locked && s.locked === false) notice("Mac unlocked");
   else if (!s.permission && !s.locked && fresh && offerSetupOnce()) show("permission");
   else if (s.permission && !previous.permission && dialog.open && sheet === "permission") {
     dialog.close();
@@ -493,6 +500,12 @@ function reconnectNow() {
   void connect(undefined, undefined, waiting ? "joinStatus" : undefined);
 }
 $("retry").onclick = reconnectNow;
+// Use Google's own account and device picker. The remote never receives
+// a PIN, login password, session link or callback from Google.
+$("offlineAccess").href = $("unlockMac").href;
+window.addEventListener("focus", () => {
+  if (view === "remote" && model.locked) void poll();
+});
 
 const navOps = ["select", "up", "down", "left", "right", "back", "full", "space"];
 const free = ["mute", "volume", "brightness", "awake", "forget", "state"];
@@ -627,6 +640,10 @@ let stopVoice;
 function show(which, direct = false) {
   const voiceInterrupted = stopVoice?.(dialog.open);
   stopVoice = undefined;
+  if (which === "locked") {
+    if (dialog.open) dialog.close();
+    return;
+  }
   if (which === "install" && isInstalled()) return;
   if (which === "screen") {
     screenIssue = "";
@@ -706,7 +723,6 @@ function show(which, direct = false) {
     install: "Use it like an app",
     permission: "Allow controls",
     guide: "Using the remote",
-    locked: "Mac locked",
   };
   $("sheetTitle").textContent = titles[which];
   if (voiceInterrupted) p("Dictation stopped.");
@@ -745,7 +761,7 @@ function show(which, direct = false) {
       list(
         row("Nearby Macs", "device", "mac"),
         row("Away from Home", "away", "away"),
-        row("Voice typing", "voice", "mic"),
+        ...(!model.locked ? [row("Voice typing", "voice", "mic")] : []),
         row("Trackpad settings", "tune", "tune"),
         ...(canNavigate() ? [button("Send Space bar", { op: "space" }, "play")] : []),
       );
@@ -902,9 +918,10 @@ function show(which, direct = false) {
       );
       break;
     case "lock": {
-      if (!model.permission) return show("permission");
       if (model.locked) return show("locked");
-      p("You’ll need to unlock " + model.name + " in person. This also ends the Stay awake timer.");
+      if (!model.permission) return show("permission");
+      p("Unlock on your Mac or with Chrome Remote Desktop if it’s set up." +
+        (model.awake ? " Locking ends the Stay awake timer." : ""));
       const confirm = primary("Lock Mac", { confirm: "lock" }, true);
       confirm.disabled = true;
       primary("Cancel", { dismiss: "yes" });
@@ -915,10 +932,6 @@ function show(which, direct = false) {
       });
       break;
     }
-    case "locked":
-      p("Unlock your Mac in person to resume using the remote.");
-      primary("Done", { dismiss: "yes" });
-      break;
     case "offlineForget":
       p(
         "Remove this phone’s saved key for " +

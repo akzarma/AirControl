@@ -39,9 +39,18 @@
 | Screen View | Tap the display icon beside **Keyboard** to see your Mac in landscape. Swipe to move the pointer. |
 | Full screen | Toggle the active supported app’s window with Control-Command-F. |
 | Stay awake | Keep the display on for 30 minutes, 1 hour, 2 hours or 3 hours. |
-| Lock | Tap the separate lock button and confirm. Unlock in person on the Mac. |
+| Lock | Tap the lock button and confirm. |
+| Unlock | Tap **Unlock Mac**, choose your Mac in [Chrome Remote Desktop](https://remotedesktop.google.com/access), unlock it there and return to AirControl. |
 
 <p align="center"><img src="Docs/Landscape.png" width="820" alt="Landscape layout with a side rail, trackpad and playback controls"></p>
+
+## Remote unlock
+
+<p align="center"><img src="Docs/Unlock.png" width="240" alt="AirControl showing Unlock Mac with Chrome Remote Desktop"></p>
+
+Set up [Chrome Remote Desktop](https://support.google.com/chrome/answer/1649523?co=GENIE.Platform%3DiOS&hl=en) on the Mac first. If you already use it on iPhone, use the same Google account. Chrome Remote Desktop may ask for its PIN before you see the Mac login screen. AirControl never asks for either credential.
+
+AirControl shows **Unlock Mac** while macOS reports a locked screen. If AirControl loses its connection to a saved Mac, **Open Chrome Remote Desktop** is also available on the reconnect screen. The Mac must be awake and reachable by Chrome Remote Desktop. Return to AirControl to resume control after macOS confirms the unlock.
 
 ## Away from Home
 

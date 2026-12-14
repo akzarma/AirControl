@@ -157,7 +157,7 @@ final class Controls {
     }
   }
   func run(_ msg: Message) -> String? {
-    if locked { return "Unlock your Mac in person to continue." }
+    if locked { return "Mac locked. Use Unlock Mac to continue." }
     if msg.pointer {
       guard permission else {
         return "Check AirControl in Privacy & Security → \(Self.accessPane) on your Mac."
