@@ -17,7 +17,7 @@
 3. **On your iPhone**, join the same trusted Wi-Fi as your Mac. For access over cellular or another network, you can also [set up Away](#away-from-home). For dictation, [enable Voice first](#voice-with-wispr-flow). Scan the QR with Camera or open the address in Safari and tap your Mac in **Nearby Macs**.
 4. **For one-tap access**, choose Share → Add to Home Screen in Safari. Turn on Open as Web App when offered. Saved devices reconnect automatically. There’s no PIN or inactivity deadline.
 
-> **Use a trusted network.** **Auto-connect nearby devices** is on by default. Anyone on your local network can join, control this Mac and view the unlocked screen once macOS allows recording. Uncheck it in the Mac window to review new nearby requests. This keeps saved devices connected. Remove any you no longer trust.
+> **Use a trusted network.** With **Auto-connect nearby devices** on by default, anyone on your local network can join while the Mac is unlocked, control it and view the screen once macOS allows recording. A paired device can also request sign-in later, which requires your Mac password. Turn off auto-connect to review new requests. Remove saved devices you no longer trust.
 
 > **First launch** · The preview is ad hoc signed and has no Apple notarization. macOS may block it. Check the download source and checksum. If you trust the app, follow [Apple’s first-open instructions](https://support.apple.com/en-us/102445) under System Settings → Privacy & Security → Open Anyway. You can also [build from source](#build-from-source).
 
@@ -40,19 +40,24 @@
 | Full screen | Toggle the active supported app’s window with Control-Command-F. |
 | Stay awake | Keep the display on for 30 minutes, 1 hour, 2 hours or 3 hours. |
 | Lock | Tap the lock button and confirm. |
-| Unlock Mac | Sign in through Apple Screen Sharing inside the secure PWA after enabling access for this phone. |
+| Unlock Mac | Enter your Mac password on your phone and press Return to sign in through Apple Screen Sharing. |
 
 <p align="center"><img src="Docs/Landscape.png" width="820" alt="Landscape layout with a side rail, trackpad and playback controls"></p>
 
 ## Unlock Mac
 
-<p align="center"><img src="Docs/Unlock.png" width="240" alt="The AirControl locked view on a phone authorized for Apple Screen Sharing"></p>
+<p align="center">
+  <img src="Docs/Unlock.png" width="215" alt="AirControl showing the Unlock Mac button">
+  <img src="Docs/SignIn.png" width="215" alt="Unlock Mac sheet with a single Mac password field and an Unlock button">
+</p>
 
 1. On the Mac, open **System Settings → General → Sharing → Screen Sharing**. Choose **Only these users**, add just your account and turn on Screen Sharing. Leave public requests and the separate VNC password disabled. [Apple’s setup guide](https://support.apple.com/guide/mac-help/mh11848/mac) explains the access list.
-2. Open the installed AirControl icon on the phone. Under **Devices** in the Mac app, match the phone’s device code. Turn on **Unlock Mac** and approve locally. This requires Mouse and keyboard and Screen View. A nearby device never gets Unlock Mac automatically.
-3. When this Mac is locked, tap **Unlock Mac** on the phone. Sign in to Apple Screen Sharing with your Mac account. If macOS displays the lock screen, tap the password field there and use **Keyboard**. AirControl returns to the remote when macOS reports the console unlocked.
+2. While the Mac is unlocked, connect the phone using the secure AirControl web app. New pairings have **Unlock Mac** on by default. For an older pairing, enable it under **Devices** or use **… → Enable Unlock Mac for Saved Devices** on the Mac. Both options require local approval.
+3. When the Mac locks, tap **Unlock Mac** on the phone. Enter your Mac login password and press **Return** or tap **Unlock**. The Mac supplies the account name. AirControl returns to the remote as soon as macOS confirms the Mac is unlocked.
 
-This is an experimental feature. Use a trusted network. Enabling Screen Sharing also makes Apple’s service reachable directly on your network. The Mac must already be running AirControl in a signed-in session. It cannot handle FileVault startup or wake a powered-off Mac. The built-in viewer never saves a password. Dismiss it or leave the PWA to disconnect. Turning off the phone’s unlock access in AirControl leaves the separate macOS sharing setting unchanged.
+AirControl never saves your password or copies it to the clipboard. Your phone may offer to save it separately. Turning off **Unlock Mac**, **Mouse and keyboard** or **Screen View** for a device revokes its sign-in access. Apple’s Screen Sharing service stays reachable on your network until you turn it off in System Settings.
+
+This feature is experimental. The Mac needs an active user session with AirControl running. If macOS accepts Screen Sharing but keeps the console locked, AirControl asks you to check the Mac. It cannot unlock FileVault at startup or turn on a powered-off Mac.
 
 ## Away from Home
 

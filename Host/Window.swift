@@ -322,6 +322,9 @@ struct AirWindow: View {
         if !model.paused {
           Toggle("Nearby over peer-to-peer Wi-Fi", isOn: $model.nearbyEnabled)
           Button("Away from Home…") { model.showAway = true }
+          if model.phones.contains(where: { $0.canViewScreen && !$0.canUnlock }) {
+            Button("Enable Unlock Mac for Saved Devices…") { model.requestSignIn(model.phones) }
+          }
           if let link = model.awayInstallURL {
             Button("Copy Home Screen Link") {
               NSPasteboard.general.clearContents()
@@ -453,11 +456,7 @@ struct AirWindow: View {
                 set: { model.allowUnlock(phone, $0) }
               )) { Text("Unlock Mac").frame(maxWidth: .infinity, alignment: .leading) }
               .disabled(!phone.canViewScreen)
-              .help("Only this device can request a login screen. Requires Apple Screen Sharing and Mac sign-in.")
-              if phone.canUnlock {
-                Text("Enable Screen Sharing in System Settings → General → Sharing for your account only.")
-                  .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-              }
+              .help("Request sign-in with the Mac password. Enable Screen Sharing for your account in System Settings → General → Sharing.")
             }.toggleStyle(.switch).controlSize(.small).font(.callout)
             Divider()
           }

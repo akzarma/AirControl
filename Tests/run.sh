@@ -5,6 +5,7 @@ stage="$(mktemp -d "${TMPDIR:-/tmp}/AirControlTests.XXXXXXXX")"
 echo "Temporary test data in $stage"
 node Tests/Roaming.mjs
 node Tests/Updates.mjs
+node Tests/SignIn.mjs
 xcrun swiftc -swift-version 5 Host/Pairing.swift Host/Keyboard.swift Host/Playback.swift Host/YouTube.swift Host/FlowInput.swift Tests/Native.swift -o "$stage/NativeChecks"
 "$stage/NativeChecks"
 xcrun swiftc -swift-version 5 Host/{LAN,PointerStream,Pairing,AutomaticHTTPS}.swift Tests/HTTPSChecks.swift -o "$stage/HTTPSChecks"

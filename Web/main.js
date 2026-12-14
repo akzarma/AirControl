@@ -518,6 +518,7 @@ async function connect(ticket, expectedKey, action) {
         pending: "Another device is waiting. Try again shortly.",
         declined: "Request closed. Tap your Mac to try again.",
         limit: "Remove an old device on your Mac first.",
+        locked: "Unlock the Mac before adding a new device.",
         storage: "Couldn’t save this device on the Mac.",
       }[result?.error] || (channel.trusted ? "Tap your Mac to reconnect." : ""),
     );
@@ -981,7 +982,7 @@ function show(which, direct = false) {
     case "lock": {
       if (model.locked) return show("locked");
       if (!model.permission) return show("permission");
-      p((model.unlock ? "Use Apple Screen Sharing to sign back in." : "Controls pause until you unlock your Mac.") +
+      p((model.unlock ? "Use your Mac password to unlock." : "Controls pause until you unlock your Mac.") +
         (model.awake ? " Locking ends the Stay awake timer." : ""));
       const confirm = primary("Lock Mac", { confirm: "lock" }, true);
       confirm.disabled = true;

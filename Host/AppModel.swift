@@ -581,17 +581,20 @@ final class AppModel: ObservableObject {
       do { try session.allowUnlock(phone, false) } catch { failure = true }
       return
     }
-    guard phone.canViewScreen, !controls.locked else { return }
-    // Auto-joined remotes can click controls. Only a local owner approval
-    // can extend an existing, specific pairing to Apple Screen Sharing.
+    requestSignIn([phone])
+  }
+  func requestSignIn(_ selection: [Peer]) {
+    let phones = selection.filter { $0.canViewScreen && !$0.canUnlock }
+    guard !phones.isEmpty, !controls.locked else { return }
+    let target = phones.count == 1 ? "device " + phones[0].deviceTag : "\(phones.count) saved devices"
     let context = LAContext()
     context.evaluatePolicy(.deviceOwnerAuthentication,
-      localizedReason: "Allow device " + phone.deviceTag + " to request Apple Screen Sharing while this Mac is locked."
+      localizedReason: "Allow " + target + " to request Mac sign-in. Your Mac password will still be required."
     ) { [weak self] accepted, _ in
       guard accepted else { return }
       DispatchQueue.main.async {
         guard let self, !self.controls.locked, self.running else { return }
-        do { try self.session.allowUnlock(phone, true) } catch { self.failure = true }
+        do { try self.session.setSignIn(phones, true) } catch { self.failure = true }
       }
     }
   }

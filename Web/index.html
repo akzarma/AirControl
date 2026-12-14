@@ -438,23 +438,21 @@
     </section>
     <dialog id="sharing" aria-labelledby="sharingTitle">
       <div class="sheetHead">
-        <h2 id="sharingTitle">Apple Screen Sharing</h2>
-        <button id="sharingClose" class="round glass" aria-label="Close Screen Sharing">
+        <h2 id="sharingTitle">Unlock Mac</h2>
+        <button id="sharingClose" class="round glass" aria-label="Cancel unlock">
           <svg><use href="#i-x" /></svg>
         </button>
       </div>
-      <p id="sharingStatus" role="status"></p>
-      <form id="sharingLogin" autocomplete="off" hidden>
-        <label>Mac account<input id="sharingAccount" autocapitalize="none" autocomplete="off"
-          autocorrect="off" spellcheck="false" enterkeyhint="next" required /></label>
-        <label>Password<input id="sharingPassword" type="password" autocomplete="off"
-          enterkeyhint="go" required /></label>
-        <button class="primary" type="submit">Sign In</button>
-        <p>Use your Mac account. AirControl won’t save your password.</p>
+      <form id="sharingLogin" method="dialog" autocomplete="off" hidden>
+        <label class="unlockField">
+          <svg aria-hidden="true"><use href="#i-lock" /></svg>
+          <input id="sharingPassword" type="password" aria-label="Mac password"
+            placeholder="Mac password" autocomplete="off" autocapitalize="none"
+            autocorrect="off" spellcheck="false" enterkeyhint="go" autofocus required />
+        </label>
+        <button class="primary" type="submit">Unlock</button>
       </form>
-      <div id="sharingDisplay" aria-label="Live Mac screen" hidden></div>
-      <input id="sharingKeys" type="password" placeholder="Keyboard" aria-label="Live Mac keyboard"
-        autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" hidden />
+      <p id="sharingStatus" role="status" aria-live="polite"></p>
     </dialog>
     <div id="notice" role="status" hidden></div>
     <dialog id="sheet" aria-labelledby="sheetTitle">

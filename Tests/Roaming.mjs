@@ -124,6 +124,7 @@ globalThis.WebTransport = class {
     open.add(this);
   }
   close() { open.delete(this); this.finish(); }
+  async createBidirectionalStream() { throw Error("offline"); }
 };
 LocalWiFi.prototype.packet = function() { return fetch(this.origin + "/hello"); };
 const saved = JSON.parse(data);
@@ -145,6 +146,13 @@ assert(await direct.preferWiFi(state, () => true));
 assert.equal(direct.origin, stable);
 assert.equal(JSON.parse(data).host, saved.host);
 assert.equal(JSON.parse(data).secret, saved.secret);
+// When the transport goes away before it opens a stream, WebSocket clients
+// still need a close event with a code to finish their disconnect handlers.
+const lost = direct.socket("/sharing");
+const event = await new Promise(resolve => { lost.onclose = resolve; });
+assert.equal(event?.type, "close");
+assert.equal(typeof event.code, "number");
+assert.equal(lost.readyState, WebSocket.CLOSED);
 direct.closeLocal();
 assert.equal(open.size, 0);
 console.log("PASS · saved Tailscale icon uses Bonjour alone, falls back, then returns without pairing");

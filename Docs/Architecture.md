@@ -32,7 +32,7 @@ The basic remote QR uses the Mac’s Bonjour hostname, which can survive a chang
 | `GET /aircontrol.cer` | Public certificate, only on HTTP while the Mac displays Voice setup or the Voice QR. |
 | `GET /voice-status` | HTTP setup diagnostics for Voice availability, public certificate name and whether the download is currently offered. |
 | `GET /voice-ready` | HTTPS availability signal for the Mac’s own setup page. |
-| `WSS /sharing` | Opt-in Apple Screen Sharing, only while the console is locked. |
+| `WSS /sharing` | Apple Screen Sharing sign-in for an eligible saved device while the console is locked. The secure Wi-Fi transport carries the same channel. |
 | `WSS /voice` | Encrypted Start, audio and Stop records, only over HTTPS. |
 
 The web remote opens the pointer socket as soon as the device has mouse access and the Mac reports Accessibility permission. Small movements use lower gain for precision. A faster sweep can cross an external display. Normal pointer samples send immediately, while close bursts are combined. The socket allows up to ten outstanding messages, drops stale movement, and never replays a click after reconnecting. The Mac uses TCP_NODELAY and validates each pointer message before posting a Core Graphics event. It skips the audio and application-state queries on that path.
@@ -45,9 +45,11 @@ The phone refreshes state roughly every 2.5 seconds while visible and every 1.15
 
 The signed-in Mac session reports lock state over the authenticated channel. Locking hides the controls, ends Screen View and closes any open keyboard or voice sheet. Controls return when the Mac confirms it is unlocked. Screen View and dictation stay closed.
 
-The optional [in-app viewer](../Web/sharing.js) uses the bundled [noVNC client](https://github.com/novnc/noVNC/tree/v1.7.0) with Apple account authentication. The Mac app requires local owner authentication before granting access to one existing phone key. That key is never inherited by a new installation. Removing mouse or screen access revokes the grant.
+The Mac accepts new pairings while unlocked. New devices have **Unlock Mac** enabled by default. Only the current device key can request sign-in. For a Safari pairing linked to a Home Screen app, that is the Home Screen key. An update preserves existing choices. Re-enabling access for one or more saved devices requires local owner authentication and applies only to the selected entries whose keys still match. Removing mouse or screen access revokes the grant.
 
-The secure sharing connection begins with an authenticated request unique to the paired device. Only an active, locked console can accept it. The host checks the system service and connects only to Apple Screen Sharing on loopback. Sign-in runs through the viewer’s Apple account protocol. AirControl does not save credentials, submit them through its text endpoint or forward clipboard contents. The viewer closes on backgrounding, revocation, a closed connection, console unlock or a 90-second deadline. Normal screen capture, keyboard actions, pointer input and dictation stay disabled while locked. A software test fixture validates the choice of Apple account authentication and disconnects before sign-in. Real login depends on macOS Screen Sharing settings and console behavior.
+The [password sheet](../Web/sharing.js) opens from a tap in the secure PWA. After authenticating the device and checking that the console is locked, the Mac returns its short account name in the encrypted reply. The host connects to Apple Screen Sharing on loopback. The [noVNC client](https://github.com/novnc/noVNC/tree/v1.7.0) runs in view-only mode with a detached display and accepts only Apple account authentication. The user submits the password once. AirControl keeps it out of storage, the keyboard command path and the clipboard.
+
+The client closes the sign-in connection on completion, cancellation, backgrounding or revocation. The host imposes a 90-second limit. After an accepted sign-in or a disconnect during submission, the phone checks the authenticated console state for up to 6.5 seconds. Only an unlocked state restores the controls. If the console stays locked, the phone asks the user to check the Mac. The [browser test](../Tests/Sharing.py) stops before authentication. An [isolated client test](../Tests/SignIn.mjs) exercises submission, cancellation, denial and confirmation with a mock service.
 
 ## Screen View
 

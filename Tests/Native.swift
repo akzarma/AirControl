@@ -6,9 +6,20 @@ import Foundation
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let fresh = Peer(id: "test", name: "iPhone", added: Date(), pointer: true)
-    precondition(fresh.canViewScreen && !fresh.canUnlock)
+    precondition(fresh.canViewScreen && fresh.permitsSignIn("test"))
+    precondition(!fresh.permitsSignIn("unpaired"))
+    var installed = fresh
+    installed.homeKey = "home"
+    precondition(installed.permitsSignIn("home") && !installed.permitsSignIn("test"))
+    installed.setSignIn(false)
+    installed.homeKey = "replacement"
+    let optedOut = try! JSONDecoder().decode(Peer.self, from: JSONEncoder().encode(installed))
+    precondition(!optedOut.canUnlock)
+    let old = Data(#"{"id":"test","name":"iPhone","added":0,"pointer":true,"screenView":true}"#.utf8)
+    let existing = try! JSONDecoder().decode(Peer.self, from: old)
+    precondition(!existing.canUnlock)
     var localOnly = fresh
-    localOnly.unlockKey = localOnly.id
+    localOnly.setSignIn(true)
     precondition(localOnly.canUnlock)
     localOnly.homeKey = "different"
     precondition(!localOnly.canUnlock)
@@ -16,7 +27,7 @@ import Foundation
     precondition(localOnly.canUnlock)
     localOnly.screenView = false
     precondition(!localOnly.canUnlock)
-    print("PASS · Unlock needs an explicit grant to the exact phone key and active Screen View permission")
+    print("PASS · New paired devices can request sign-in. Existing choices, key changes and revocations are respected")
     var disabled = fresh
     disabled.pointer = false
     precondition(!disabled.canViewScreen)

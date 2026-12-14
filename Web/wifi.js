@@ -152,6 +152,7 @@ class WiFiSocket {
     if (this.readyState === WebSocket.CLOSED) return;
     this.readyState = WebSocket.CLOSED;
     this.dispose();
-    queueMicrotask(() => this.onclose?.());
+    // The Apple sign-in client reads the close code, even on a lost stream.
+    queueMicrotask(() => this.onclose?.(new CloseEvent("close")));
   }
 }

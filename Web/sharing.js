@@ -1,152 +1,163 @@
-// A standard Apple Screen Sharing client, separate from the remote keyboard.
-// Start only from a tap, for this Mac and a device explicitly enabled there.
+// Authenticate once through Apple Screen Sharing. The Mac supplies its
+// account, and its console state is the only source of unlock success.
 export function sharing(getChannel, poll) {
   const $ = (id) => document.getElementById(id);
-  const view = $("sharing"), login = $("sharingLogin"), display = $("sharingDisplay");
+  const view = $("sharing"), login = $("sharingLogin"), password = $("sharingPassword");
   const message = $("sharingStatus"), start = $("unlockMac"), help = $("unlockHelp");
   const secure = window.isSecureContext && location.protocol === "https:";
-  const keyboard = $("sharingKeys");
+  const unavailable = "Check Screen Sharing on your Mac.";
   let active, allowed = false;
 
-  function clearFields() {
-    login.reset();
-    keyboard.value = "";
-    if (active?.credentials) {
-      active.credentials.password = "";
-      active.credentials.username = "";
-      active.credentials = undefined;
+  function clearFields(s) {
+    password.value = "";
+    password.disabled = false;
+    if (s.credentials) {
+      s.credentials.password = s.credentials.username = "";
+      s.credentials = undefined;
     }
+    s.account = undefined;
+  }
+  function release(s) {
+    clearFields(s);
+    clearTimeout(s.timer);
+    const viewer = s.viewer, socket = s.socket;
+    s.viewer = s.socket = undefined;
+    try { viewer?.disconnect(); } catch {}
+    try { socket?.close(); } catch {}
   }
   function close(reason) {
-    const session = active;
-    if (!session) return;
-    clearFields();
+    const s = active;
+    if (!s) return;
     active = undefined;
-    clearTimeout(session.timer);
-    if (session.viewer) session.viewer.disconnect();
-    session.socket?.close();
-    display.replaceChildren();
-    display.hidden = login.hidden = keyboard.hidden = true;
+    clearInterval(s.check);
+    release(s);
+    login.hidden = true;
     view.close();
-    if (reason) help.textContent = reason;
-    void poll();
+    help.textContent = reason || "";
   }
   function update(state) {
     const before = allowed;
     allowed = !!(secure && state.locked && state.unlock && state.screenView && state.pointer);
     start.hidden = !allowed;
-    if (!allowed || active && active.channel !== getChannel()) close();
+    if (!allowed || (active && active.channel !== getChannel())) close();
     if (!state.locked) return;
     if (allowed) {
-      if (!before) help.textContent = "Sign in with Apple Screen Sharing.";
-    } else if (!secure) help.textContent = "Open your secure AirControl link to use Unlock Mac.";
-    else help.textContent = "Unlock on your Mac, or enable Unlock Mac for this phone in AirControl on your Mac.";
+      if (!before) help.textContent = "";
+    } else if (!secure) help.textContent = "Open your secure AirControl link to unlock.";
+    else help.textContent = "Enable Unlock Mac for this device on your Mac.";
   }
   function resize() {
-    view.style.setProperty("--visible", (window.visualViewport?.height || innerHeight) + "px");
-    view.style.setProperty("--offset", (window.visualViewport?.offsetTop || 0) + "px");
+    const viewport = window.visualViewport;
+    const height = viewport?.height ?? innerHeight;
+    view.style.setProperty("--lift", Math.max(0, innerHeight - height - (viewport?.offsetTop || 0)) + "px");
+    view.style.setProperty("--available", Math.max(0, height - 12) + "px");
   }
   window.visualViewport?.addEventListener("resize", resize);
   window.visualViewport?.addEventListener("scroll", resize);
   view.oncancel = (event) => { event.preventDefault(); close(); };
   $("sharingClose").onclick = () => close();
 
+  function current(s) {
+    return active === s && allowed && !document.hidden && s.channel === getChannel() &&
+      s.channel.trusted && s.channel.host === s.channel.savedHost && s.origin === s.channel.origin;
+  }
+  function fail(s, reason = unavailable) {
+    if (s === active && !s.verifying) close(reason);
+  }
+  function verify(s) {
+    if (s !== active || s.verifying) return;
+    s.verifying = true;
+    release(s);
+    // The host closes the sharing connection as soon as the lock clears.
+    // A closed socket alone could equally mean a network interruption.
+    message.textContent = "Checking Mac…";
+    s.timer = setTimeout(() => {
+      if (s === active) close("Mac still locked. Check sign-in on your Mac.");
+    }, 6500);
+    s.check = setInterval(() => { if (current(s)) void poll(); }, 550);
+    void poll();
+  }
+  function submit(s) {
+    if (!current(s) || !s.submitted || !s.ready || s.sent || s.verifying) return;
+    s.sent = true;
+    s.credentials = { username: s.account, password: password.value };
+    password.value = "";
+    clearTimeout(s.timer);
+    s.timer = setTimeout(() => fail(s, "Sign-in timed out."), 14000);
+    try {
+      s.viewer.sendCredentials(s.credentials);
+    } catch { fail(s); }
+  }
+  login.onsubmit = (event) => {
+    event.preventDefault();
+    const s = active;
+    if (!s || !current(s) || s.submitted || !password.value) return;
+    if (new TextEncoder().encode(password.value).length > 63) {
+      message.textContent = "Mac passwords up to 63 bytes are supported.";
+      return;
+    }
+    s.submitted = true;
+    password.disabled = true;
+    login.hidden = true;
+    message.textContent = "Unlocking…";
+    submit(s);
+  };
   start.onclick = async () => {
     if (active || !allowed || document.hidden) return;
     const channel = getChannel();
     if (!channel.trusted || channel.savedHost !== channel.host) return;
-    const session = { channel };
-    active = session;
-    message.textContent = "Connecting to Apple Screen Sharing…";
-    message.hidden = false;
+    const s = active = { channel, origin: channel.origin };
+    message.textContent = "";
+    login.hidden = false;
     resize();
     view.showModal();
-    function fail(text) {
-      if (session === active) close(text);
-    }
-    const unavailable = "Check Screen Sharing in System Settings → General → Sharing on this Mac.";
-    session.timer = setTimeout(() => fail(unavailable), 14000);
+    // Focus synchronously within the tap so iOS opens the keyboard.
+    password.focus({ preventScroll: true });
+    s.timer = setTimeout(() => fail(s), 14000);
     try {
       const { default: RFB } = await import("@novnc/novnc");
-      if (active !== session) return;
-      // Pin the client as well as the host. No anonymous, plain text or
-      // legacy VNC password fallback, even when another mode is advertised.
-      class AppleDisplay extends RFB {
+      if (!current(s)) return fail(s);
+      class AppleSignIn extends RFB {
         _isSupportedSecurityType(type) { return type === 30; }
       }
-      const socket = session.socket = channel.socket("/sharing");
+      const socket = s.socket = channel.socket("/sharing");
       socket.binaryType = "arraybuffer";
       let request;
       socket.onopen = () => {
+        if (!current(s)) return fail(s);
         request = channel.pack("openSharing");
         socket.send(new TextEncoder().encode(request.body));
       };
-      socket.onclose = socket.onerror = () => fail(unavailable);
+      socket.onclose = socket.onerror = () => fail(s);
       socket.onmessage = (event) => {
-        if (session !== active) return;
+        if (!current(s)) return fail(s);
         try {
-          if (!request || channel.unpack(event.data, request).ok !== true) return fail(unavailable);
+          const reply = request && channel.unpack(event.data, request);
           request = null;
-          const viewer = session.viewer = new AppleDisplay(display, socket, { shared: true });
-          viewer.scaleViewport = true;
-          viewer.resizeSession = false;
+          if (!reply?.ok || typeof reply.account !== "string" || !reply.account ||
+              new TextEncoder().encode(reply.account).length > 63) return fail(s);
+          s.account = reply.account;
+          // The library needs a target even for sign-in. Never mount it.
+          const viewer = s.viewer = new AppleSignIn(document.createElement("div"), socket, { shared: true });
+          viewer.focusOnClick = false;
+          viewer.viewOnly = true;
           viewer.addEventListener("credentialsrequired", (event) => {
-            if (active !== session || session.signingIn || viewer._rfbAuthScheme !== 30 ||
-              event.detail.types.join(",") !== "username,password") return fail(unavailable);
-            clearTimeout(session.timer);
-            message.hidden = true;
-            login.hidden = false;
-            session.timer = setTimeout(() => fail("Sign-in timed out."), 65000);
+            if (!current(s) || s.sent || viewer._rfbAuthScheme !== 30 ||
+                event.detail.types.join(",") !== "username,password") return fail(s);
+            clearTimeout(s.timer);
+            s.timer = setTimeout(() => fail(s, "Sign-in timed out."), 65000);
+            s.ready = true;
+            submit(s);
           });
-          viewer.addEventListener("securityfailure", () => fail("Apple Screen Sharing declined sign-in."));
-          viewer.addEventListener("disconnect", () => fail("Screen Sharing ended."));
+          viewer.addEventListener("securityfailure", () => fail(s, "Mac sign-in declined. Check your password."));
+          viewer.addEventListener("disconnect", () => s.sent ? verify(s) : fail(s));
           viewer.addEventListener("connect", () => {
-            if (active !== session || !session.signingIn) return fail(unavailable);
-            clearTimeout(session.timer);
-            clearFields();
-            session.live = true;
-            message.hidden = login.hidden = true;
-            display.hidden = keyboard.hidden = false;
-            viewer.focus();
-            void poll();
+            if (!current(s) || !s.sent) return fail(s);
+            verify(s);
           });
-        } catch { fail(unavailable); }
+        } catch { fail(s); }
       };
-    } catch { fail(unavailable); }
-  };
-  login.onsubmit = (event) => {
-    event.preventDefault();
-    const s = active;
-    if (!s?.viewer || s.signingIn || login.hidden || s.viewer._rfbAuthScheme !== 30) return;
-    const values = { username: $("sharingAccount").value, password: $("sharingPassword").value };
-    if (Object.values(values).some((v) => !v || new TextEncoder().encode(v).length > 63)) {
-      message.hidden = false;
-      message.textContent = "Use a Mac account name and password of up to 63 bytes each.";
-      return;
-    }
-    s.signingIn = true;
-    login.reset();
-    login.hidden = true;
-    message.hidden = false;
-    message.textContent = "Signing in…";
-    s.credentials = values;
-    s.viewer.sendCredentials(values);
-  };
-  // On iPhone a canvas cannot summon the software keyboard. This field
-  // forwards only individual, live user key events to the connected viewer.
-  keyboard.onbeforeinput = (event) => {
-    event.preventDefault();
-    if (!event.isTrusted || !active?.live) return;
-    if (event.inputType === "deleteContentBackward") active.viewer.sendKey(0xff08, "Backspace");
-    if (event.inputType !== "insertText" || !event.data || [...event.data].length !== 1) return;
-    const code = event.data.codePointAt(0);
-    active.viewer.sendKey(code <= 255 ? code : 0x1000000 + code);
-  };
-  keyboard.oninput = () => { keyboard.value = ""; };
-  keyboard.onkeydown = (event) => {
-    if (!event.isTrusted || !active?.live || !["Enter", "Backspace"].includes(event.key)) return;
-    event.preventDefault();
-    active.viewer.sendKey(event.key === "Enter" ? 0xff0d : 0xff08, event.key);
+    } catch { fail(s); }
   };
   return { update, close, active: () => !!active };
 }

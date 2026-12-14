@@ -16,11 +16,21 @@ struct Peer: Codable, Equatable, Identifiable {
   }
   // Safari and its Home Screen install have independent keys but share
   // one entry, one set of permissions and one revocation on the Mac.
-  // A local opt-in covers exactly one existing public key. A subsequent
-  // Safari-to-PWA handoff never inherits access to the login screen.
+  // New devices may request Apple sign-in. An absent field on a device
+  // saved by an older build preserves its prior individual choice.
+  var signInByDefault: Bool? = true
   var unlockKey: String?
   var unlockDevice: String { homeKey ?? id }
-  var canUnlock: Bool { canViewScreen && unlockKey == unlockDevice }
+  var canUnlock: Bool {
+    guard canViewScreen else { return false }
+    if let unlockKey { return unlockKey == unlockDevice }
+    return signInByDefault == true
+  }
+  func permitsSignIn(_ key: String) -> Bool { canUnlock && key == unlockDevice }
+  mutating func setSignIn(_ enabled: Bool) {
+    signInByDefault = false
+    unlockKey = enabled ? unlockDevice : nil
+  }
   var homeKey: String?
   var installDigest: Data?
   func owns(_ key: String) -> Bool { id == key || homeKey == key }
@@ -121,7 +131,7 @@ final class Pairing {
   private var lastSharing = -Double.infinity
   func isSharing(_ stream: UUID) -> Bool {
     guard let active = sharing, active.stream == stream, available, now < active.expires,
-          phones.contains(where: { $0.canUnlock && $0.unlockKey == active.key })
+          phones.contains(where: { $0.permitsSignIn(active.key) })
     else { return false }
     return lockDisplayAvailable()
   }
@@ -129,11 +139,20 @@ final class Pairing {
     if sharing?.stream == stream { sharing = nil }
   }
   func allowUnlock(_ phone: Peer, _ enabled: Bool) throws {
+    try setSignIn([phone], enabled)
+  }
+  func setSignIn(_ selection: [Peer], _ enabled: Bool) throws {
+    // An owner can enable a snapshot of existing devices with one local
+    // confirmation. A device added or replaced during approval is excluded.
     var list = phones
-    guard let i = list.firstIndex(where: { $0.id == phone.id }),
-          !enabled || (list[i].canViewScreen && list[i].unlockDevice == phone.unlockDevice)
-    else { return }
-    list[i].unlockKey = enabled ? phone.unlockDevice : nil
+    for phone in selection {
+      guard let i = list.firstIndex(where: { $0.id == phone.id }),
+            !enabled || (list[i].canViewScreen && list[i].unlockDevice == phone.unlockDevice &&
+              list[i].added == phone.added && list[i].signInByDefault == phone.signInByDefault)
+      else { continue }
+      list[i].setSignIn(enabled)
+    }
+    guard list != phones else { return }
     try commit(list)
     change()
   }
@@ -183,7 +202,7 @@ final class Pairing {
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
     phones = list
     automaticNearby = enabled
-    if let active = sharing, !list.contains(where: { $0.canUnlock && $0.unlockKey == active.key }) {
+    if let active = sharing, !list.contains(where: { $0.permitsSignIn(active.key) }) {
       sharing = nil
     }
   }
@@ -238,7 +257,7 @@ final class Pairing {
     clears[id] = nil
     if let key = list[i].homeKey { clears[key] = nil }
     list[i].pointer = pointer
-    if !pointer { list[i].screenView = false; list[i].unlockKey = nil }
+    if !pointer { list[i].screenView = false; list[i].setSignIn(false) }
     try commit(list)
     change()
   }
@@ -247,7 +266,7 @@ final class Pairing {
     guard let i = list.firstIndex(where: { $0.id == id }), !enabled || list[i].pointer == true
     else { return }
     list[i].screenView = enabled
-    if !enabled { list[i].unlockKey = nil }
+    if !enabled { list[i].setSignIn(false) }
     try commit(list)
     change()
   }
@@ -345,11 +364,19 @@ final class Pairing {
       tried[raw + nonce] = tick + 2 * skew + 0.1
       if let sharingID {
         guard approved, sharing == nil, tick - lastSharing >= 3,
-              phones.contains(where: { $0.canUnlock && $0.unlockKey == wire.key }),
+              phones.contains(where: { $0.permitsSignIn(wire.key) }),
               lockDisplayAvailable() else { return (403, Data()) }
         lastSharing = tick
         sharing = (sharingID, wire.key, tick + 90)
-        let sealed = try ChaChaPoly.seal(json(["ok": true]), using: keys.reply, authenticating: nonce)
+        // Account selection stays on the Mac. Only a live, authenticated
+        // sign-in request receives it, never discovery or ordinary polling.
+        #if AIRCONTROL_TEST
+          let account = "test-user"
+        #else
+          let account = NSUserName()
+        #endif
+        let sealed = try ChaChaPoly.seal(json(["ok": true, "account": account]),
+          using: keys.reply, authenticating: nonce)
         return (200, sealed.combined)
       }
       // Only the paired, encrypted request path can carry a build when the
@@ -414,6 +441,11 @@ final class Pairing {
     let label: String = ["iPhone", "iPad", "Mac"].first { $0 == (m.device ?? "") } ?? "Browser"
     let known = phones.contains { $0.owns(id) }
     if m.op == "nearby" { return ["nearby": nearby, "saved": known] }
+    // A newly discovered phone cannot join at a locked console. Saved
+    // devices can still reconnect as usual even if the address changed.
+    if !known && ["join", "pair", "prepareInstall"].contains(m.op) && lockDisplayAvailable() {
+      return ["error": "locked"]
+    }
     if !known && (m.op == "join" || m.op == "joinStatus" || m.op == "cancelJoin") {
       refreshRequest()
       if request?.id == id && request?.address == address && request?.direct == direct {
@@ -571,7 +603,7 @@ final class Pairing {
     }
     result["pointer"] = phone.pointer == true
     result["screenView"] = phone.canViewScreen
-    result["unlock"] = phone.canUnlock && phone.unlockKey == id
+    result["unlock"] = phone.permitsSignIn(id)
     result["deviceTag"] = phone.deviceTag
     result["device"] = phone.displayName
     if let e = error { result["error"] = e }

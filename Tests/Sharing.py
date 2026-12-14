@@ -11,16 +11,15 @@ def sharing(app, folder, engine):
     locked = folder / "locked"
     locked.touch()
     expect(app.locator("#lockPanel")).to_be_visible(timeout=7000)
-    expect(button).to_be_hidden()
+    expect(button).to_be_visible()
     expect(app.locator("#keyboard")).to_be_hidden()
     expect(login).to_be_hidden()
-    (folder / "enableLogin").touch()
-    expect(button).to_be_visible(timeout=7000)
     app.screenshot(path=folder / "lock.png")
 
     # This fixture advertises Apple account authentication alongside legacy
     # VNC. Stop at the sign-in prompt. The client must not send any input.
     errors = []
+    ready = threading.Event()
     closed = threading.Event()
 
     def receive(client, length):
@@ -41,6 +40,7 @@ def sharing(app, folder, engine):
                 conn.sendall(bytes([3, 1, 2, 30]))
                 assert receive(conn, 1) == bytes([30])
                 conn.sendall(bytes([0, 2, 0, 128]))
+                ready.set()
                 assert conn.recv(1) == b""
         except Exception as exc:
             errors.append(repr(exc))
@@ -56,9 +56,17 @@ def sharing(app, folder, engine):
         app.tap("#unlockMac")
         expect(login).to_be_visible(timeout=8000)
         expect(app.locator("#sharingPassword")).to_have_value("")
-        expect(app.locator("#sharingAccount")).to_have_value("")
-        expect(app.locator("#sharingDisplay")).to_be_hidden()
-        app.screenshot(path=folder / "sharing.png")
+        expect(app.locator("#sharingPassword")).to_be_focused()
+        expect(app.locator("#sharing input")).to_have_count(1)
+        expect(app.locator('#sharing input[type="password"]')).to_have_count(1)
+        expect(app.locator("#sharingDisplay,#sharingKeys,#sharingAccount,#sharing canvas")).to_have_count(0)
+        expect(app.locator("#sharingLogin button")).to_have_text("Unlock")
+        expect(app.locator("#sharingStatus")).to_be_empty()
+        assert app.locator("#sharing").bounding_box()["height"] < 300
+        # The sheet is visible before the sign-in channel finishes opening.
+        assert ready.wait(7), (errors, app.locator("#unlockHelp").text_content())
+        expect(login).to_be_visible()
+        app.screenshot(path=folder / "sharing.png", animations="disabled")
         (folder / "disableLogin").touch()
         expect(app.locator("#sharing")).to_be_hidden(timeout=7000)
         expect(button).to_be_hidden(timeout=7000)
@@ -66,4 +74,4 @@ def sharing(app, folder, engine):
         assert closed.wait(3) and not errors, errors
     locked.unlink()
     expect(app.locator("#pad")).to_be_visible(timeout=7000)
-    print(engine, "local opt-in, Apple sign-in prompt, revocation and lock state passed")
+    print(engine, "default Apple sign-in, one focused field, no screen, revocation and home return passed")
