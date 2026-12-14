@@ -423,6 +423,20 @@ def routine(pw, engine):
     expect(page.locator("#brightness")).to_have_value("62")
     click("#brighter")
     expect(page.locator("#brightnessValue")).to_have_text("67%")
+    expect(page.locator("#lightLevel")).to_have_text("67%")
+    page.locator("#brightness").press("Home")
+    expect(page.locator("#lightLevel")).to_have_text("0%")
+    expect(page.locator("#brightnessValue")).to_have_text("0%")
+    click("#brighter")
+    expect(page.locator("#lightLevel")).to_have_text("5%")
+    click("#dimmer")
+    expect(page.locator("#lightLevel")).to_have_text("0%")
+    page.reload()
+    visible("#remote")
+    expect(page.locator("#lightLevel")).to_have_text("0%")
+    click("#awake")
+    page.locator("#brightness").fill("67")
+    expect(page.locator("#lightLevel")).to_have_text("67%")
     click("#close")
     click("#timer")
     click('[data-minutes="60"]')
@@ -439,50 +453,28 @@ def routine(pw, engine):
     click('[data-confirm="lock"]')
     expect(page.locator("#notice")).to_have_text("Lock shortcut sent")
     visible("#pad")
-    hidden("#unlockMac")
-    # Only the authenticated Mac can report the lock state. Intercept the
-    # external page in this test so no Google account or real Mac is used.
-    access = "https://remotedesktop.google.com/access"
-    requests = []
-
-    def desktop_page(route):
-        requests.append((route.request.url, route.request.headers.get("referer")))
-        route.fulfill(status=200, content_type="text/html", body="<p>Remote Access</p>")
-
-    page.context.route("https://remotedesktop.google.com/**", desktop_page)
+    hidden("#lockPanel")
     (config / "locked").touch()
-    visible("#unlockMac")
+    visible("#lockPanel")
     hidden("#keyboard")
     hidden("#screenShortcut")
     hidden("#pad")
     hidden('[data-show="lock"]')
     expect(page.locator("#lockPanel input, #lockPanel textarea")).to_have_count(0)
-    expect(page.locator("#unlockMac")).to_have_attribute("href", access)
-    expect(page.locator("#unlockMac")).to_have_attribute("rel", "noopener noreferrer")
-    assert not requests
+    expect(page.locator("#lockPanel a")).to_have_count(0)
     capture("locked")
     for w, h in [(844, 390), (320, 568), (393, 800)]:
         page.set_viewport_size({"width": w, "height": h})
-        expect(page.locator("#unlockMac")).to_be_in_viewport(ratio=1)
-    with page.context.expect_page() as opened:
-        click("#unlockMac")
-    external = opened.value
-    expect(external.get_by_text("Remote Access")).to_be_visible()
-    assert requests == [(access, None)]
-    assert external.evaluate("window.opener === null")
-    external.close()
-    page.bring_to_front()
+        expect(page.locator("#lockPanel")).to_be_in_viewport(ratio=1)
     page.reload()
-    visible("#unlockMac")
+    visible("#lockPanel")
     hidden("#pad")
     (config / "locked").unlink()
     page.evaluate('dispatchEvent(new Event("focus"))')
     visible("#pad")
-    hidden("#unlockMac")
+    hidden("#lockPanel")
     expect(page.locator("#notice")).to_have_text("Mac unlocked")
-    assert requests == [(access, None)]
-    page.context.unroute("https://remotedesktop.google.com/**", desktop_page)
-    print("Lock, external unlock link, locked relaunch and confirmed return passed")
+    print("Lock, locked relaunch and confirmed return passed")
     assert page.evaluate(
         """!document.dispatchEvent(new Event("gesturestart",{cancelable:true}))"""
     )
@@ -617,10 +609,10 @@ def routine(pw, engine):
     version = page.locator('meta[name="aircontrol-version"]').get_attribute("content")
     update = page.locator("#updateVersion")
     expect(update).to_contain_text("v" + version)
-    # A failed check and a matching build should both leave the menu open.
+    # A failed hello should fall back to the authenticated state without closing the menu.
     page.route(site + "hello", lambda route: route.abort(), times=1)
     update.tap()
-    expect(update).to_contain_text("Try again")
+    expect(update).to_contain_text("Up to date")
     update.tap()
     expect(update).to_contain_text("Up to date")
     visible("#remote")
@@ -705,8 +697,7 @@ def routine(pw, engine):
     click('[data-op="play"]')
     visible("#offline")
     visible("#clearSaved")
-    visible("#offlineAccess")
-    expect(page.locator("#offlineAccess")).to_have_attribute("href", access)
+    expect(page.locator("#offline a")).to_have_count(0)
     playing.unlink()
     expect(page.locator("#unavailable")).to_contain_text("Living Room Mac")
     page.context.set_offline(False)
@@ -741,8 +732,18 @@ def routine(pw, engine):
             page.wait_for_timeout(190)
             hidden("#sheet")
             assert runtime.read_text().count("Simulated " + op) == before + 1
+        if op == "brightness":
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x - rect["width"], y)
+            page.mouse.up()
+            expect(page.locator("#lightLevel")).to_have_text("0%")
+            page.wait_for_timeout(200)
+            hidden("#sheet")
         click(selector)
         visible("#" + op)
+        if op == "brightness":
+            expect(page.locator("#brightness")).to_have_value("0")
         click("#close")
     print("Direct level drags and ordinary taps passed")
     click("#device")
@@ -795,7 +796,7 @@ with open(runtime, "w") as log:
             assert events.count("Simulated " + op) == 2, (op, events)
         assert events.count("Simulated seek") == 6  # tap, drag, keyboard in each browser
         assert events.count("Simulated volume") == 8
-        assert events.count("Simulated brightness") == 8
+        assert events.count("Simulated brightness") == 18
         for op in ["click", "secondary"]:
             assert events.count("Simulated " + op) == 2, (
                 op,

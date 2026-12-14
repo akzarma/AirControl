@@ -4,7 +4,6 @@ export function levels(op, send, feedback, used) {
   const light = op === "brightness";
   const mini = document.getElementById(light ? "lightLevel" : "soundLevel");
   const opener = mini.parentElement;
-  const minimum = light ? 1 : 0;
   let panel, range, note, output, row, left, right;
   let queued,
     busy = false,
@@ -59,7 +58,7 @@ export function levels(op, send, feedback, used) {
       feedback.levelStart(opener);
     }
     const target = Math.round(swipe.value + (100 * dx) / swipe.width);
-    const value = Math.max(minimum, Math.min(100, target));
+    const value = Math.max(0, Math.min(100, target));
     if (value === preview) return;
     preview = value;
     opener.value = String(value);
@@ -95,7 +94,7 @@ export function levels(op, send, feedback, used) {
   );
   function display(value) {
     range.value = String(value);
-    range.style.setProperty("--fill", ((value - minimum) / (100 - minimum)) * 100 + "%");
+    range.style.setProperty("--fill", value + "%");
     output.textContent = value + "%";
   }
   function cancel() {
@@ -177,7 +176,7 @@ export function levels(op, send, feedback, used) {
     note = panel.querySelector("p");
     note.id = light ? "brightnessNote" : "fixed";
     range = panel.querySelector("input");
-    Object.assign(range, { id: op, min: String(minimum), max: "100", step: "1" });
+    Object.assign(range, { id: op, min: "0", max: "100", step: "1" });
     range.setAttribute("aria-label", light ? "Display brightness" : "Mac volume");
     [left, right] = panel.querySelectorAll("button");
     left.id = light ? "dimmer" : "mute";
@@ -187,7 +186,7 @@ export function levels(op, send, feedback, used) {
     left.querySelector("use").setAttribute("href", light ? "#i-awake" : "#i-low");
     right.querySelector("use").setAttribute("href", light ? "#i-awake" : "#i-speaker");
     for (const button of [left, right]) {
-      const target = () => Math.max(minimum, Math.min(100, Number(range.value) + (button === left ? -5 : 5)));
+      const target = () => Math.max(0, Math.min(100, Number(range.value) + (button === left ? -5 : 5)));
       if (!light && button === left) {
         feedback.step(button, () => (model.muted ? model.volume : 0));
         button.onclick = async () => {

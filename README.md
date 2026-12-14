@@ -31,7 +31,7 @@
 | Play or pause | Keep the player in front. Pause appears when AirControl detects playback. A paused track can show a single Resume button beside the quick controls. If a site ignores media keys, click the video and choose **… → Send Space bar**. |
 | Change tracks or seek | Previous and Next appear when the player exposes those controls. Tap or drag the timeline to seek during playback. When media stops, the trackpad expands. |
 | Adjust volume | Swipe **Volume** left or right, or tap for the full slider. Tap the left speaker to mute or unmute. Fixed HDMI outputs need the TV remote. |
-| Adjust brightness | Swipe **Brightness** left or right, or tap for the full slider. The MacBook display takes priority when connected to a TV. Other monitors may need their own controls. |
+| Adjust brightness | Swipe **Brightness** left or right, or tap for the full 0–100% slider. The MacBook display takes priority when connected to a TV. Other monitors may need their own controls. |
 | Type or paste | Click a regular text field on the Mac. Open the keyboard next to Screen View, type or paste, check the destination and tap the up arrow to send. Expand **Special keys** for Copy, Paste, Cut, Select All, Undo, Redo and navigation. These act immediately. |
 | Dictate into a Mac field | Set up [Voice with Wispr Flow](#voice-with-wispr-flow), then tap the mic in the trackpad corner. |
 | Adjust feedback | Open **… → Trackpad settings → Haptic feedback**. Direct taps can tick on supported phones. iOS controls the strength. |
@@ -40,17 +40,8 @@
 | Full screen | Toggle the active supported app’s window with Control-Command-F. |
 | Stay awake | Keep the display on for 30 minutes, 1 hour, 2 hours or 3 hours. |
 | Lock | Tap the lock button and confirm. |
-| Unlock | Tap **Unlock Mac**, choose your Mac in [Chrome Remote Desktop](https://remotedesktop.google.com/access), unlock it there and return to AirControl. |
 
 <p align="center"><img src="Docs/Landscape.png" width="820" alt="Landscape layout with a side rail, trackpad and playback controls"></p>
-
-## Remote unlock
-
-<p align="center"><img src="Docs/Unlock.png" width="240" alt="AirControl showing Unlock Mac with Chrome Remote Desktop"></p>
-
-Set up [Chrome Remote Desktop](https://support.google.com/chrome/answer/1649523?co=GENIE.Platform%3DiOS&hl=en) on the Mac first. If you already use it on iPhone, use the same Google account. Chrome Remote Desktop may ask for its PIN before you see the Mac login screen. AirControl never asks for either credential.
-
-AirControl shows **Unlock Mac** while macOS reports a locked screen. If AirControl loses its connection to a saved Mac, **Open Chrome Remote Desktop** is also available on the reconnect screen. The Mac must be awake and reachable by Chrome Remote Desktop. Return to AirControl to resume control after macOS confirms the unlock.
 
 ## Away from Home
 
@@ -144,7 +135,7 @@ After an ad hoc update, macOS can show the old copy as enabled while refusing th
 - **YouTube in Chrome** keeps the timeline visible when the video controls fade. AirControl estimates progress at normal speed until Chrome updates its timer. If you opened the remote midway through a video or changed playback speed, move the pointer over the video to refresh the time. Select the video before seeking. Jumps use [YouTube’s shortcuts](https://support.google.com/youtube/answer/7631406?hl=en) and may land a few seconds from the target. The remote supports English spoken times and clock timestamps. Live streams, ads and some other players have no usable timeline.
 - **Other players** need a writable timeline that advances in the foreground. Allow a few seconds for detection. Play and pause still use your Mac’s media key.
 - **Typing** follows the focused Mac field. Send inserts up to 4 KB of UTF-8. If the editor ignores input or changes its length, AirControl keeps the draft. Check the Mac before trying again. After a brief disconnect, reopen Keyboard on the same Mac to recover the draft. Closing the sheet yourself or reloading discards it. Password fields and dialogs are excluded. Some editors only accept one line. In a web editor, start with text before a tab or line break.
-- **Home Screen** launches use a monochrome logo, and versioned assets are cached in the background. After updating the Mac app, tap **… → Update version** on the phone to load the latest remote. The row shows the installed version. If it’s already current, the menu stays open. Your saved connection and preferences remain in place. If iOS retains an old launch screen, add the updated address to the Home Screen again. The installation guide stays hidden in the installed app. A separate Safari data store may be unable to see that installation. The guide appears in iPhone or iPad Safari after seven successful actions and an idle pause. Choose **Do not show me again** to silence it for this site, or open it manually from **… → Add to Home Screen**. [Apple’s Safari walkthrough](https://support.apple.com/guide/iphone/iphea86e5236/ios) covers toolbar variations.
+- **Home Screen** checks for updates whenever you open or return to AirControl. After an update on the Mac, your phone loads the new version automatically during a quiet moment. Open **… → Update version** to check manually. The icon, saved connection and preferences stay in place. The installation guide stays hidden in the installed app. A separate Safari data store may be unable to see that installation. The guide appears in iPhone or iPad Safari after seven successful actions and an idle pause. Choose **Do not show me again** to silence it for this site, or open it manually from **… → Add to Home Screen**. [Apple’s Safari walkthrough](https://support.apple.com/guide/iphone/iphea86e5236/ios) covers toolbar variations.
 
 ## Connections and privacy
 

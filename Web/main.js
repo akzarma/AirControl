@@ -7,7 +7,7 @@ import {
   ready,
   warmAssets,
   sizeStandalone,
-  updateButton,
+  updates,
   updateNotice,
 } from "./startup.js";
 import { levels } from "./levels.js";
@@ -300,7 +300,6 @@ function lost(e) {
   ++epoch;
   connecting = false;
   $("clearSaved").hidden = !channel.trusted;
-  $("offlineAccess").hidden = !channel.trusted || e?.message === "changed";
   $("unavailable").textContent = channel.name ? "Reconnecting to " + splitName(channel.name)[0] : "Mac out of reach";
   $("reason").textContent =
     e?.message === "changed"
@@ -337,6 +336,12 @@ function preferWiFi(state) {
     if (model.pointer && model.permission && !model.locked) link.open(current);
   });
 }
+const updater = updates(
+  () => channel,
+  () => view === "remote" && !connecting && !interruptedDraft && !viewer.active() &&
+    (!dialog.open || sheet === "settings") && !heldKey && !link.pending.length &&
+    !document.querySelector(":active, .scrubbing"),
+);
 function paint(s, seq) {
   if (seq < latest) return;
   latest = seq;
@@ -387,6 +392,7 @@ function paint(s, seq) {
     interruptedDraft = undefined;
   if (fresh && interruptedDraft) notice("Your draft is in Keyboard.");
   preferWiFi(s);
+  void updater.check(s.ui || channel.ui);
   if (s.locked && (!previous.locked || fresh)) {
     interruptVoice();
     cancelHold();
@@ -403,11 +409,19 @@ function cacheRemote() {
   if (!askedForStorage) {
     askedForStorage = true;
     if (location.protocol === "https:" && navigator.serviceWorker) {
-      navigator.serviceWorker.register("/worker.js", { updateViaCache: "none" }).catch(() => {
-        askedForStorage = false;
-      });
+      navigator.serviceWorker.register("/worker.js", { updateViaCache: "none" })
+        .then((registration) => {
+          // An existing icon can already have a worker from a much older release.
+          if (registration.active && !registration.installing) return registration.update();
+        })
+        .catch(() => { askedForStorage = false; });
     }
     if (homeApp) navigator.storage?.persist?.().catch(() => {});
+  }
+}
+function refreshWorker() {
+  if (location.protocol === "https:" && navigator.serviceWorker) {
+    navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});
   }
 }
 function connected(s) {
@@ -490,6 +504,7 @@ async function connect(ticket, expectedKey, action) {
 // discard only a read-only attempt, preserving pairing and pending approvals.
 // The previous attempt holds its own channel and can't replace this one.
 function reconnectNow() {
+  refreshWorker();
   if (connecting) {
     if (!reconnecting) return;
     ++epoch;
@@ -500,9 +515,6 @@ function reconnectNow() {
   void connect(undefined, undefined, waiting ? "joinStatus" : undefined);
 }
 $("retry").onclick = reconnectNow;
-// Use Google's own account and device picker. The remote never receives
-// a PIN, login password, session link or callback from Google.
-$("offlineAccess").href = $("unlockMac").href;
 window.addEventListener("focus", () => {
   if (view === "remote" && model.locked) void poll();
 });
@@ -767,7 +779,7 @@ function show(which, direct = false) {
       );
       list(
         ...(!isInstalled() ? [row("Add to Home Screen", "install", "share")] : []),
-        updateButton(button("Update version", {}, "update"), channel),
+        updater.button(button("Update version", {}, "update")),
         row("Using the remote", "guide", "code"),
         row("Connection help", "help", "wifi"),
       );
@@ -920,7 +932,7 @@ function show(which, direct = false) {
     case "lock": {
       if (model.locked) return show("locked");
       if (!model.permission) return show("permission");
-      p("Unlock on your Mac or with Chrome Remote Desktop if it’s set up." +
+      p("Controls pause until you unlock your Mac." +
         (model.awake ? " Locking ends the Stay awake timer." : ""));
       const confirm = primary("Lock Mac", { confirm: "lock" }, true);
       confirm.disabled = true;

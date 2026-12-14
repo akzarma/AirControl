@@ -75,6 +75,7 @@ final class Pairing {
   private let path: URL
   private let identity: Curve25519.KeyAgreement.PrivateKey
   private let salt = Data((0..<32).map { _ in UInt8.random(in: .min ... .max) })
+  private var lastDownload: [String: Double] = [:]
   private(set) var phones: [Peer]
   private(set) var automaticNearby = true
   private(set) var invite: Invite?
@@ -248,7 +249,7 @@ final class Pairing {
   func handle(
     _ input: Data, stream: Bool = false, voiceID: UUID? = nil, screenID: UUID? = nil,
     address: String = "", home: String? = nil, install: ((String) -> Void)? = nil, roaming: Bool = false,
-    deferred: ((Int, Data) -> Void)? = nil
+    ui: String? = nil, download: (() -> Data)? = nil, deferred: ((Int, Data) -> Void)? = nil
   ) -> (Int, Data)? {
     let tick = now
     guard available else { return (503, Data()) }
@@ -300,6 +301,16 @@ final class Pairing {
       let skew = stream ? 0.45 : 6.0
       guard abs(tick - msg.t) <= skew, tried[raw + nonce] == nil else { return (409, Data()) }
       tried[raw + nonce] = tick + 2 * skew + 0.1
+      // Only the paired, encrypted request path can carry a build when the
+      // installation URL is asleep but the other HTTPS route is connected.
+      if msg.op == "uiPackage" {
+        guard approved, let ui, msg.target == ui, let download else { return (403, Data()) }
+        if let last = lastDownload[wire.key], tick - last < 2 { return (429, Data()) }
+        lastDownload = lastDownload.filter { tick - $0.value < 2 }
+        lastDownload[wire.key] = tick
+        let sealed = try ChaChaPoly.seal(download(), using: keys.reply, authenticating: nonce)
+        return (200, sealed.combined)
+      }
       if let screenID {
         guard let phone = phones.first(where: { $0.owns(wire.key) }),
           phone.canViewScreen
@@ -329,9 +340,10 @@ final class Pairing {
             } catch { deferred(400, Data()) }
           }
         }
-        guard let result = route(
+        guard var result = route(
           msg, wire.key, address: address, home: home, install: install, finishText: finishText)
         else { return nil }
+        if result["name"] != nil, let ui { result["ui"] = ui }
         reply = result
       }
       let sealed = try ChaChaPoly.seal(json(reply), using: keys.reply, authenticating: nonce)

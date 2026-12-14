@@ -56,7 +56,7 @@ struct Brightness {
     return nil
   }
   func set(percent: Int) -> Bool {
-    guard let driver = Self.driver, (1...100).contains(percent), CGDisplayIsActive(display) != 0,
+    guard let driver = Self.driver, (0...100).contains(percent), CGDisplayIsActive(display) != 0,
       CGDisplayIsAsleep(display) == 0, driver.supports(display)
     else { return false }
     return driver.set(display, Float(percent) / 100) == 0

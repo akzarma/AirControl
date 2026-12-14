@@ -289,7 +289,7 @@ export class Channel {
         op === "prepareInstall" || (op === "pair" && extra.confirmation === "home") ? "same-origin" : "omit",
       redirect: "error",
       // A 4 KB edit can take several seconds while the Mac verifies each part.
-      signal: AbortSignal.timeout(op === "state" || (op === "type" && extra.text) ? 5500 : 3200),
+      signal: AbortSignal.timeout(op === "uiPackage" ? 15000 : op === "state" || (op === "type" && extra.text) ? 5500 : 3200),
     });
     if (!r.ok) throw Error(r.status === 429 ? "busy" : "refresh");
     const buffer = await r.arrayBuffer();

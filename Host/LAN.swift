@@ -432,18 +432,22 @@ final class LocalServer {
       }
       if let result = self.engine.handle(
         body, address: self.bridgeToken == nil ? address.debugDescription : h["x-aircontrol-peer"]!,
-        home: home, install: install, roaming: roaming, deferred: reply)
+        home: home, install: install, roaming: roaming, ui: self.revision,
+        download: self.secure ? { self.uiPackage } : nil, deferred: reply)
       {
         reply(result.0, result.1)
       }
     }
   }
-  private func send(
-    _ c: NWConnection, _ code: Int, _ body: Data = Data(), _ type: String = "text/plain",
-    cache: String = "no-store", tag: String? = nil, setupOrigin: String? = nil,
-    cookie: String? = nil, preflight: Bool = false
-  ) {
-    let line = String(code) + " " + (code == 200 ? "OK" : code == 304 ? "Not Modified" : "Error")
+  // Fixed list of public resources. No URLs, cookies, launch links, service
+  // worker or arbitrary file names are accepted from the client.
+  private lazy var uiPackage: Data = {
+    let paths = ["/", "/app.js", "/style.css", "/mic-worklet.js", "/app.webmanifest",
+      "/icon-180.png", "/icon-192.png", "/icon-512.png"]
+    return json(["revision": revision, "policy": policy,
+      "files": Dictionary(uniqueKeysWithValues: paths.map { ($0, files[$0]?.base64EncodedString() ?? "") })])
+  }()
+  private var policy: String {
     let socket = secure ? "wss" : "ws"
     let probe = secure ? "" : " https://\(lan.host):8428/voice-ready"
     let connections = addresses.map { "\(socket)://\($0)" }.joined(separator: " ")
@@ -455,14 +459,21 @@ final class LocalServer {
     let routes = secure ? destinations.map {
       " https://\($0)/hello https://\($0)/control wss://\($0)/pointer wss://\($0)/screen wss://\($0)/voice"
     }.joined() : ""
-    let microphone = secure ? "(self)" : "()"
+    return "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'sha256-\(styleHash)'; img-src 'self'; connect-src 'self' \(connections)\(probe)\(routes); manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+  }
+  private func send(
+    _ c: NWConnection, _ code: Int, _ body: Data = Data(), _ type: String = "text/plain",
+    cache: String = "no-store", tag: String? = nil, setupOrigin: String? = nil,
+    cookie: String? = nil, preflight: Bool = false
+  ) {
+    let line = String(code) + " " + (code == 200 ? "OK" : code == 304 ? "Not Modified" : "Error")
     var headers = [
       "HTTP/1.1 " + line, "Content-Type: " + type,
       "Connection: close", "Cache-Control: " + cache, "X-Content-Type-Options: nosniff",
       "Referrer-Policy: no-referrer", "X-Frame-Options: DENY",
       "Cross-Origin-Resource-Policy: same-origin",
-      "Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'sha256-\(styleHash)'; img-src 'self'; connect-src 'self' \(connections)\(probe)\(routes); manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-      "Permissions-Policy: camera=(), microphone=\(microphone), geolocation=()",
+      "Content-Security-Policy: " + policy,
+      "Permissions-Policy: camera=(), microphone=\(secure ? "(self)" : "()"), geolocation=()",
     ]
     if let cookie { headers.append("Set-Cookie: " + cookie) }
     if let setupOrigin { headers.append("Access-Control-Allow-Origin: " + setupOrigin) }
@@ -470,7 +481,7 @@ final class LocalServer {
       headers += ["Access-Control-Allow-Methods: POST", "Access-Control-Allow-Headers: Content-Type",
         "Access-Control-Max-Age: 600", "Vary: Origin"]
     }
-    if let tag { headers.append("ETag: " + tag) }
+    if let tag { headers += ["ETag: " + tag, "X-AirControl-Revision: " + revision] }
     if code != 304 { headers.append("Content-Length: \(body.count)") }
     headers += ["", ""]
     c.send(

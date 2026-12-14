@@ -31,7 +31,7 @@ if (!critical || !html.includes("app.js?v=" + version) || !html.includes("apple-
 const policy = createHash("sha256").update(critical).digest("base64");
 write("revision.txt", version + "\n" + policy);
 write("index.html", html);
-write("worker.js", read("worker.js").replace("AIRCONTROL_REVISION", version));
+write("worker.js", read("worker.js").replaceAll("AIRCONTROL_REVISION", version));
 const manifest = JSON.parse(read("app.webmanifest"));
 for (const icon of manifest.icons) icon.src += "?v=" + version;
 write("app.webmanifest", JSON.stringify(manifest));

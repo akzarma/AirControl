@@ -231,7 +231,7 @@ def exercise(browser, name, folder, log):
     tap_screen()
     wait("screenImage.width === 960")
     (folder / "locked").touch()
-    expect(app.locator("#unlockMac")).to_be_visible(timeout=6000)
+    expect(app.locator("#lockPanel")).to_be_visible(timeout=6000)
     expect(app.locator("#screenWindow")).to_be_hidden()
     assert app.evaluate("screenImage.width === 1")
     (folder / "locked").unlink()

@@ -1,3 +1,5 @@
+import { stage, selectBuild, validRevision } from "./shell.js";
+
 // iOS can put the web app and a Safari tab in separate storage. Check
 // launch context each time as well as the installation flag where shared.
 const launch = new URLSearchParams(location.search).get("home") === "1";
@@ -63,85 +65,131 @@ export async function ready() {
 
 const current = document.querySelector('meta[name="aircontrol-revision"]').content;
 const release = document.querySelector('meta[name="aircontrol-version"]').content;
-const validRevision = (id) => typeof id === "string" && /^[a-f0-9]{24}$/.test(id);
+const installing = new URL(location.href).searchParams.get("updated");
+let updateReported = false;
 
-// Consume the revision once, after reconnecting, without changing the Home Screen URL.
 export function updateNotice() {
+  if (updateReported || !validRevision(installing)) return;
+  updateReported = true;
   const url = new URL(location.href);
-  const expected = url.searchParams.get("updated");
-  if (!validRevision(expected)) return;
   url.searchParams.delete("updated");
   history.replaceState(null, "", url);
-  return expected === current ? "Updated to " + release : "Version changed. Check again.";
+  return installing === current ? "Updated to " + release : "Waiting for the latest version";
 }
 
-export function updateButton(button, channel) {
-  button.id = "updateVersion";
-  const status = document.createElement("span");
-  status.setAttribute("role", "status");
-  status.textContent = "v" + release;
-  button.append(status);
-  button.onclick = async () => {
-    button.disabled = true;
-    status.textContent = "Checking…";
-    try {
-      // A read-only check must not replace the live channel’s keys or clock.
-      const { h } = await channel.hello(channel.host);
-      if (!validRevision(h.ui)) throw Error("invalid");
-      if (h.ui === current) {
-        status.textContent = "Up to date";
-        return;
-      }
-      if (channel.origin !== location.origin && channel.awayOrigin !== location.origin) {
-        status.textContent = "Update on home Wi-Fi";
-        return;
-      }
-      status.textContent = "Updating…";
-      // Get both critical assets before leaving the working remote. A failed
-      // transfer or a Mac changing builds mid-download leaves this page intact.
-      await Promise.all(
-        ["/app.js", "/style.css"].map(async (path) => {
-          const response = await fetch(path + "?v=" + h.ui, {
-            cache: "reload",
-            redirect: "error",
-            signal: AbortSignal.timeout(6000),
-          });
-          if (
-            !response.ok ||
-            response.headers.get("etag") !== '"' + h.ui + '"' ||
-            !(await response.arrayBuffer()).byteLength
-          )
-            throw Error("incomplete");
-        }),
-      );
-      // Never reload over a different sheet, an unsent draft or a recording.
-      if (!button.isConnected || !button.closest("dialog")?.open || document.hidden) {
-        status.textContent = "Ready";
-        return;
-      }
-      const url = new URL(location.href);
-      url.hash = "";
-      url.searchParams.set("updated", h.ui);
-      location.replace(url);
-    } catch (error) {
-      status.textContent = error.message === "changed" ? "Mac changed" : "Try again";
-    } finally {
-      button.disabled = false;
+// The authenticated state carries the UI revision on every reconnect and
+// poll. One download serves both automatic checks and the optional menu.
+export function updates(getChannel, idle) {
+  let target, ready, task, timer, navigating = false, attempts = 0;
+  let after = installing && current !== installing ? Date.now() + 30000 : 0;
+  const valid = (channel, id) =>
+    channel === getChannel() && channel.savedHost === channel.host && channel.trusted &&
+    channel.persistent && target === id;
+  function apply() {
+    clearTimeout(timer);
+    if (!ready || navigating || !valid(ready.channel, ready.id) || document.hidden) return;
+    if (!idle()) {
+      timer = setTimeout(apply, 600);
+      return;
     }
-  };
-  return button;
+    const url = new URL(location.href);
+    url.hash = "";
+    url.searchParams.set("updated", ready.id);
+    navigating = true;
+    location.replace(url);
+  }
+  async function download(channel, id) {
+    const controlled = location.protocol === "https:" && !!navigator.serviceWorker?.controller && !!window.caches;
+    // A Tailscale icon can be running entirely over its paired Wi-Fi route.
+    // No redirect, origin change, or additional approval on a route change.
+    if (controlled) {
+      try {
+        const bundle = await channel.call("uiPackage", { target: id });
+        if (!valid(channel, id)) return;
+        await stage(id, bundle);
+        if (!valid(channel, id)) return;
+        await selectBuild(id);
+        return;
+      } catch {
+        if (!valid(channel, id)) return;
+      }
+    }
+    // A browser without offline storage can still update over the
+    // installation address. Check its identity before fetching any files.
+    const result = await channel.hello(channel.host, location.origin);
+    if (result.h.ui !== id) throw Error("changed");
+    await stage(id, null, controlled);
+    if (controlled && valid(channel, id)) await selectBuild(id);
+  }
+  async function check(id, manual = false) {
+    if (!validRevision(id)) return "Check connection";
+    const channel = getChannel();
+    if (target !== id || (ready && ready.channel !== channel)) {
+      ready = undefined;
+      target = id;
+      attempts = 0;
+    }
+    if (id === current) return "Up to date";
+    if (!valid(channel, id)) return "Save connection first";
+    if (!manual && (document.hidden || navigating || Date.now() < after)) return;
+    if (task?.id === id && task.channel === channel) return task.promise;
+    const work = { id, channel };
+    task = work;
+    work.promise = (async () => {
+      try {
+        if (!ready) await download(channel, id);
+        if (!valid(channel, id)) return "Checking…";
+        ready = { channel, id };
+        apply();
+        return "Ready";
+      } catch (error) {
+        after = Date.now() + Math.min(30000, 2500 * 2 ** attempts++);
+        return error.message === "changed" ? "Mac changed" : "Retrying automatically";
+      }
+    })().finally(() => {
+      if (task === work) task = undefined;
+    });
+    return work.promise;
+  }
+  function button(node) {
+    node.id = "updateVersion";
+    const status = document.createElement("span");
+    status.setAttribute("role", "status");
+    status.textContent = "v" + release;
+    node.append(status);
+    node.onclick = async () => {
+      node.disabled = true;
+      status.textContent = "Checking…";
+      try {
+        const channel = getChannel();
+        let id;
+        try {
+          id = (await channel.hello(channel.host)).h.ui;
+        } catch (error) {
+          if (error.message === "changed") throw error;
+          id = (await channel.call("state")).ui;
+        }
+        if (channel !== getChannel()) return;
+        if (id !== current) status.textContent = "Updating…";
+        status.textContent = await check(id, true);
+      } catch (error) {
+        status.textContent = error.message === "changed" ? "Mac changed" : "Check connection";
+      } finally {
+        node.disabled = false;
+      }
+    };
+    return node;
+  }
+  return { check, button };
 }
 
 let scheduled;
 export function warmAssets(revision) {
-  if (!validRevision(revision) || scheduled === revision) return;
+  if (revision !== current || scheduled === revision) return;
   scheduled = revision;
-  // A restarted host can be newer than the running page. Cache that build
-  // quietly, without reloading under a finger or destroying an unsent draft.
   const task = async () => {
     if (scheduled !== revision) return;
     const paths = ["/mic-worklet.js", "/app.webmanifest", "/icon-180.png", "/icon-192.png", "/icon-512.png"];
-    if (revision !== current) paths.unshift("/style.css", "/app.js");
     for (const link of document.querySelectorAll('link[rel="apple-touch-startup-image"]')) {
       if (matchMedia(link.media).matches) paths.push(new URL(link.href).pathname);
     }

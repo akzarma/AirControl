@@ -127,7 +127,7 @@ def exercise(browser, engine):
     shutil.copytree(root / "Site", bundle)
     build = (bundle / "revision.txt").read_text().splitlines()[0]
     previous = "a" * 24
-    for name in ("revision.txt", "index.html", "app.webmanifest"):
+    for name in ("revision.txt", "index.html", "app.webmanifest", "worker.js"):
         path = bundle / name
         path.write_text(path.read_text().replace(build, previous))
     context = browser.new_context(
@@ -197,36 +197,46 @@ def exercise(browser, engine):
             "Safari → host restart → independent app key and shared permission passed",
         )
 
+        # Simulate interrupted installation (blocked CSS, both the encrypted
+        # package and network fallback). Keep the last working page live.
+        app.evaluate("""id => {
+          const affected = "/style.css?v=" + id;
+          const request = window.fetch.bind(window);
+          const put = window.Cache?.prototype.put;
+          window.stalled = true;
+          window.fetch = (url, opts) => window.stalled && String(url).endsWith(affected)
+            ? Promise.reject(new Error("drop")) : request(url, opts);
+          if (put) Cache.prototype.put = function(url, body) {
+            return window.stalled && String(url).endsWith(affected)
+              ? Promise.reject(new Error("drop")) : put.call(this, url, body);
+          };
+        }""", build)
     bundle.rename(folder / "Previous")
     bundle.symlink_to(root / "Site")
     with serve(folder):
+        app.evaluate('document.dispatchEvent(new Event("visibilitychange"))')
         expect(app.locator("#remote")).to_be_visible(timeout=9500)
         revision = app.locator('meta[name="aircontrol-revision"]')
         expect(revision).to_have_attribute("content", previous)
         app.tap("#menu")
         update = app.locator("#updateVersion")
         expect(update).to_contain_text("Update version")
-        app.locator("#sheet").evaluate(
-            "sheet => Promise.all(sheet.getAnimations().map(animation => animation.finished))"
-        )
-        app.screenshot(path=root / (engine + "-update.png"))
-        # A partial download must leave the current remote usable.
-        css = site + "style.css?v=" + build
-        app.route(css, lambda route: route.abort())
         update.tap()
-        expect(update).to_contain_text("Try again")
+        expect(update).to_contain_text("Retrying automatically", timeout=8000)
         expect(revision).to_have_attribute("content", previous)
-        app.unroute(css)
-        update.tap()
-        expect(revision).to_have_attribute("content", build)
+        app.tap("#close")
+        app.evaluate("window.stalled = false")
+        # No tap, reinstall, or storage reset after the interrupted update.
+        expect(revision).to_have_attribute("content", build, timeout=21000)
         expect(app.locator("#remote")).to_be_visible()
         expect(app.locator("#notice")).to_contain_text("Updated to")
         expect(app).to_have_url(site + "?home=1")
         expect(app.locator("#padMic")).to_be_hidden()
-        print(
-            engine,
-            "failed update, retry, new revision and saved Home Screen access passed",
-        )
+        app.tap("#menu")
+        update.tap()
+        expect(update).to_contain_text("Up to date")
+        app.tap("#close")
+        print(engine, "partial update, automatic recovery, saved access and manual check passed")
         app.tap("#device")
         expect(app.locator("#sheet")).to_contain_text("Living Room Phone")
         app.tap('[data-show="forget"]')
