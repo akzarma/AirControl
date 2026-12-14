@@ -337,7 +337,8 @@ final class LocalServer {
         return
       }
       if req[0] == "GET" {
-        if path == "/pointer" || path == "/screen" || (self.secure && path == "/voice") {
+        if path == "/pointer" || path == "/screen" ||
+          (self.secure && (path == "/voice" || path == "/sharing")) {
           guard self.streams.count < 16, trusted,
             h["upgrade"]?.lowercased() == "websocket",
             h["connection"]?.lowercased().split(separator: ",").contains(where: {
@@ -350,7 +351,8 @@ final class LocalServer {
             self.send(c, 403)
             return
           }
-          let pipe = PointerStream(c, engine, voice: path == "/voice", screen: path == "/screen")
+          let pipe = PointerStream(c, engine, voice: path == "/voice", screen: path == "/screen",
+            sharing: path == "/sharing")
           self.streams[ObjectIdentifier(c)] = pipe
           pipe.start(key)
         } else if path == "/voice-ready", self.secure {
@@ -457,7 +459,7 @@ final class LocalServer {
       let destinations = ["*.ts.net:8430", "*.lancert.dev:8429"]
     #endif
     let routes = secure ? destinations.map {
-      " https://\($0)/hello https://\($0)/control wss://\($0)/pointer wss://\($0)/screen wss://\($0)/voice"
+      " https://\($0)/hello https://\($0)/control wss://\($0)/pointer wss://\($0)/screen wss://\($0)/voice wss://\($0)/sharing"
     }.joined() : ""
     return "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'sha256-\(styleHash)'; img-src 'self'; connect-src 'self' \(connections)\(probe)\(routes); manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
   }

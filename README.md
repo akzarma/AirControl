@@ -40,8 +40,19 @@
 | Full screen | Toggle the active supported app’s window with Control-Command-F. |
 | Stay awake | Keep the display on for 30 minutes, 1 hour, 2 hours or 3 hours. |
 | Lock | Tap the lock button and confirm. |
+| Unlock Mac | Sign in through Apple Screen Sharing inside the secure PWA after enabling access for this phone. |
 
 <p align="center"><img src="Docs/Landscape.png" width="820" alt="Landscape layout with a side rail, trackpad and playback controls"></p>
+
+## Unlock Mac
+
+<p align="center"><img src="Docs/Unlock.png" width="240" alt="The AirControl locked view on a phone authorized for Apple Screen Sharing"></p>
+
+1. On the Mac, open **System Settings → General → Sharing → Screen Sharing**. Choose **Only these users**, add just your account and turn on Screen Sharing. Leave public requests and the separate VNC password disabled. [Apple’s setup guide](https://support.apple.com/guide/mac-help/mh11848/mac) explains the access list.
+2. Open the installed AirControl icon on the phone. Under **Devices** in the Mac app, match the phone’s device code. Turn on **Unlock Mac** and approve locally. This requires Mouse and keyboard and Screen View. A nearby device never gets Unlock Mac automatically.
+3. When this Mac is locked, tap **Unlock Mac** on the phone. Sign in to Apple Screen Sharing with your Mac account. If macOS displays the lock screen, tap the password field there and use **Keyboard**. AirControl returns to the remote when macOS reports the console unlocked.
+
+This is an experimental feature. Use a trusted network. Enabling Screen Sharing also makes Apple’s service reachable directly on your network. The Mac must already be running AirControl in a signed-in session. It cannot handle FileVault startup or wake a powered-off Mac. The built-in viewer never saves a password. Dismiss it or leave the PWA to disconnect. Turning off the phone’s unlock access in AirControl leaves the separate macOS sharing setting unchanged.
 
 ## Away from Home
 

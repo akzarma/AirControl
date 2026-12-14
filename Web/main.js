@@ -1,3 +1,4 @@
+import { sharing } from "./sharing.js";
 import { screenView } from "./screen.js";
 import { microphone, canDictate } from "./voice.js";
 import { voiceSetup } from "./voice-setup.js";
@@ -152,6 +153,7 @@ const viewer = screenView(
   },
   reportVoiceStopped,
 );
+const loginView = sharing(() => channel, poll);
 let arrows = false;
 function authorize() {
   if (view !== "remote" || arrows || dialog.open) return false;
@@ -184,6 +186,7 @@ function canNavigate() {
 function setMode() {
   $("remote").classList.toggle("macLocked", !!model.locked);
   $("lockPanel").hidden = !model.locked;
+  loginView.update(model);
   const navigation = canNavigate();
   if (!navigation && arrows) {
     cancelHold();
@@ -227,6 +230,7 @@ const page = (id) => {
     $("notice").hidden = true;
   }
   if (id !== "remote") {
+    loginView.close();
     light.cancel();
     sound.cancel();
     playhead.clear();
@@ -328,7 +332,7 @@ function preferWiFi(state) {
   const current = channel, generation = epoch;
   const idle = () =>
     current === channel && generation === epoch && model.homeHost === state.homeHost &&
-    view === "remote" && !document.hidden && !viewer.active() && !dialog.open &&
+    view === "remote" && !document.hidden && !viewer.active() && !loginView.active() && !dialog.open &&
     !heldKey && !link.pending.length && !document.querySelector(":active");
   void current.preferWiFi(state, idle).then((changed) => {
     if (!changed || generation !== epoch || current !== channel) return;
@@ -338,7 +342,7 @@ function preferWiFi(state) {
 }
 const updater = updates(
   () => channel,
-  () => view === "remote" && !connecting && !interruptedDraft && !viewer.active() &&
+  () => view === "remote" && !connecting && !interruptedDraft && !viewer.active() && !loginView.active() &&
     (!dialog.open || sheet === "settings") && !heldKey && !link.pending.length &&
     !document.querySelector(":active, .scrubbing"),
 );
@@ -932,7 +936,7 @@ function show(which, direct = false) {
     case "lock": {
       if (model.locked) return show("locked");
       if (!model.permission) return show("permission");
-      p("Controls pause until you unlock your Mac." +
+      p((model.unlock ? "Use Apple Screen Sharing to sign back in." : "Controls pause until you unlock your Mac.") +
         (model.awake ? " Locking ends the Stay awake timer." : ""));
       const confirm = primary("Lock Mac", { confirm: "lock" }, true);
       confirm.disabled = true;
@@ -1109,6 +1113,7 @@ function reportVoiceStopped() {
   else report();
 }
 function pause() {
+  loginView.close();
   viewer.close(true);
   interruptVoice();
   light.cancel();

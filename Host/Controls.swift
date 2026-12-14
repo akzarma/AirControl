@@ -94,6 +94,12 @@ final class Controls {
     else { return nil }
     return app
   }
+  // Fast user switching alone is never permission to open a login display.
+  var consoleLocked: Bool {
+    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+    return session["CGSSessionScreenIsLocked"] as? Bool == true
+      && session["kCGSSessionOnConsoleKey"] as? Bool == true
+  }
   var locked: Bool {
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
     return session?["CGSSessionScreenIsLocked"] as? Bool == true

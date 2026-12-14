@@ -2,6 +2,7 @@ import AudioToolbox
 import Cocoa
 import CoreImage.CIFilterBuiltins
 import Network
+import LocalAuthentication
 import SwiftUI
 
 final class AppModel: ObservableObject {
@@ -407,6 +408,10 @@ final class AppModel: ObservableObject {
       if self.localVoiceReady, let local = self.local { origins.insert("https://\(local.host):8428") }
       return origins
     }
+    session.lockDisplayAvailable = { [weak self] in
+      guard let self, self.running, self.controls.consoleLocked else { return false }
+      return true
+    }
     session.state = { [weak self] in
       guard let self else { return [:] }
       var result = self.controls.state()
@@ -520,6 +525,25 @@ final class AppModel: ObservableObject {
   }
   func edit(_ phone: Peer, alias: String, pointer: Bool) {
     do { try session.edit(phone.id, alias: alias, pointer: pointer) } catch { failure = true }
+  }
+  func allowUnlock(_ phone: Peer, _ enabled: Bool) {
+    if !enabled {
+      do { try session.allowUnlock(phone, false) } catch { failure = true }
+      return
+    }
+    guard phone.canViewScreen, !controls.locked else { return }
+    // Auto-joined remotes can click controls. Only a local owner approval
+    // can extend an existing, specific pairing to Apple Screen Sharing.
+    let context = LAContext()
+    context.evaluatePolicy(.deviceOwnerAuthentication,
+      localizedReason: "Allow device " + phone.deviceTag + " to request Apple Screen Sharing while this Mac is locked."
+    ) { [weak self] accepted, _ in
+      guard accepted else { return }
+      DispatchQueue.main.async {
+        guard let self, !self.controls.locked, self.running else { return }
+        do { try self.session.allowUnlock(phone, true) } catch { self.failure = true }
+      }
+    }
   }
   func requestScreenPermission() {
     needsScreenAccess = !ScreenView.authorize()

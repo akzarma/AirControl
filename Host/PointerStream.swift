@@ -13,11 +13,20 @@ final class PointerStream {
   private var closing = false
   private let voiceID: UUID?
   private let screenID: UUID?
+  private let sharingID: UUID?
+  private var display: NWConnection?
+  private var displayWrites = 0
+  private var negotiation = 0
+  private var greeting = Data()
   deinit {
+    display?.cancel()
+    if let sharingID { engine.endSharing(sharingID) }
     if let voiceID { engine.voiceEnded(voiceID) }
     if let screenID { engine.screenEnded(screenID) }
   }
-  init(_ connection: NWConnection, _ engine: Pairing, voice: Bool = false, screen: Bool = false) {
+  init(_ connection: NWConnection, _ engine: Pairing, voice: Bool = false, screen: Bool = false,
+    sharing: Bool = false) {
+    sharingID = sharing ? UUID() : nil
     screenID = screen ? UUID() : nil
     voiceID = voice ? UUID() : nil
     self.connection = connection
@@ -43,6 +52,10 @@ final class PointerStream {
   private func checkIdle(_ delay: Double) {
     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
       guard let self else { return }
+      if let id = self.sharingID {
+        if self.engine.isSharing(id) { self.checkIdle(0.5) } else { self.connection.cancel() }
+        return
+      }
       // Five seconds is the deadline for the first authenticated message.
       // A pointer can then sit still while the user dictates. Its next
       // keepalive arrives after eight seconds, even if this timer runs late.
@@ -99,6 +112,10 @@ final class PointerStream {
       case 0x89: send(body, 0x8A)
       case 0x8A: break
       default:
+        if let sharingID {
+          guard share(body, id: sharingID) else { return false }
+          continue
+        }
         // A slow receiver cannot enqueue a backlog of display frames.
         guard screenID == nil || writes == 0 else { return false }
         guard let result = engine.handle(body, stream: true, voiceID: voiceID, screenID: screenID),
@@ -109,7 +126,85 @@ final class PointerStream {
     }
     return true
   }
-  private func send(_ data: Data, _ opcode: UInt8) {
+  // Only a locked console and an individually approved, authenticated
+  // HTTPS device may start the built-in Screen Sharing viewer. The Mac
+  // service, not AirControl, authenticates the user. No configurable target.
+  private func share(_ body: Data, id: UUID) -> Bool {
+    if let display {
+      guard engine.isSharing(id), displayWrites < 16, !body.isEmpty else { return false }
+      // Pin the viewer to RFB 3.8 and Apple's user authentication. Disallow
+      // anonymous access and the legacy VNC-password negotiation.
+      switch negotiation {
+      case 0:
+        guard body == Data("RFB 003.008\n".utf8), !greeting.isEmpty else { return false }
+        negotiation = 1
+      case 1:
+        guard body == Data([30]) else { return false }
+        negotiation = 2
+      default: break
+      }
+      displayWrites += 1
+      display.send(content: body, completion: .contentProcessed { [weak self] error in
+        guard let self else { return }
+        self.displayWrites -= 1
+        if error != nil { self.connection.cancel() }
+      })
+      return true
+    }
+    guard let grant = engine.handle(body, stream: true, sharingID: id),
+          grant.0 == 200, engine.isSharing(id) else { return false }
+    #if AIRCONTROL_TEST
+      // An isolated test binary can never talk to the Mac's login service.
+      let port: NWEndpoint.Port = 18490
+    #else
+      let service = Process()
+      service.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+      service.arguments = ["print", "system/com.apple.screensharing"]
+      service.standardOutput = FileHandle.nullDevice
+      service.standardError = FileHandle.nullDevice
+      do { try service.run() } catch { return false }
+      service.waitUntilExit()
+      guard service.terminationStatus == 0 else { return false }
+      let port: NWEndpoint.Port = 5900
+    #endif
+    let local = NWConnection(host: .ipv4(.loopback), port: port, using: .tcp)
+    display = local
+    local.stateUpdateHandler = { [weak self] state in
+      guard let self else { return }
+      switch state {
+      case .ready:
+        guard self.engine.isSharing(id) else { self.connection.cancel(); return }
+        self.send(grant.1, 0x82) { [weak self] in self?.receiveDisplay(id) }
+      case .failed, .waiting, .cancelled: self.connection.cancel()
+      default: break
+      }
+    }
+    local.start(queue: .main)
+    return true
+  }
+  private func receiveDisplay(_ id: UUID) {
+    display?.receive(minimumIncompleteLength: 1, maximumLength: 65535) {
+      [weak self] bytes, _, end, error in
+      guard let self else { return }
+      guard !end, error == nil, self.engine.isSharing(id), let bytes, !bytes.isEmpty else {
+        self.connection.cancel()
+        return
+      }
+      var output = bytes
+      if self.greeting.count < 12 {
+        self.greeting.append(bytes)
+        if self.greeting.count < 12 { self.receiveDisplay(id); return }
+        guard self.greeting.count == 12,
+          ["RFB 003.889\n", "RFB 003.008\n"].contains(String(decoding: self.greeting, as: UTF8.self))
+        else { self.connection.cancel(); return }
+        output = self.greeting
+      }
+      // At most one outstanding frame. Stop as soon as the owner unlocks,
+      // revokes this phone or leaves the view.
+      self.send(output, 0x82) { [weak self] in self?.receiveDisplay(id) }
+    }
+  }
+  private func send(_ data: Data, _ opcode: UInt8, sent: (() -> Void)? = nil) {
     let n = data.count
     let header: [UInt8]
     if n < 126 {
@@ -125,7 +220,7 @@ final class PointerStream {
       completion: .contentProcessed { [weak self] err in
         guard let self else { return }
         self.writes -= 1
-        if err != nil || opcode == 0x88 { self.connection.cancel() }
+        if err != nil || opcode == 0x88 { self.connection.cancel() } else { sent?() }
       })
   }
 }

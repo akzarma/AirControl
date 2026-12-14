@@ -1959,3 +1959,69 @@ dialog {
   line-height: 32px;
   text-decoration: none;
 }
+
+#unlockMac {
+  flex-shrink: 0;
+  margin-top: 24px;
+}
+#sharing[open] {
+  position: fixed;
+  inset: var(--offset, 0px) 0 auto;
+  margin: 0;
+  padding: var(--top) var(--side) var(--bottom);
+  width: 100%;
+  height: var(--visible, 100dvh);
+  max-width: none;
+  max-height: none;
+  background: var(--surface);
+  color: white;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: auto;
+  overscroll-behavior: contain;
+  gap: 14px;
+}
+#sharing[open] { border-radius: 0; }
+#sharing .sheetHead:before { display: none; }
+#sharingClose { position: absolute; right: 0; }
+#sharingClose svg { width: 17px; height: 17px; }
+#sharing .sheetHead {
+  background: var(--surface);
+  min-height: 48px;
+  flex: none;
+  width: 100%;
+  max-width: 600px;
+  padding: 0;
+}
+#sharing h2 { font-size: 19px; letter-spacing: -0.4px; }
+#sharing p { font-size: 15px; text-align: center; color: var(--dim); line-height: 1.4; }
+#sharingLogin {
+  margin: auto;
+  width: min(100%, 330px);
+}
+#sharingLogin label {
+  display: block;
+  margin: 0 0 18px;
+  font-size: 14px;
+  color: var(--dim);
+}
+#sharing input {
+  margin-top: 6px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  background: #ffffff14;
+  border-radius: 14px;
+  color: white;
+  font-size: 17px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#sharingDisplay { width: 100%; min-height: 100px; flex: 1; overflow: hidden; touch-action: none; }
+#sharing #sharingKeys { margin: 0; width: 150px; text-align: center; border-radius: 28px; }
+@media (max-height: 430px) {
+  #sharing[open] { gap: 6px; }
+  #unlockMac { margin-top: 12px; }
+}

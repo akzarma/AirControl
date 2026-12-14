@@ -752,6 +752,7 @@ def routine(pw, engine):
     visible("#pair")
     page.reload()
     visible("#pair")
+    page.close()
     b.close()
     print(
         engine,

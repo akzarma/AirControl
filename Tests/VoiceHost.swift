@@ -85,10 +85,12 @@ private final class FakePush: DictationProvider {
       }
     #endif
     session.computerName = "Living Room Mac"
+    let locked = { FileManager.default.fileExists(atPath: folder.appendingPathComponent("locked").path) }
+    session.lockDisplayAvailable = locked
     session.state = {
       var result: Fields = [
         "name": session.displayName, "voiceEnabled": true,
-        "flowRunning": true, "permission": true, "player": "Notes", "locked": false, "awake": 0,
+        "flowRunning": true, "permission": true, "player": "Notes", "locked": locked(), "awake": 0,
         "volume": 50, "brightness": 60,
       ]
       #if AIRCONTROL_AWAY_TEST
@@ -172,6 +174,13 @@ private final class FakePush: DictationProvider {
             away.select(.off)
           }
         #endif
+        for action in ["enableLogin", "disableLogin"] {
+          let flag = folder.appendingPathComponent(action)
+          if FileManager.default.fileExists(atPath: flag.path), let phone = session.phones.first {
+            try! session.allowUnlock(phone, action == "enableLogin")
+            try! FileManager.default.removeItem(at: flag)
+          }
+        }
         let review = folder.appendingPathComponent("review")
         if FileManager.default.fileExists(atPath: review.path) {
           try! session.setAutomaticNearby(false)

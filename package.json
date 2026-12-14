@@ -1,6 +1,6 @@
 {
   "name": "aircontrol-remote",
-  "version": "0.9.8",
+  "version": "0.9.9",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -11,7 +11,8 @@
   "dependencies": {
     "@noble/ciphers": "^2.1.1",
     "@noble/curves": "^2.0.1",
-    "@noble/hashes": "^2.0.1"
+    "@noble/hashes": "^2.0.1",
+    "@novnc/novnc": "1.7.0"
   },
   "devDependencies": {
     "esbuild": "^0.27.0"

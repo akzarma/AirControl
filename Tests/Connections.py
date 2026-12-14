@@ -10,6 +10,8 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+from Sharing import sharing
+
 root = Path(sys.argv[1]).resolve()
 site = "https://127.0.0.1:18429/"
 
@@ -187,6 +189,7 @@ def exercise(browser, engine):
             engine,
             "secure Voice install, independent Home Screen mic and no certificate loop passed",
         )
+        sharing(app, folder, engine)
         (folder / "disablePointer").touch()
         app.wait_for_timeout(275)
         app.reload()

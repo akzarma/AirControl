@@ -439,6 +439,16 @@ struct AirWindow: View {
               .help(
                 "Allow this device to view the display under your pointer. Use only on trusted Wi-Fi."
               )
+              Toggle(isOn: Binding(
+                get: { phone.canUnlock },
+                set: { model.allowUnlock(phone, $0) }
+              )) { Text("Unlock Mac").frame(maxWidth: .infinity, alignment: .leading) }
+              .disabled(!phone.canViewScreen)
+              .help("Only this device can request a login screen. Requires Apple Screen Sharing and Mac sign-in.")
+              if phone.canUnlock {
+                Text("Enable Screen Sharing in System Settings → General → Sharing for your account only.")
+                  .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+              }
             }.toggleStyle(.switch).controlSize(.small).font(.callout)
             Divider()
           }

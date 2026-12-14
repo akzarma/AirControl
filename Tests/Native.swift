@@ -6,7 +6,17 @@ import Foundation
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let fresh = Peer(id: "test", name: "iPhone", added: Date(), pointer: true)
-    precondition(fresh.canViewScreen)
+    precondition(fresh.canViewScreen && !fresh.canUnlock)
+    var localOnly = fresh
+    localOnly.unlockKey = localOnly.id
+    precondition(localOnly.canUnlock)
+    localOnly.homeKey = "different"
+    precondition(!localOnly.canUnlock)
+    localOnly.unlockKey = localOnly.homeKey
+    precondition(localOnly.canUnlock)
+    localOnly.screenView = false
+    precondition(!localOnly.canUnlock)
+    print("PASS · Unlock needs an explicit grant to the exact phone key and active Screen View permission")
     var disabled = fresh
     disabled.pointer = false
     precondition(!disabled.canViewScreen)
