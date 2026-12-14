@@ -13,6 +13,19 @@ Apple’s [Network framework](https://developer.apple.com/documentation/technote
 
 **Home Screen limitation.** The Apple APIs reviewed here expose no Safari JavaScript equivalent for starting that peer-to-peer link. A cached web remote can reopen its interface and retry known addresses. If every address is unreachable, the cached interface alone cannot discover the Mac’s new address. See Apple’s [local network privacy guidance](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) for the distinction between web requests and native Bonjour browsing.
 
+## Same Wi-Fi in the Home Screen app
+
+The web remote can resolve a **known** local name without browsing for devices. Starting in 0.12.0, an authenticated state reply gives the installed remote a stable AirControl name ending in `.local`, a second name from macOS and public fingerprints for future short-lived certificates. The app remembers these alongside the existing pairing. A new IP address doesn’t change the pairing or move the Home Screen app to another origin.
+
+1. After a network change the Mac rebinds the local service and advertises the same AirControl name at its current private IPv4 address. The Mac’s system name stays unchanged.
+2. On [Safari 26.4 or newer](https://webkit.org/blog/17862/webkit-features-for-safari-26-4/), the installed HTTPS app tries that name over WebTransport on UDP 8431. [Certificate hashes](https://www.w3.org/TR/webtransport/#certificate-hashes) let the browser check the local endpoint without installing a certificate in iOS. The Mac renews its transport certificate every 12 days. The phone refreshes its rolling set of fingerprints in the background.
+3. The helper binds to the active LAN address and accepts traffic from the local subnet. It passes only the supported request and stream types to the app over loopback. The Mac checks the installation origin and the saved device key. Automatic enrollment is unavailable on this transport.
+4. The remote verifies the saved Mac identity, reads authenticated state and tests the pointer when permitted. It can also use saved HTTPS addresses and an available Tailscale connection. Only read-only requests race. The app never replays interrupted input.
+
+An already cached remote can use this local path without public DNS, internet or a VPN. The devices must be able to reach each other. Some guest networks block multicast DNS, local UDP or all traffic between guests. Older browsers retain the previous HTTPS routes. An older installation that has never received this update still needs one working original or previously saved route. When no route is available the remote keeps the saved pairing and retries.
+
+Run `(cd Tools/WiFi && CGO_ENABLED=0 go test ./...)` for certificate rotation, restart and network scope. With UDP 8431 available, `bash Tests/wifi.sh` uses an isolated Apple WebKit view, temporary credentials and a synthetic Mac. It closes the original HTTPS address, checks a mismatched fingerprint, then exercises local control, simulated voice and screen data, an update download and foreground recovery. It does not connect to Tailscale or change the system trust store.
+
 ## Evidence from the Mac
 
 REA inspected the `arm64e` Mach-O load commands of four installed components. Each row lists selected framework dependencies and its original `inspect_macho` evidence ID.

@@ -39,6 +39,8 @@ final class AppModel: ObservableObject {
   @Published private(set) var sharingWith: String?
   @Published var needsScreenAccess = false
   private var server: LocalServer?
+  private let wifi = WiFiRoute()
+  private let paths = NWPathMonitor()
   private lazy var nearby = NearbyHost(session)
   @Published private(set) var nearbyReady = false
   @Published var nearbyEnabled = !UserDefaults.standard.bool(forKey: "nearbyOff") {
@@ -240,6 +242,19 @@ final class AppModel: ObservableObject {
       origins.insert("https://\(name):8428")
     }
     return origins
+  }
+
+  // An installed private-origin PWA can still run from its cache on a
+  // LAN after Away has been switched off. This list applies only to the
+  // local, paired-only transport and never starts or authenticates a VPN.
+  private var wifiOrigins: Set<String> {
+    var result = trustedOrigins
+    if let host = local?.host, LocalServer.validHost(host) {
+      result.insert("https://\(host):8428")
+    }
+    if let host = UserDefaults.standard.string(forKey: "aircontrol.wifi.savedOrigin"),
+      LocalServer.validAwayHost(host) { result.insert("https://\(host):8430") }
+    return result
   }
 
   private func prepareAutomatic(renew: Bool = false) {
@@ -490,6 +505,10 @@ final class AppModel: ObservableObject {
       self.updateAvailability()
     }
     network()
+    // React immediately when the interface comes back. The timer also
+    // covers DHCP renewals that leave the system path unchanged.
+    paths.pathUpdateHandler = { [weak self] _ in self?.network() }
+    paths.start(queue: .main)
     wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
     ) { [weak self] _ in self?.network(force: true) }
@@ -514,11 +533,13 @@ final class AppModel: ObservableObject {
     }
   }
   func stop() {
+    paths.cancel()
     timer?.invalidate()
     if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
     away.onAvailabilityChange = {}
     nearby.changed = { _ in }
     nearby.stop()
+    wifi.stop()
     session.available = false
     away.stop()
     screen.stop()
@@ -612,6 +633,9 @@ final class AppModel: ObservableObject {
   // Away terminates on loopback. A Wi-Fi rebind must never take down its
   // helper, rotate a live invitation or reset the shared phone session.
   private func updateAvailability() {
+    if let name = away.wifiClientHost, LocalServer.validAwayHost(name) {
+      UserDefaults.standard.set(name, forKey: "aircontrol.wifi.savedOrigin")
+    }
     if awayInstallURL != away.address { awayInstallURL = away.address }
     let wasAvailable = session.available
     session.available = running
@@ -632,6 +656,12 @@ final class AppModel: ObservableObject {
     }
     refresh()
   }
+  private func maintainWiFi() {
+    #if !AIRCONTROL_TEST
+      guard !paused, lanRunning, let lan = local else { wifi.stop(); return }
+      wifi.maintain(lan, session, web, support) { [weak self] in self?.wifiOrigins ?? [] }
+    #endif
+  }
   func network(force: Bool = false, current: LAN? = LAN.current()) {
     let lan = paused ? nil : current
     #if !AIRCONTROL_AWAY_TEST
@@ -645,9 +675,11 @@ final class AppModel: ObservableObject {
       startAway()
     }
     if !force, local == lan, (paused || issue != nil && lan == nil || lanRunning || Date() < retryLAN) {
+      maintainWiFi()
       return
     }
     retryLAN = Date().addingTimeInterval(9)
+    wifi.stop()
     closeLANVoice()
     server?.stop()
     server = nil
@@ -665,6 +697,7 @@ final class AppModel: ObservableObject {
       created.start { [weak self, weak created] problem in
         guard let self, let created, self.server === created else { return }
         self.lanRunning = problem == nil
+        self.maintainWiFi()
         if problem != nil { self.closeLANVoice() }
         self.issue = problem
         self.updateAvailability()

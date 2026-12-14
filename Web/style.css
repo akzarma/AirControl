@@ -196,6 +196,9 @@ header:has([data-op="back"][hidden]) #device {
   border-radius: 50%;
   flex: none;
 }
+#remote[aria-busy="true"] .dot {
+  background: #ffb340;
+}
 #device svg {
   width: 14px;
   height: 14px;

@@ -98,3 +98,53 @@ await connect(home);
 assert(calls.every(([op, origin]) => ["hello", "state"].includes(op) &&
   [home, hotel, vpn, bonjour].includes(origin)));
 console.log("PASS · private PWA migration, new Wi-Fi, VPN offline, stale identity, route races and retry");
+
+// A private Home Screen installation can use the local link with no VPN,
+// no valid public DNS record and no Voice certificate. Exercise fallback
+// and return with the same saved identity without contacting real hosts.
+const { LocalWiFi, savedWiFi, pinsFor } = await import("../Web/wifi.js");
+const period = 12 * 86400000;
+const route = {
+  name: "aircontrol-abcde12345abcde12345.local", bonjour: "studio.local",
+  first: Math.floor(Date.now() / period), stamp: "a".repeat(24),
+  hashes: crypto.getRandomValues(Buffer.alloc(160 * 32)).toString("base64"),
+};
+assert(!savedWiFi({ ...route, name: "aircontrol-abcde12345abcde12345.local.test" }));
+assert(!savedWiFi({ ...route, hashes: "" }));
+assert.equal(pinsFor(route, (route.first + 1) * period).length, 3);
+assert.equal(pinsFor(route, (route.first + 190) * period).length, 0);
+const stable = "https://" + route.name + ":8431";
+const open = new Set();
+globalThis.WebTransport = class {
+  constructor(url, options) {
+    assert.equal(new URL(url).pathname, "/wifi");
+    assert(options.serverCertificateHashes.length);
+    this.ready = Promise.resolve();
+    this.closed = new Promise(resolve => this.finish = resolve);
+    open.add(this);
+  }
+  close() { open.delete(this); this.finish(); }
+};
+LocalWiFi.prototype.packet = function() { return fetch(this.origin + "/hello"); };
+const saved = JSON.parse(data);
+routes = new Map([[home, { ...state, wifiRoute: route }]]);
+await connect(home);
+assert.equal(JSON.parse(data).wifiRoute.stamp, route.stamp);
+calls.length = 0;
+routes = new Map([[stable, { name: "Mac", awayState: "off" }]]);
+const direct = await connect(stable);
+assert.deepEqual(calls.splice(0), [["hello", stable], ["state", stable]]);
+assert.equal(open.size, 1);
+routes = new Map([[vpn, state]]);
+await direct.open(undefined, true);
+assert.equal(direct.origin, vpn);
+assert.equal(open.size, 0);
+routes = new Map([[stable, state]]);
+direct.retryWiFiAt = 0;
+assert(await direct.preferWiFi(state, () => true));
+assert.equal(direct.origin, stable);
+assert.equal(JSON.parse(data).host, saved.host);
+assert.equal(JSON.parse(data).secret, saved.secret);
+direct.closeLocal();
+assert.equal(open.size, 0);
+console.log("PASS · saved Tailscale icon uses Bonjour alone, falls back, then returns without pairing");

@@ -1,5 +1,6 @@
 import { x25519 } from "@noble/curves/ed25519.js";
 import { directID, nearbyPacket, NearbyStream } from "./nearby.js";
+import { LocalWiFi, localNames, savedWiFi } from "./wifi.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
@@ -42,6 +43,7 @@ export class Channel {
     this.retryWiFiAt = 0;
     this.networks = [];
     if (secure && this.trusted) {
+      this.wifiRoute = savedWiFi(old.wifiRoute);
       if (!tailnetPage && isAwayHost(old?.away)) this.away = old.away;
       const previous = tailnetPage ? old.wifi : isHomeHost(location.hostname) && old.home;
       this.networks = recentNetworks([previous, ...(Array.isArray(old.networks) ? old.networks : [])]);
@@ -81,6 +83,7 @@ export class Channel {
           home: !tailnetPage ? this.networks[0] : undefined,
           wifi: tailnetPage ? this.networks[0] : undefined,
           networks: this.networks,
+          wifiRoute: this.wifiRoute,
           bonjour: this.bonjour,
           advertised: this.advertised,
           name: this.name,
@@ -96,6 +99,8 @@ export class Channel {
     }
   }
   remove() {
+    this.closeLocal();
+    this.wifiRoute = undefined;
     try {
       localStorage.removeItem(store);
     } catch {}
@@ -120,9 +125,12 @@ export class Channel {
     // Keep that hint separate from working routes until authentication.
     const advertised = isHomeHost(state.homeHost) ? state.homeHost : this.advertised;
     const direct = directOrigin(state.homeHost) === this.origin ? state.homeHost : undefined;
+    const route = savedWiFi(state.wifiRoute) ?? this.wifiRoute;
     if (name !== this.away || bonjour !== this.bonjour || advertised !== this.advertised ||
-        (direct && direct !== this.networks[0])) {
-      if (advertised !== this.advertised || bonjour !== this.bonjour) this.retryWiFiAt = 0;
+        route !== this.wifiRoute || (direct && direct !== this.networks[0])) {
+      if (advertised !== this.advertised || bonjour !== this.bonjour || route !== this.wifiRoute)
+        this.retryWiFiAt = 0;
+      this.wifiRoute = route;
       this.away = name;
       this.bonjour = bonjour;
       this.advertised = advertised;
@@ -139,7 +147,14 @@ export class Channel {
   }
   socket(path) {
     if (directID) return new NearbyStream(path);
+    if (this.localLink) return this.localLink.socket(path);
     return new WebSocket(this.origin.replace(/^http/, "ws") + path);
+  }
+  closeLocal() {
+    this.localLink?.close();
+    this.localLink = undefined;
+    this.cancelRoutes?.();
+    this.cancelRoutes = undefined;
   }
   async checkAway() {
     return (await this.checkRoute(this.awayOrigin)).elapsed;
@@ -151,7 +166,7 @@ export class Channel {
     const start = performance.now();
     const reply = await this.call("state", {}, origin);
     if (!reply.name || reply.error) throw Error("unavailable");
-    if (wifi) {
+    if (wifi && !this.localLink) {
       const host = isBonjourHost(wifi) ? reply.bonjourHost : reply.homeHost;
       if (host !== wifi || (tailnetPage && (reply.awayHost ?? reply.wifiClientHost) !== location.hostname))
         throw Error("unavailable");
@@ -159,7 +174,8 @@ export class Channel {
     const elapsed = Math.ceil(performance.now() - start);
     if (reply.pointer) {
       await new Promise((resolve, reject) => {
-        const socket = new WebSocket(origin.replace(/^https:/, "wss:") + "/pointer");
+        const socket = this.localLink?.origin === origin ? this.localLink.socket("/pointer")
+          : new WebSocket(origin.replace(/^https:/, "wss:") + "/pointer");
         let packet;
         const done = (ok) => {
           clearTimeout(deadline);
@@ -190,23 +206,25 @@ export class Channel {
   // advertise a different route for the live controls and signed-in updates.
   async preferWiFi(state, idle) {
     if (!this.trusted || !this.usingAway || (tailnetPage && state.awayHost !== location.hostname)) return false;
-    const hosts = [state.homeHost, state.bonjourHost].filter((host) => directOrigin(host));
+    const routes = this.wifiCandidates([state.homeHost, state.bonjourHost]);
     // A Mac that is waking or changing interfaces may briefly have no LAN
     // address to advertise. Retain the verified route until its replacement
     // passes both checks. Every reconnect still checks the saved identity.
-    if (!hosts.length || this.checkingWiFi || performance.now() < this.retryWiFiAt || !idle())
+    if (!routes.size || this.checkingWiFi || performance.now() < this.retryWiFiAt || !idle())
       return false;
     this.checkingWiFi = true;
     try {
-      const { next, reply } = await Promise.any(hosts.map((host) =>
-        this.candidate(this.savedHost, directOrigin(host), host)));
-      if (!idle() || !this.usingAway) return false;
+      const { next, reply } = await this.choose(this.savedHost, routes);
+      if (!idle() || !this.usingAway) {
+        next.localLink?.close();
+        return false;
+      }
       Object.assign(this, next);
       this.learnRoutes(reply);
       return true;
     } catch {
       // Stay on the working private connection while away from this LAN.
-      this.retryWiFiAt = performance.now() + 15000;
+      this.retryWiFiAt = performance.now() + (this.wifiRoute ? 6500 : 15000);
       return false;
     } finally {
       this.checkingWiFi = false;
@@ -219,7 +237,8 @@ export class Channel {
   }
   async hello(expectedKey, origin = this.origin) {
     const started = performance.now();
-    const response = directID ? new Response(await nearbyPacket(0)) : await fetch(origin + "/hello", {
+    const response = directID ? new Response(await nearbyPacket(0))
+      : this.localLink?.origin === origin ? await this.localLink.packet() : await fetch(origin + "/hello", {
       cache: "no-store",
       redirect: "error",
       // A cold VPN or cellular radio can take several seconds to wake. This
@@ -237,9 +256,15 @@ export class Channel {
   }
   // A candidate has its own clock and derived keys. A late reply on the
   // losing route must never overwrite the live connection.
-  async candidate(expectedKey, origin, wifi) {
+  async candidate(expectedKey, origin, wifi, links) {
     const next = Object.create(this);
-    next.establish(await this.hello(expectedKey, origin));
+    next.localLink = undefined;
+    if (origin.endsWith(":8431")) {
+      next.localLink = new LocalWiFi(origin, this.wifiRoute);
+      links.add(next.localLink);
+      await next.localLink.open();
+    }
+    next.establish(await next.hello(expectedKey, origin));
     const reply = wifi
       ? (await next.checkRoute(origin, wifi)).reply
       : await next.call("state");
@@ -248,25 +273,46 @@ export class Channel {
       throw Error("unavailable");
     return { next, reply };
   }
+  wifiCandidates(hosts) {
+    const routes = new Map();
+    for (const name of localNames(this.wifiRoute)) routes.set("https://" + name + ":8431", name);
+    for (const host of hosts) {
+      const origin = directOrigin(host);
+      if (origin && origin !== location.origin) routes.set(origin, host);
+    }
+    return routes;
+  }
   async open(expectedKey, preferLocal = false) {
+    this.closeLocal();
     if (!secure || !this.trusted || !preferLocal) {
       this.establish(await this.hello(expectedKey, location.origin));
       return;
     }
     // Only the installation and routes learned from the paired Mac. Never
     // search a subnet, downgrade to HTTP, or race a pairing or a control.
-    const routes = new Map();
-    if (this.awayOrigin && performance.now() < this.retryWiFiAt) routes.set(this.awayOrigin);
-    for (const host of [this.advertised || this.networks[0], this.bonjour, ...this.networks]) {
-      const origin = directOrigin(host);
-      if (origin && origin !== location.origin) routes.set(origin, host);
-    }
+    const local = this.wifiCandidates([this.advertised || this.networks[0], this.bonjour, ...this.networks]);
+    const routes = this.awayOrigin && performance.now() < this.retryWiFiAt && !localNames(this.wifiRoute).length
+      ? new Map([[this.awayOrigin, undefined], ...local]) : local;
     routes.set(location.origin);
     if (this.awayOrigin) routes.set(this.awayOrigin);
+    const { next, reply } = await this.choose(expectedKey, routes);
+    Object.assign(this, next);
+    if (this.usingAway && routes.size > 1) this.retryWiFiAt = performance.now() + 3000;
+    return reply;
+  }
+  async choose(expectedKey, routes) {
+    this.cancelRoutes?.();
+    const links = new Set();
+    let cancelled = false;
+    const cancel = this.cancelRoutes = () => {
+      cancelled = true;
+      for (const link of links) link.close();
+    };
     const [[primary, wifi], ...alternates] = routes;
     const attempt = async (origin, name) => {
       try {
-        return await this.candidate(expectedKey, origin, name);
+        if (cancelled) throw Error("offline");
+        return await this.candidate(expectedKey, origin, name, links);
       } catch (error) {
         // A stale lease can now belong to somebody else. Only the original
         // installation address can signal a changed Mac identity.
@@ -274,26 +320,34 @@ export class Channel {
         throw error;
       }
     };
-    // After a Wi-Fi failure give the private path a head start, without
-    // excluding Wi-Fi if it has already recovered. Only read state and probe
-    // the pointer here. Pairing, clicks, keystrokes and voice are never raced.
+    // Give the stable LAN name a short head start. Never race a user action.
     const first = attempt(primary, wifi);
-    let timer;
+    let timer, retry;
     try {
       const fast = !alternates.length ? await first : await Promise.race([
         first.catch(() => null),
-        new Promise((resolve) => (timer = setTimeout(resolve, 90))),
+        new Promise((resolve) => (timer = setTimeout(resolve, primary.endsWith(":8431") ? 220 : 90))),
       ]);
-      const { next, reply } = fast || await Promise.any([
-        first, ...alternates.map(([origin, host]) => attempt(origin, host)),
-      ]);
-      Object.assign(this, next);
-      if (this.usingAway && alternates.length) this.retryWiFiAt = performance.now() + 3000;
-      return reply;
+      const remaining = () => {
+        const probes = [first, ...alternates.map(([origin, host]) => attempt(origin, host))];
+        // A newly announced address may arrive after the first lookup.
+        // Give it a fresh resolution while an older request is still asleep.
+        if (primary.endsWith(":8431")) probes.push(new Promise((resolve, reject) => {
+          retry = setTimeout(() => attempt(primary, wifi).then(resolve, reject), 1200);
+        }));
+        return Promise.any(probes);
+      };
+      const { next, reply } = fast || await remaining();
+      if (cancelled) throw Error("offline");
+      links.delete(next.localLink);
+      return { next, reply };
     } catch (error) {
       throw error.errors?.find((e) => e.message === "changed") || error;
     } finally {
       clearTimeout(timer);
+      clearTimeout(retry);
+      if (this.cancelRoutes === cancel) this.cancelRoutes = undefined;
+      cancel();
     }
   }
   establish({ host, h, origin, started: before }) {
@@ -328,9 +382,15 @@ export class Channel {
   }
   async call(op, extra = {}, origin = this.origin) {
     const start = performance.now();
+    if (secure && (op === "state" || op === "pair") && typeof WebTransport === "function")
+      extra = { ...extra, wifiStamp: this.wifiRoute?.stamp || "" };
     const packet = this.pack(op, extra);
 
-    const r = directID ? new Response(await nearbyPacket(1, packet.body)) : await fetch(origin + "/control", {
+    const r = directID ? new Response(await nearbyPacket(1, packet.body))
+      : this.localLink?.origin === origin
+        ? await this.localLink.packet(packet.body,
+          op === "uiPackage" ? 15000 : op === "type" ? 5500 : op === "state" ? 1300 : 3000)
+        : await fetch(origin + "/control", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: packet.body,

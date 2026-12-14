@@ -132,7 +132,7 @@ const link = new PointerLink((reason) => {
     void send("state");
     return;
   }
-  const fallback = channel.failedWiFi();
+  const fallback = channel.failedWiFi() || !!channel.wifiRoute;
   setTimeout(() => {
     if (view === "remote" && !document.hidden && !connecting && !link.socket) void connect();
   }, fallback ? 0 : 1350);
@@ -302,6 +302,8 @@ async function refreshNearby() {
 }
 function lost(e) {
   clearTimeout(joinTimer);
+  $("remote").removeAttribute("aria-busy");
+  channel.closeLocal();
   waiting = false;
   pause();
   ++epoch;
@@ -314,9 +316,9 @@ function lost(e) {
       : e?.message === "version"
         ? "Reload AirControl to use the latest version."
         : directID ? "Looking for this Mac nearby. Leave Wi-Fi and Bluetooth on."
-        : channel.away || tailnetPage
-          ? "No reply over Wi-Fi or Tailscale. Check Tailscale on this iPhone. " +
-            (channel.trusted ? "Your Mac is saved. Retrying automatically." : "Retrying automatically.")
+        : channel.trusted
+          ? "Your Mac is saved. Looking for it on Wi-Fi" +
+            (channel.away || tailnetPage ? " and your private network." : ".")
           : "Retrying automatically. Keep AirControl open on your Mac and join the same Wi-Fi.";
   page("offline");
   $("retry").textContent = "Try Again";
@@ -458,11 +460,24 @@ async function connect(ticket, expectedKey, action) {
   connecting = true;
   reconnecting = channel.trusted && channel.persistent && !ticket && !action;
   const generation = ++epoch;
+  const switching = reconnecting && view === "remote" && !directID;
+  if (switching) $("remote").setAttribute("aria-busy", "true");
   $("retry").textContent = "Connecting…";
   try {
     link.close();
     resetPad();
-    const verified = await channel.open(expectedKey, !ticket && !action);
+    let verified;
+    try {
+      verified = await channel.open(expectedKey, !ticket && !action);
+    } catch (error) {
+      // A router can withdraw the previous address before the new Bonjour
+      // record arrives. Keep the controls in place for a short handoff.
+      if (!switching || !channel.wifiRoute || ["changed", "version"].includes(error.message))
+        throw error;
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      if (generation !== epoch) return;
+      verified = await channel.open(expectedKey, true);
+    }
     if (generation !== epoch) return;
     warmAssets(channel.ui);
     if (channel.savedHost && action !== "joinStatus") {
@@ -508,7 +523,10 @@ async function connect(ticket, expectedKey, action) {
   } catch (e) {
     if (generation === epoch) lost(e);
   } finally {
-    if (generation === epoch) connecting = false;
+    if (generation === epoch) {
+      connecting = false;
+      $("remote").removeAttribute("aria-busy");
+    }
   }
 }
 // iOS may suspend a fetch before the timeout fires. After a network change
@@ -520,6 +538,7 @@ function reconnectNow() {
   if (connecting) {
     if (!reconnecting) return;
     ++epoch;
+    channel.closeLocal();
     channel = new Channel();
     connecting = false;
   }
@@ -603,6 +622,13 @@ async function send(op, extra = {}) {
       return;
     }
     channel.failedWiFi();
+    if (channel.trusted && channel.wifiRoute && !document.hidden) {
+      // Do not flash an offline sheet or replay the failed command when a
+      // different path can take over immediately.
+      pause();
+      void connect();
+      return;
+    }
     lost(e);
     if (!document.hidden) void connect(); // Refresh state only. Never replay a control.
   }
@@ -913,7 +939,8 @@ function show(which, direct = false) {
         p("Connected directly to your Mac.");
       } else {
         list(row("Away from Home", "away", "away"));
-        p(channel.usingAway ? "Connected over Tailscale" : "On this network · " + new URL(channel.origin).host);
+        p(channel.usingAway ? "Connected over Tailscale" : channel.localLink
+          ? "Connected directly over Wi-Fi" : "On this network · " + new URL(channel.origin).host);
       }
       if (!model.permission) list(row("Enable Mac controls", "permission", "mac"));
       list(button("Forget This Mac", { show: "forget" }, "x", false, true));
@@ -999,11 +1026,11 @@ function show(which, direct = false) {
         choose.onclick = () => nearbyAction("choose");
         break;
       }
-      if (tailnetPage || channel.away) {
+      if (channel.trusted || tailnetPage || channel.away) {
         steps(
           "Keep the Mac awake with AirControl open.",
-          "Connect Tailscale on both devices using the same account.",
-          "Return to this app. It retries automatically, even after a network change.",
+          "On the same Wi-Fi, AirControl finds your saved Mac automatically. Guest networks can isolate devices.",
+          ...(tailnetPage || channel.away ? ["Away from Wi-Fi, AirControl can use Tailscale."] : []),
         );
         if (channel.trusted) p("Your Mac is still saved.");
         break;
@@ -1117,7 +1144,7 @@ function nextPoll() {
         nextPoll();
       }
     },
-    playhead.visible() ? 1150 : 2500,
+    playhead.visible() || channel.localLink || (view === "loading" && channel.wifiRoute) ? 1150 : 2500,
   );
 }
 nextPoll();
@@ -1151,7 +1178,7 @@ document.addEventListener("visibilitychange", () => {
   else if (view === "remote" || view === "offline" || view === "pair" ||
            (view === "loading" && connecting && reconnecting)) reconnectNow();
 });
-window.addEventListener("pagehide", pause);
+window.addEventListener("pagehide", () => { pause(); channel.closeLocal(); });
 function networkChanged() {
   channel.retryWiFiAt = 0;
   if (document.hidden) return;

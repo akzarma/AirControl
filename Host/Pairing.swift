@@ -65,6 +65,7 @@ struct Message: Decodable {
   var special: String?
   var audio: String?
   var target: String?
+  var wifiStamp: String?
   var x: Int?
   var y: Int?
   var pointer: Bool { ["move", "click", "secondary", "scroll", "probe"].contains(op) }
@@ -142,6 +143,7 @@ final class Pairing {
   private var lastAwayRequest = -Double.infinity
   var available = true
   var state: () -> Fields = { [:] }
+  var wifiRoute: Fields?
   var keyboardTarget: () -> Fields = { [:] }
   var insertText: ((Message, @escaping () -> Bool, @escaping (String?) -> Void) -> Void)?
   var voice: (Message, UUID, String) -> Fields = { _, _, _ in ["error": "Voice is off on your Mac."]
@@ -561,7 +563,12 @@ final class Pairing {
     var result = state()
     // Sample after reading the controls. A phone's first HTTPS request can
     // spend seconds waking its VPN before the Mac sees any traffic.
-    if m.op == "state" { result["clock"] = now }
+    if m.op == "state" || m.op == "pair" {
+      if m.op == "state" { result["clock"] = now }
+      if let stamp = m.wifiStamp, let wifiRoute, stamp != wifiRoute["stamp"] as? String {
+        result["wifiRoute"] = wifiRoute
+      }
+    }
     result["pointer"] = phone.pointer == true
     result["screenView"] = phone.canViewScreen
     result["unlock"] = phone.canUnlock && phone.unlockKey == id

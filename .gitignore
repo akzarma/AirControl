@@ -19,6 +19,7 @@ VoiceIdentity.json
 AutomaticHTTPS/
 Tools/Lancert/lancert
 Tools/Away/away
+Tools/WiFi/wifi
 Tailnet/
 *.crt
 *.cer

@@ -83,15 +83,22 @@ final class LocalServer {
   private let bridgeToken: String?
   var boundPort: UInt16? { listener.port?.rawValue }
   private(set) var awayHost: String?
+  private var wifiHost: String?
   // Reuse the existing Home Screen key only from this Mac’s own HTTPS sites.
   var roamingOrigins: () -> Set<String> = { [] }
   private var addresses: [String] {
+    if let wifiHost { return [wifiHost + ":8431"] }
     if bridgeToken != nil { return awayHost.map { [$0 + ":8430"] } ?? [] }
     return (automaticHost.map { [$0] } ?? [lan.ip, lan.host]).map { "\($0):\(port)" }
   }
   func activateBridge(_ host: String) -> Bool {
     guard bridgeToken != nil, Self.validAwayHost(host) else { return false }
     awayHost = host
+    return true
+  }
+  func activateWiFi(_ host: String) -> Bool {
+    guard bridgeToken != nil, awayHost == nil, Self.validHost(host) else { return false }
+    wifiHost = host
     return true
   }
   private var origin: String { secure ? "https://" : "http://" }
@@ -336,6 +343,12 @@ final class LocalServer {
       let roaming = self.secure && source != self.origin + host
         && source.map { self.roamingOrigins().contains($0) } == true
       let trusted = source == self.origin + host || roaming
+      // Wi-Fi recovery is only for this Mac's installed HTTPS remotes.
+      // Require an existing origin and a saved key, even with auto-join on.
+      if self.wifiHost != nil && !roaming {
+        self.send(c, 403)
+        return
+      }
       if req[0] == "OPTIONS", path == "/control", roaming,
         h["access-control-request-method"] == "POST"
       {
@@ -466,7 +479,7 @@ final class LocalServer {
     #endif
     let routes = secure ? destinations.map {
       " https://\($0)/hello https://\($0)/control wss://\($0)/pointer wss://\($0)/screen wss://\($0)/voice wss://\($0)/sharing"
-    }.joined() : ""
+    }.joined() + " https://*.local:8431/wifi" : ""
     return "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'sha256-\(styleHash)'; img-src 'self'; connect-src 'self' \(connections)\(probe)\(routes); manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
   }
   private func send(
