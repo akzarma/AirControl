@@ -18,6 +18,16 @@ struct VoiceSetup: View {
   @State private var checking = false
   @State private var paired = false
 
+  private var travelSetting: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Toggle("Follow Wi-Fi changes automatically", isOn: Binding(
+        get: { model.automatic?.followsNetworks == true },
+        set: { model.followNetworks($0) }))
+      Text("Lancert publishes and keeps a random hostname and each new private IP. This doesn’t change who can connect.")
+        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
   private var automaticSetup: some View {
     VStack(alignment: .leading, spacing: 10) {
       if model.automaticBusy {
@@ -124,6 +134,7 @@ struct VoiceSetup: View {
         } else if !model.automaticStatus.isEmpty {
           Text(model.automaticStatus).foregroundStyle(.orange)
         }
+        if model.automatic?.approved == true { travelSetting }
         HStack {
           Button("Disable Voice", role: .destructive) { model.disableVoice() }
           Spacer()

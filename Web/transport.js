@@ -14,6 +14,11 @@ export const isAwayHost = (name) =>
   typeof name === "string" && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net$/.test(name);
 const isHomeHost = (name) =>
   typeof name === "string" && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.lancert\.dev$/.test(name);
+const isBonjourHost = (name) =>
+  typeof name === "string" && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local$/.test(name);
+const directOrigin = (name) =>
+  isHomeHost(name) ? "https://" + name + ":8429" : isBonjourHost(name) ? "https://" + name + ":8428" : "";
+const recentNetworks = (names) => [...new Set(names.filter(isHomeHost))].slice(0, 3);
 const secure = location.protocol === "https:";
 export const tailnetPage = secure && isAwayHost(location.hostname) && location.port === "8430";
 export class Channel {
@@ -31,13 +36,16 @@ export class Channel {
     this.haptics = old?.haptics !== false;
     this.trusted = Boolean(this.savedHost && !old.pending);
     this.origin = location.origin;
-    // Older private installs saved untested LAN hints in "home". Only use
-    // a Wi-Fi route that passed both encrypted checks on this installation.
+    // Only migrate the verified "wifi" field on private installations.
+    // Older versions wrote unverified hints into "home" on that origin.
     this.retryWiFiAt = 0;
-    if (tailnetPage && this.trusted && isHomeHost(old?.wifi)) this.wifi = old.wifi;
-    if (secure && this.trusted && !tailnetPage) {
-      if (isAwayHost(old?.away)) this.away = old.away;
-      if (isHomeHost(location.hostname) && isHomeHost(old?.home)) this.home = old.home;
+    this.networks = [];
+    if (secure && this.trusted) {
+      if (!tailnetPage && isAwayHost(old?.away)) this.away = old.away;
+      const previous = tailnetPage ? old.wifi : isHomeHost(location.hostname) && old.home;
+      this.networks = recentNetworks([previous, ...(Array.isArray(old.networks) ? old.networks : [])]);
+      if (isBonjourHost(old.bonjour)) this.bonjour = old.bonjour;
+      if (isHomeHost(old.advertised)) this.advertised = old.advertised;
     }
     this.persistent = true;
     this.nearby = [];
@@ -62,8 +70,11 @@ export class Channel {
         JSON.stringify({
           host: this.savedHost,
           away: this.away,
-          home: this.home,
-          wifi: this.wifi,
+          home: !tailnetPage ? this.networks[0] : undefined,
+          wifi: tailnetPage ? this.networks[0] : undefined,
+          networks: this.networks,
+          bonjour: this.bonjour,
+          advertised: this.advertised,
           name: this.name,
           pending: !this.trusted,
           speed: this.speed,
@@ -83,21 +94,31 @@ export class Channel {
     this.trusted = false;
     this.savedHost = undefined;
     this.away = undefined;
-    this.home = undefined;
-    this.wifi = undefined;
+    this.networks = [];
+    this.bonjour = undefined;
+    this.advertised = undefined;
     this.origin = location.origin;
     this.name = undefined;
   }
   // Only a decrypted reply from the saved Mac may advertise its fallback.
-  learnAway(state) {
-    if (!secure || !this.trusted || tailnetPage) return;
-    if (!isAwayHost(state.awayHost) && state.awayState !== "off") return;
-    const name = isAwayHost(state.awayHost) ? state.awayHost : undefined;
-    const home = isHomeHost(location.hostname) && isHomeHost(state.homeHost)
-      ? state.homeHost : undefined;
-    if (name !== this.away || home !== this.home) {
+  learnRoutes(state) {
+    if (!secure || !this.trusted || this.host !== this.savedHost) return;
+    const name = tailnetPage || state.awayState === "off" ? undefined :
+      isAwayHost(state.awayHost) ? state.awayHost : this.away;
+    // Keep a stable mDNS route through DHCP and router changes. Safari must
+    // already trust the Mac's local certificate for that route to work.
+    const bonjour = isBonjourHost(state.bonjourHost) ? state.bonjourHost : this.bonjour;
+    // The phone may be suspended before it finishes testing a new lease.
+    // Keep that hint separate from working routes until authentication.
+    const advertised = isHomeHost(state.homeHost) ? state.homeHost : this.advertised;
+    const direct = directOrigin(state.homeHost) === this.origin ? state.homeHost : undefined;
+    if (name !== this.away || bonjour !== this.bonjour || advertised !== this.advertised ||
+        (direct && direct !== this.networks[0])) {
+      if (advertised !== this.advertised || bonjour !== this.bonjour) this.retryWiFiAt = 0;
       this.away = name;
-      this.home = home;
+      this.bonjour = bonjour;
+      this.advertised = advertised;
+      if (direct) this.networks = recentNetworks([direct, ...this.networks]);
       this.save();
     }
   }
@@ -121,8 +142,11 @@ export class Channel {
     const start = performance.now();
     const reply = await this.call("state", {}, origin);
     if (!reply.name || reply.error) throw Error("unavailable");
-    if (wifi && (reply.homeHost !== wifi || (reply.awayHost ?? reply.wifiClientHost) !== location.hostname))
-      throw Error("changed");
+    if (wifi) {
+      const host = isBonjourHost(wifi) ? reply.bonjourHost : reply.homeHost;
+      if (host !== wifi || (tailnetPage && (reply.awayHost ?? reply.wifiClientHost) !== location.hostname))
+        throw Error("unavailable");
+    }
     const elapsed = Math.ceil(performance.now() - start);
     if (reply.pointer) {
       await new Promise((resolve, reject) => {
@@ -153,25 +177,23 @@ export class Channel {
     }
     return { elapsed, reply };
   }
-  // The app, pairing cookies and updates always live at the private URL.
-  // Only a paired Mac can advertise a direct route for the live controls.
+  // The app and its storage stay at the install URL. Only a paired Mac can
+  // advertise a different route for the live controls and signed-in updates.
   async preferWiFi(state, idle) {
-    if (!tailnetPage || !this.trusted || !this.usingAway) return false;
-    const host = state.awayHost === location.hostname && isHomeHost(state.homeHost)
-      ? state.homeHost : undefined;
+    if (!this.trusted || !this.usingAway || (tailnetPage && state.awayHost !== location.hostname)) return false;
+    const hosts = [state.homeHost, state.bonjourHost].filter((host) => directOrigin(host));
     // A Mac that is waking or changing interfaces may briefly have no LAN
     // address to advertise. Retain the verified route until its replacement
     // passes both checks. Every reconnect still checks the saved identity.
-    if (!host || this.checkingWiFi || performance.now() < this.retryWiFiAt || !idle())
+    if (!hosts.length || this.checkingWiFi || performance.now() < this.retryWiFiAt || !idle())
       return false;
     this.checkingWiFi = true;
-    const origin = "https://" + host + ":8429";
     try {
-      await this.checkRoute(origin, host);
+      const { next, reply } = await Promise.any(hosts.map((host) =>
+        this.candidate(this.savedHost, directOrigin(host), host)));
       if (!idle() || !this.usingAway) return false;
-      this.wifi = host;
-      this.save();
-      this.origin = origin;
+      Object.assign(this, next);
+      this.learnRoutes(reply);
       return true;
     } catch {
       // Stay on the working private connection while away from this LAN.
@@ -182,7 +204,7 @@ export class Channel {
     }
   }
   failedWiFi() {
-    if (!tailnetPage || this.usingAway) return false;
+    if (!this.awayOrigin || this.usingAway) return false;
     this.retryWiFiAt = performance.now() + 10000;
     return true;
   }
@@ -205,11 +227,11 @@ export class Channel {
   }
   // A candidate has its own clock and derived keys. A late reply on the
   // losing route must never overwrite the live connection.
-  async candidate(expectedKey, origin) {
+  async candidate(expectedKey, origin, wifi) {
     const next = Object.create(this);
     next.establish(await this.hello(expectedKey, origin));
-    const reply = tailnetPage && !next.usingAway
-      ? (await next.checkRoute(origin, this.wifi)).reply
+    const reply = wifi
+      ? (await next.checkRoute(origin, wifi)).reply
       : await next.call("state");
     // Only the original origin can direct the user back to the Mac picker.
     if (!reply.name && (origin !== location.origin || reply.error !== "unpaired"))
@@ -217,28 +239,46 @@ export class Channel {
     return { next, reply };
   }
   async open(expectedKey, preferLocal = false) {
-    const wifi = tailnetPage ? this.wifi : this.home;
-    if (!this.trusted || !this.awayOrigin || (tailnetPage && (!preferLocal || !wifi))) {
+    if (!secure || !this.trusted || !preferLocal) {
       this.establish(await this.hello(expectedKey, location.origin));
       return;
     }
-    const home = wifi ? "https://" + wifi + ":8429" : location.origin;
+    // Only the installation and routes learned from the paired Mac. Never
+    // search a subnet, downgrade to HTTP, or race a pairing or a control.
+    const routes = new Map();
+    if (this.awayOrigin && performance.now() < this.retryWiFiAt) routes.set(this.awayOrigin);
+    for (const host of [this.advertised, this.bonjour, ...this.networks]) {
+      const origin = directOrigin(host);
+      if (origin && origin !== location.origin) routes.set(origin, host);
+    }
+    routes.set(location.origin);
+    if (this.awayOrigin) routes.set(this.awayOrigin);
+    const [[primary, wifi], ...alternates] = routes;
+    const attempt = async (origin, name) => {
+      try {
+        return await this.candidate(expectedKey, origin, name);
+      } catch (error) {
+        // A stale lease can now belong to somebody else. Only the original
+        // installation address can signal a changed Mac identity.
+        if (error.message === "changed" && origin !== location.origin) throw Error("unavailable");
+        throw error;
+      }
+    };
     // After a Wi-Fi failure give the private path a head start, without
     // excluding Wi-Fi if it has already recovered. Only read state and probe
     // the pointer here. Pairing, clicks, keystrokes and voice are never raced.
-    const preferAway = performance.now() < this.retryWiFiAt;
-    const first = this.candidate(expectedKey, preferAway ? this.awayOrigin : home);
+    const first = attempt(primary, wifi);
     let timer;
     try {
-      const fast = await Promise.race([
+      const fast = !alternates.length ? await first : await Promise.race([
         first.catch(() => null),
-        new Promise((resolve) => (timer = setTimeout(resolve, tailnetPage ? 90 : 300))),
+        new Promise((resolve) => (timer = setTimeout(resolve, 90))),
       ]);
       const { next, reply } = fast || await Promise.any([
-        first, this.candidate(expectedKey, preferAway ? home : this.awayOrigin),
+        first, ...alternates.map(([origin, host]) => attempt(origin, host)),
       ]);
       Object.assign(this, next);
-      if (this.usingAway) this.retryWiFiAt = performance.now() + 3000;
+      if (this.usingAway && alternates.length) this.retryWiFiAt = performance.now() + 3000;
       return reply;
     } catch (error) {
       throw error.errors?.find((e) => e.message === "changed") || error;

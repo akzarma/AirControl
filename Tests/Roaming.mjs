@@ -1,0 +1,89 @@
+// Simulate the installed tailnet origin without binding the user's VPN port.
+// Browser tests exercise the real ciphertext, clock and pointer over loopback.
+import assert from "node:assert/strict";
+import { x25519 } from "@noble/curves/ed25519.js";
+
+const vpn = "https://studio.tail123.ts.net:8430";
+const home = "https://home.lancert.dev:8429";
+const hotel = "https://hotel.lancert.dev:8429";
+const bonjour = "https://studio.local:8428";
+globalThis.location = new URL(vpn);
+let data;
+globalThis.localStorage = {
+  getItem: () => data,
+  setItem: (_, value) => { data = value; },
+  removeItem: () => { data = undefined; },
+};
+const { Channel } = await import("../Web/transport.js");
+const key = () => Buffer.from(x25519.getPublicKey(crypto.getRandomValues(new Uint8Array(32))));
+const mac = key();
+const other = key();
+const calls = [];
+let routes;
+globalThis.fetch = async (url) => {
+  const { origin, pathname } = new URL(url);
+  assert.equal(pathname, "/hello");
+  const target = routes.get(origin);
+  calls.push(["hello", origin]);
+  if (!target) throw Error("unreachable");
+  if (target.delay) await new Promise((resolve) => setTimeout(resolve, target.delay));
+  return Response.json({ v: 1, key: (target.other ? other : mac).toString("base64"),
+    salt: btoa("fixture"), clock: 45 });
+};
+Channel.prototype.call = async function(op, args, origin = this.origin) {
+  calls.push([op, origin]);
+  assert.equal(op, "state");
+  return routes.get(origin);
+};
+const state = {
+  name: "Mac", homeHost: "home.lancert.dev", bonjourHost: "studio.local",
+  awayHost: location.hostname, awayState: "ready",
+};
+async function connect(expected) {
+  const channel = new Channel();
+  const reply = await channel.open(undefined, true);
+  assert.equal(channel.origin, expected);
+  assert.equal(channel.host, mac.toString("base64url"));
+  channel.learnRoutes(reply);
+  return channel;
+}
+
+// Migrate a private install without trusting the old, untested home hint.
+data = JSON.stringify({ host: mac.toString("base64url"), secret: key().toString("base64"),
+  wifi: state.homeHost, home: "stale.lancert.dev", bonjour: "wrong.local.example",
+  networks: ["other.lancert.dev.example", "bad.local:443"] });
+routes = new Map([[home, state]]);
+await connect(home);
+assert.deepEqual(calls.splice(0), [["hello", home], ["state", home]]);
+
+// Wi-Fi changed, no VPN. Do not send a state request to a different Mac.
+const travel = { ...state, awayHost: undefined, wifiClientHost: location.hostname,
+  homeHost: "hotel.lancert.dev" };
+routes = new Map([[home, { other: true }], [bonjour, travel]]);
+await connect(bonjour);
+assert(!calls.some(([op, origin]) => op === "state" && origin === home));
+routes = new Map([[hotel, travel]]);
+await connect(hotel);
+assert.deepEqual(JSON.parse(data).networks, [travel.homeHost, state.homeHost]);
+
+// Late and mismatched replies cannot replace the working path.
+routes = new Map([[hotel, { ...travel, delay: 260 }], [vpn, state]]);
+const active = await connect(vpn);
+await new Promise((resolve) => setTimeout(resolve, 300));
+assert.equal(active.origin, vpn);
+routes = new Map([[home, { ...state, awayHost: "another.tail123.ts.net" }]]);
+active.retryWiFiAt = 0;
+assert.equal(await active.preferWiFi(state, () => true), false);
+assert.equal(active.origin, vpn);
+routes.set(home, state);
+active.retryWiFiAt = 0;
+assert.equal(await active.preferWiFi(state, () => true), true);
+assert.equal(active.origin, home);
+routes.clear();
+await assert.rejects(new Channel().open(undefined, true));
+assert.equal(JSON.parse(data).host, mac.toString("base64url"));
+routes.set(home, state);
+await connect(home);
+assert(calls.every(([op, origin]) => ["hello", "state"].includes(op) &&
+  [home, hotel, vpn, bonjour].includes(origin)));
+console.log("PASS · private PWA migration, new Wi-Fi, VPN offline, stale identity, route races and retry");

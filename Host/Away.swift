@@ -27,11 +27,15 @@ final class Away: ObservableObject {
   private var waitingForNetwork = false
   private var failures = 0
   private var bindingKey: String { Self.preference + ".node." + mode.rawValue }
+  private var originKey: String { bindingKey + ".origin" }
   var address: String? { host.map { "https://\($0):8430/" } }
 
   func select(_ choice: Mode) {
     stop()
-    if choice == .off { UserDefaults.standard.removeObject(forKey: bindingKey) }
+    if choice == .off {
+      UserDefaults.standard.removeObject(forKey: originKey)
+      UserDefaults.standard.removeObject(forKey: bindingKey)
+    }
     mode = choice
     UserDefaults.standard.set(choice.rawValue, forKey: Self.preference)
     failures = 0
@@ -66,6 +70,12 @@ final class Away: ObservableObject {
 
   func startIfNeeded(session: Pairing, web: URL, support: URL) {
     guard mode != .off, endpoint == nil, Date() >= retryAt else { return }
+    // A cold start with the VPN offline must still recognize an installed
+    // Home Screen origin. Never mark the VPN itself ready from disk.
+    if wifiClientHost == nil, UserDefaults.standard.string(forKey: bindingKey) != nil,
+      let name = UserDefaults.standard.string(forKey: originKey), LocalServer.validAwayHost(name) {
+      wifiClientHost = name
+    }
     failed = false
     waitingForNetwork = false
     message = "Connecting to Tailscale…"
@@ -157,6 +167,7 @@ final class Away: ObservableObject {
     case "ready":
       guard endpoint?.activateBridge(value) == true else { return fail("https") }
       wifiClientHost = value
+      UserDefaults.standard.set(value, forKey: originKey)
       host = value
       failures = 0
       message = ""
@@ -168,6 +179,9 @@ final class Away: ObservableObject {
     if code == "offline" || code == "start" {
       stopService()
     } else {
+      if ["changed", "owner", "signin", "storage"].contains(code) {
+        UserDefaults.standard.removeObject(forKey: originKey)
+      }
       stop()
     }
     failed = true

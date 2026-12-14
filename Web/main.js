@@ -311,7 +311,8 @@ function lost(e) {
       : e?.message === "version"
         ? "Reload AirControl to use the latest version."
         : channel.away || tailnetPage
-          ? "Retrying automatically. Keep your Mac awake and Tailscale connected on both devices."
+          ? "Trying Wi-Fi and Tailscale. On a new network, connect Tailscale on both devices." +
+            (channel.trusted ? " Your Mac is still saved." : "")
           : "Retrying automatically. Keep AirControl open on your Mac and join the same Wi-Fi.";
   page("offline");
   $("retry").textContent = "Try Again";
@@ -328,10 +329,11 @@ function offerSetupOnce() {
   return true;
 }
 function preferWiFi(state) {
-  if (!homeApp || !tailnetPage) return;
+  if (!homeApp || !channel.usingAway) return;
   const current = channel, generation = epoch;
   const idle = () =>
     current === channel && generation === epoch && model.homeHost === state.homeHost &&
+    model.bonjourHost === state.bonjourHost &&
     view === "remote" && !document.hidden && !viewer.active() && !loginView.active() && !dialog.open &&
     !heldKey && !link.pending.length && !document.querySelector(":active");
   void current.preferWiFi(state, idle).then((changed) => {
@@ -351,7 +353,7 @@ function paint(s, seq) {
   latest = seq;
   const previous = model;
   model = s;
-  channel.learnAway(s);
+  channel.learnRoutes(s);
   if (sheet === "away" && dialog.open &&
       (s.awayHost !== previous.awayHost || s.awayState !== previous.awayState)) show("away");
   if (viewer.active() && !canViewScreen()) {
@@ -509,6 +511,7 @@ async function connect(ticket, expectedKey, action) {
 // The previous attempt holds its own channel and can't replace this one.
 function reconnectNow() {
   refreshWorker();
+  channel.retryWiFiAt = 0;
   if (connecting) {
     if (!reconnecting) return;
     ++epoch;
@@ -1130,11 +1133,22 @@ document.addEventListener("visibilitychange", () => {
            (view === "loading" && connecting && reconnecting)) reconnectNow();
 });
 window.addEventListener("pagehide", pause);
-window.addEventListener("online", () => {
+function networkChanged() {
   channel.retryWiFiAt = 0;
   if (document.hidden) return;
   if (view === "offline" || (connecting && reconnecting)) reconnectNow();
   else if (view === "remote") void poll();
+}
+window.addEventListener("online", networkChanged);
+// Chromium also signals a change while going offline or updating its
+// bandwidth estimate. Neither should interrupt an active interaction.
+let connectionTimer;
+navigator.connection?.addEventListener?.("change", () => {
+  clearTimeout(connectionTimer);
+  if (navigator.onLine) connectionTimer = setTimeout(() => {
+    if (navigator.onLine && (view === "offline" || reconnecting && connecting || channel.usingAway))
+      networkChanged();
+  }, 350);
 });
 window.addEventListener("pageshow", (e) => {
   if (e.persisted && view !== "voiceStart") reconnectNow();

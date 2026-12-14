@@ -120,6 +120,62 @@ def cold_start(app, engine):
         app.remove_listener("websocket", observe)
 
 
+def roaming(app, folder, engine):
+    # Resolve only the fixture addresses to our disposable HTTPS host.
+    # Preserve real pairing, clock, state, stream probes and PWA storage.
+    network = folder / "network"
+    network.write_text("home")
+    app.add_init_script(r"""
+      const request = window.fetch.bind(window);
+      const reachable = url => {
+        const host = new URL(url).hostname;
+        return host === sessionStorage.route;
+      };
+      window.routeAttempts = [];
+      window.fetch = (url, opts) => {
+        if (typeof url === "string" && /\/(hello|control)$/.test(url)) {
+          window.routeAttempts.push(new URL(url).hostname);
+          if (!reachable(url)) return Promise.reject(new Error("offline"));
+          url = location.origin + new URL(url).pathname;
+        }
+        return request(url, opts);
+      };
+      window.WebSocket = class extends WebSocket {
+        constructor(url, ...opts) {
+          if (!reachable(url)) throw new Error("offline");
+          super("wss://" + location.host + new URL(url).pathname, ...opts);
+        }
+      };
+    """)
+    def launch(host):
+        app.evaluate("host => sessionStorage.route = host", host)
+        app.reload(wait_until="domcontentloaded")
+        expect(app.locator("#remote")).to_be_visible(timeout=5000)
+        assert app.evaluate("window.routeAttempts.includes(sessionStorage.route)")
+        assert app.url == site + "?home=1"
+
+    launch("127.0.0.1")
+    launch("home.lancert.dev")
+    # Old IP and VPN both unavailable. The local name reaches the same
+    # host across the router change and teaches the PWA its new route.
+    network.write_text("travel")
+    launch("aircontrol-test.local")
+    launch("travel.lancert.dev")
+    launch("travel.tail123.ts.net")
+    network.write_text("home")
+    launch("home.lancert.dev")
+    assert app.evaluate("""() => {
+      const saved = JSON.parse(localStorage.getItem("aircontrol.identity.v1"));
+      return saved.networks.join(",") === "home.lancert.dev,travel.lancert.dev" && !saved.pending;
+    }""")
+    app.evaluate("sessionStorage.route = 'offline'; window.dispatchEvent(new Event('online'))")
+    expect(app.locator("#offline")).to_be_visible(timeout=7500)
+    app.evaluate("sessionStorage.route = 'aircontrol-test.local'")
+    expect(app.locator("#remote")).to_be_visible(timeout=6500)
+    network.unlink()
+    print(engine, "Wi-Fi change, offline VPN, Bonjour recovery, returning home and automatic retry passed")
+
+
 def exercise(browser, engine):
     folder = root / engine
     folder.mkdir()
@@ -293,6 +349,7 @@ def exercise(browser, engine):
             "revocation, dropped approval response, relaunch and three restarts passed",
         )
         cold_start(app, engine)
+        roaming(app, folder, engine)
     assert not errors, errors
     context.close()
 

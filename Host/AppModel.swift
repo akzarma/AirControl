@@ -176,7 +176,16 @@ final class AppModel: ObservableObject {
     voiceBridge = bridge
   }
 
-  // Explicit Mac consent also covers later leases on this same home network.
+  // Opting in applies to future private LAN addresses on this Mac. The
+  // per-network default still only follows leases on the recognized router.
+  func followNetworks(_ enabled: Bool) {
+    guard let automatic else { return }
+    do {
+      try automatic.followNetworks(enabled)
+      objectWillChange.send()
+    } catch { automaticStatus = "Couldn’t save this setting. Try again." }
+  }
+
   func enableAutomatic() {
     guard #available(macOS 15.0, *), let automatic, lanRunning, !paused else {
       automaticStatus = "Voice needs macOS 15 and a private Wi-Fi network."
@@ -213,6 +222,17 @@ final class AppModel: ObservableObject {
     automaticCheck = Date().addingTimeInterval(min(300, 6 * pow(2, Double(min(6, httpsFailures - 1)))))
   }
 
+  // Only installed origins from this Mac can try a different listener.
+  // Pairing also checks the saved device key for every roaming request.
+  private var trustedOrigins: Set<String> {
+    var origins = previousOrigins
+    if let name = away.wifiClientHost { origins.insert("https://\(name):8430") }
+    if localVoiceReady, let name = local?.host, LocalServer.validHost(name) {
+      origins.insert("https://\(name):8428")
+    }
+    return origins
+  }
+
   private func prepareAutomatic(renew: Bool = false) {
     guard #available(macOS 15.0, *), !automaticBusy, lanRunning, !paused, let lan = local,
       let automatic, automatic.approved
@@ -242,10 +262,7 @@ final class AppModel: ObservableObject {
             lan: lan, port: AutomaticHTTPS.port, web: self.web,
             engine: self.session, identity: cert.identity, automaticHost: cert.host,
             certificates: cert.certificates)
-          endpoint.roamingOrigins = { [weak self] in
-            guard let self, let name = self.away.wifiClientHost else { return [] }
-            return self.previousOrigins.union(["https://\(name):8430"])
-          }
+          endpoint.roamingOrigins = { [weak self] in self?.trustedOrigins ?? [] }
           self.automaticServer?.stop()
           self.automaticServer = endpoint
           self.automaticBusy = true
@@ -299,6 +316,7 @@ final class AppModel: ObservableObject {
           let cert = try result.get()
           let endpoint = try LocalServer(
             lan: lan, port: 8428, web: self.web, engine: self.session, identity: cert.identity)
+          endpoint.roamingOrigins = { [weak self] in self?.trustedOrigins ?? [] }
           try self.ensureBridge()
           self.voiceServer = endpoint
           self.publicCertificate = cert.certificate
@@ -401,13 +419,7 @@ final class AppModel: ObservableObject {
       self.openWindow()
       self.showAway = true
     }
-    away.origins = { [weak self] in
-      guard let self else { return [] }
-      var origins = self.previousOrigins
-      if let name = self.automaticHost { origins.insert("https://\(name):8429") }
-      if self.localVoiceReady, let local = self.local { origins.insert("https://\(local.host):8428") }
-      return origins
-    }
+    away.origins = { [weak self] in self?.trustedOrigins ?? [] }
     session.lockDisplayAvailable = { [weak self] in
       guard let self, self.running, self.controls.consoleLocked else { return false }
       return true
@@ -417,10 +429,11 @@ final class AppModel: ObservableObject {
       var result = self.controls.state()
       result["name"] = self.session.displayName
       result["awayHost"] = self.away.host
-      if let name = self.away.wifiClientHost {
-        result["homeHost"] = self.automaticHost
-        if self.away.host == nil { result["wifiClientHost"] = name }
+      result["homeHost"] = self.automaticHost
+      if self.localVoiceReady, let name = self.local?.host, LocalServer.validHost(name) {
+        result["bonjourHost"] = name
       }
+      if self.away.host == nil { result["wifiClientHost"] = self.away.wifiClientHost }
       result["awayState"] = self.away.mode == .off ? "off"
         : self.away.login != nil ? "login" : self.away.failed ? "error"
         : self.away.host != nil ? "ready" : "starting"

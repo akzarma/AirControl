@@ -103,6 +103,13 @@ private final class FakePush: DictationProvider {
         } else {
           result["awayState"] = "off"
         }
+      #elseif MEMORY_MIC
+        if let network = try? String(contentsOf: folder.appendingPathComponent("network"), encoding: .utf8) {
+          result["homeHost"] = network + ".lancert.dev"
+          result["bonjourHost"] = "aircontrol-test.local"
+          result["awayHost"] = "travel.tail123.ts.net"
+          result["awayState"] = "ready"
+        }
       #endif
       return result
     }

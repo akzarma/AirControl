@@ -38,6 +38,21 @@ import Foundation
     precondition(!moved.canRecover(network, fingerprint: nil))
     precondition(!moved.canRecover(network, fingerprint: other))
     precondition(!elsewhere.canRecover(different, fingerprint: first))
+    try home.followNetworks(true)
+    precondition(elsewhere.canRecover(different, fingerprint: other))
+    precondition(elsewhere.canRecover(different, fingerprint: nil))
+    for (ip, iface) in [("192.0.2.1", "en0"), ("100.64.0.1", "en0"), ("10.0.1.2", "utun2"),
+                        ("169.254.1.2", "en3"), ("127.0.0.1", "lo0")] {
+      let invalid = LAN(ip: ip, mask: network.mask, interface: iface, host: network.host)
+      precondition(!AutomaticHTTPS(support: root, ip: ip).canRecover(invalid, fingerprint: first))
+    }
+    try elsewhere.enable(fingerprint: other)
+    precondition(moved.canRecover(network, fingerprint: first))
+    try elsewhere.followNetworks(false)
+    precondition(!moved.canRecover(network, fingerprint: first))
+    try home.enable(fingerprint: first)
+    try home.followNetworks(true)
+    print("PASS · travelling across routers, returning home, private address limits and opt-out")
     let certs = home.config.appendingPathComponent("certs")
     try FileManager.default.createDirectory(at: certs, withIntermediateDirectories: true)
     for name in ["previous-demo.lancert.dev", "not-ours.example.org"] {
@@ -50,8 +65,10 @@ import Foundation
     precondition(AutomaticHTTPS.savedOrigins(support: root) == ["https://previous-demo.lancert.dev:8429"])
     try AutomaticHTTPS.disable(support: root)
     precondition(AutomaticHTTPS.savedOrigins(support: root).isEmpty)
+    precondition(!home.followsNetworks && !moved.canRecover(network, fingerprint: first))
     precondition(!moved.canRecover(network, fingerprint: first))
     try home.enable()
+    precondition(!home.followsNetworks)
     precondition(!moved.canRecover(network, fingerprint: first))
     print("PASS · DHCP recovery checks the home router, subnet and active consent")
     precondition(home.approved && moved.changedAddress && !moved.approved)

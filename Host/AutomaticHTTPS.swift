@@ -4,8 +4,8 @@ import Foundation
 import Security
 import SystemConfiguration
 
-// The DNS registration belongs to a single private address. Never register a
-// new network on launch, and never include the runtime directory in a build.
+// One registration and certificate per private address. Travelling between
+// routers is a separate, persistent choice from renewing a home DHCP lease.
 struct AutomaticHTTPS {
   static let port: UInt16 = 8429
   private let root: URL
@@ -13,6 +13,19 @@ struct AutomaticHTTPS {
   // Only a hash of the system's network signature is stored. The signature
   // covers the router, not the Mac's DHCP lease. A subnet alone is ambiguous.
   private var home: URL { root.appendingPathComponent("HomeNetwork") }
+  private var travel: URL { root.appendingPathComponent("FollowPrivateNetworks") }
+  var followsNetworks: Bool {
+    FileManager.default.fileExists(atPath: consent.path)
+      && (try? Data(contentsOf: travel)) == Data("enabled".utf8)
+  }
+  func followNetworks(_ enabled: Bool) throws {
+    if enabled {
+      guard approved else { throw Failure.disabled }
+      try Data("enabled".utf8).write(to: travel, options: .atomic)
+    } else if FileManager.default.fileExists(atPath: travel.path) {
+      try FileManager.default.removeItem(at: travel)
+    }
+  }
   static func fingerprint(_ lan: LAN) -> Data? {
     guard let store = SCDynamicStoreCreate(nil, "AirControl" as CFString, nil, nil),
       let global = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
@@ -27,10 +40,15 @@ struct AutomaticHTTPS {
     return Data(SHA256.hash(data: Data((lan.interface + "/" + signature + "/" + router).utf8)))
   }
   func canRecover(_ lan: LAN, fingerprint: Data?) -> Bool {
-    guard ip == lan.ip, let fingerprint, fingerprint.count == 32,
-      let saved = try? Data(contentsOf: home), saved == fingerprint,
+    guard ip == lan.ip, let address = LAN.number(ip), LAN.isLocal(address),
+      lan.mask != 0, lan.interface.hasPrefix("en"), Int(lan.interface.dropFirst(2)) != nil,
       let previous = try? String(contentsOf: consent, encoding: .utf8),
-      ip != previous, lan.admits(previous)
+      let prior = LAN.number(previous), LAN.isLocal(prior), ip != previous
+    else { return false }
+    if followsNetworks { return true }
+    guard let fingerprint, fingerprint.count == 32,
+      let saved = try? Data(contentsOf: home), saved == fingerprint,
+      lan.admits(previous)
     else { return false }
     return true
   }
@@ -100,6 +118,10 @@ struct AutomaticHTTPS {
     let root = directory(support)
     let consent = root.appendingPathComponent("ActiveAddress")
     let home = root.appendingPathComponent("HomeNetwork")
+    let travel = root.appendingPathComponent("FollowPrivateNetworks")
+    if FileManager.default.fileExists(atPath: travel.path) {
+      try FileManager.default.removeItem(at: travel)
+    }
     if FileManager.default.fileExists(atPath: consent.path) {
       try FileManager.default.removeItem(at: consent)
     }

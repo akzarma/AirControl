@@ -53,6 +53,12 @@ struct LAN: Equatable {
         (SCDynamicStoreCopyLocalHostName(nil) as String?).map { $0.lowercased() + ".local" } ?? ip
       results.append(LAN(ip: ip, mask: bits, interface: name, host: local))
     }
+    // en0 can remain up with its old lease when a Mac joins a hotspot
+    // through another adapter. Follow the active physical route first.
+    if let store = SCDynamicStoreCreate(nil, "AirControl" as CFString, nil, nil),
+      let global = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
+      let primary = global["PrimaryInterface"] as? String,
+      let match = results.first(where: { $0.interface == primary }) { return match }
     return results.first { $0.interface == "en0" } ?? results.first
   }
 }
@@ -454,9 +460,9 @@ final class LocalServer {
     let probe = secure ? "" : " https://\(lan.host):8428/voice-ready"
     let connections = addresses.map { "\(socket)://\($0)" }.joined(separator: " ")
     #if AIRCONTROL_AWAY_TEST
-      let destinations = ["*.ts.net:8430", "*.lancert.dev:8429", "127.0.0.1:18439"]
+      let destinations = ["*.ts.net:8430", "*.lancert.dev:8429", "*.local:8428", "127.0.0.1:18439"]
     #else
-      let destinations = ["*.ts.net:8430", "*.lancert.dev:8429"]
+      let destinations = ["*.ts.net:8430", "*.lancert.dev:8429", "*.local:8428"]
     #endif
     let routes = secure ? destinations.map {
       " https://\($0)/hello https://\($0)/control wss://\($0)/pointer wss://\($0)/screen wss://\($0)/voice wss://\($0)/sharing"
