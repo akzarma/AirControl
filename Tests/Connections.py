@@ -1,6 +1,7 @@
 """Real host restarts using the isolated HTTPS test host, no audio devices."""
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -297,7 +298,9 @@ def exercise(browser, engine):
         app.tap("#close")
         print(engine, "partial update, automatic recovery, saved access and manual check passed")
         app.tap("#device")
-        expect(app.locator("#sheet")).to_contain_text("Living Room Phone")
+        expect(app.locator('#sheetBody [data-show="tune"]')).to_have_text(
+            re.compile(r"Living Room Phone · [0-9A-F]{6}")
+        )
         app.tap('[data-show="forget"]')
         app.tap('[data-op="forget"]')
         expect(app.locator("#connect")).to_be_visible()

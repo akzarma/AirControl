@@ -441,6 +441,7 @@ function connected(s) {
   waiting = false;
   if (!channel.trusted || channel.name !== s.name || !channel.persistent) channel.remember(s.name);
   if (directID) void nearbyAction("remember");
+  updater.reconnected();
   cacheRemote();
   if (!homeApp && channel.origin === location.origin && !installPrepared && location.protocol === "https:" && ["iPhone", "iPad"].includes(label)) {
     // Prepare a one-use handoff even when Safari was paired long before
@@ -931,7 +932,8 @@ function show(which, direct = false) {
           ? "Saved on this device. Reconnects automatically."
           : "Connected for this visit. Allow website storage to save this Mac.",
       );
-      list(row(model.device || label, "tune", "pad"), row("Connection help", "help", "wifi"));
+      const phoneName = (model.device || label) + (model.deviceTag ? " · " + model.deviceTag : "");
+      list(row(phoneName, "tune", "pad"), row("Connection help", "help", "wifi"));
       if (directID) {
         const choose = button("Choose another Mac", {}, "mac");
         choose.onclick = () => nearbyAction("choose");

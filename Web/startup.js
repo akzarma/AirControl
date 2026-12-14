@@ -81,8 +81,15 @@ export function updateNotice() {
 // The authenticated state carries the UI revision on every reconnect and
 // poll. One download serves both automatic checks and the optional menu.
 export function updates(getChannel, idle) {
-  let target, ready, task, timer, navigating = false, attempts = 0;
-  let after = installing && current !== installing ? Date.now() + 30000 : 0;
+  let target, ready, task, timer, navigating = false, attempts = 0, after = 0;
+  const rollbackUntil = installing && current !== installing ? Date.now() + 30000 : 0;
+  function reconnected() {
+    // iOS can freeze an old download and its timeout while the app is
+    // backgrounded. A verified reconnect can try immediately on its new
+    // route. A late result from the old route must not delay the new one.
+    task = undefined;
+    attempts = after = 0;
+  }
   const valid = (channel, id) =>
     channel === getChannel() && channel.savedHost === channel.host && channel.trusted &&
     channel.persistent && target === id;
@@ -99,28 +106,31 @@ export function updates(getChannel, idle) {
     navigating = true;
     location.replace(url);
   }
-  async function download(channel, id) {
+  async function download(work) {
+    const { channel, id } = work;
+    const active = () => task === work && valid(channel, id);
     const controlled = location.protocol === "https:" && !!navigator.serviceWorker?.controller && !!window.caches;
     // A Tailscale icon can be running entirely over its paired Wi-Fi route.
     // No redirect, origin change, or additional approval on a route change.
     if (controlled) {
       try {
         const bundle = await channel.call("uiPackage", { target: id });
-        if (!valid(channel, id)) return;
+        if (!active()) return;
         await stage(id, bundle);
-        if (!valid(channel, id)) return;
+        if (!active()) return;
         await selectBuild(id);
         return;
       } catch {
-        if (!valid(channel, id)) return;
+        if (!active()) return;
       }
     }
     // A browser without offline storage can still update over the
     // installation address. Check its identity before fetching any files.
     const result = await channel.hello(channel.host, location.origin);
+    if (!active()) return;
     if (result.h.ui !== id) throw Error("changed");
     await stage(id, null, controlled);
-    if (controlled && valid(channel, id)) await selectBuild(id);
+    if (controlled && active()) await selectBuild(id);
   }
   async function check(id, manual = false) {
     if (!validRevision(id)) return "Check connection";
@@ -128,22 +138,24 @@ export function updates(getChannel, idle) {
     if (target !== id || (ready && ready.channel !== channel)) {
       ready = undefined;
       target = id;
-      attempts = 0;
+      reconnected();
     }
     if (id === current) return "Up to date";
     if (!valid(channel, id)) return "Save connection first";
-    if (!manual && (document.hidden || navigating || Date.now() < after)) return;
+    if (!manual && (document.hidden || navigating || Date.now() < after ||
+        (id === installing && Date.now() < rollbackUntil))) return;
     if (task?.id === id && task.channel === channel) return task.promise;
     const work = { id, channel };
     task = work;
     work.promise = (async () => {
       try {
-        if (!ready) await download(channel, id);
-        if (!valid(channel, id)) return "Checking…";
+        if (!ready) await download(work);
+        if (task !== work || !valid(channel, id)) return "Checking…";
         ready = { channel, id };
         apply();
         return "Ready";
       } catch (error) {
+        if (task !== work || !valid(channel, id)) return "Checking…";
         after = Date.now() + Math.min(30000, 2500 * 2 ** attempts++);
         return error.message === "changed" ? "Mac changed" : "Retrying automatically";
       }
@@ -181,7 +193,7 @@ export function updates(getChannel, idle) {
     };
     return node;
   }
-  return { check, button };
+  return { check, button, reconnected };
 }
 
 let scheduled;
