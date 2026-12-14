@@ -1,0 +1,33 @@
+// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  classes = {};
+  objectVersion = 56;
+  objects = {
+    AC000000000000000000000a = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AirControl.swift"; sourceTree = "<group>"; };
+    AC0000000000000000000014 = { isa = PBXBuildFile; fileRef = AC000000000000000000000a; };
+    AC000000000000000000000b = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NearbyClient.swift"; sourceTree = "<group>"; };
+    AC0000000000000000000015 = { isa = PBXBuildFile; fileRef = AC000000000000000000000b; };
+    AC000000000000000000000c = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../Host/NearbyLink.swift"; sourceTree = "<group>"; };
+    AC0000000000000000000016 = { isa = PBXBuildFile; fileRef = AC000000000000000000000c; };
+    AC000000000000000000000d = { isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
+    AC0000000000000000000017 = { isa = PBXBuildFile; fileRef = AC000000000000000000000d; };
+    AC000000000000000000000e = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
+    AC0000000000000000000001 = { isa = PBXProject; buildConfigurationList = AC000000000000000000001f; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = AC0000000000000000000002; productRefGroup = AC0000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (AC0000000000000000000004); };
+    AC0000000000000000000002 = { isa = PBXGroup; children = (AC000000000000000000000a, AC000000000000000000000b, AC000000000000000000000c, AC000000000000000000000d, AC000000000000000000000e, AC0000000000000000000003); sourceTree = "<group>"; };
+    AC0000000000000000000003 = { isa = PBXGroup; children = (AC0000000000000000000005); name = Products; sourceTree = "<group>"; };
+    AC0000000000000000000004 = { isa = PBXNativeTarget; buildConfigurationList = AC000000000000000000001e; buildPhases = (AC0000000000000000000006, AC0000000000000000000007, AC0000000000000000000008, AC0000000000000000000009); buildRules = (); dependencies = (); name = AirControlNearby; productName = AirControlNearby; productReference = AC0000000000000000000005; productType = "com.apple.product-type.application"; };
+    AC0000000000000000000005 = { isa = PBXFileReference; explicitFileType = wrapper.application; path = AirControlNearby.app; sourceTree = BUILT_PRODUCTS_DIR; };
+    AC0000000000000000000006 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AC0000000000000000000014, AC0000000000000000000015, AC0000000000000000000016); runOnlyForDeploymentPostprocessing = 0; };
+    AC0000000000000000000007 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+    AC0000000000000000000008 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (AC0000000000000000000017); runOnlyForDeploymentPostprocessing = 0; };
+    AC0000000000000000000009 = { isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); name = "Bundle AirControl"; inputPaths = (); outputPaths = ( "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Site/index.html" ); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "bash \"$SRCROOT/site.sh\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Site\""; };
+    AC000000000000000000001e = { isa = XCConfigurationList; buildConfigurations = (AC0000000000000000000020, AC0000000000000000000021); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+    AC0000000000000000000020 = { isa = XCBuildConfiguration; name = Debug; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = app.aircontrol.nearby; PRODUCT_NAME = "$(TARGET_NAME)"; CURRENT_PROJECT_VERSION = 25; MARKETING_VERSION = 0.11.0; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; INFOPLIST_FILE = Info.plist; TARGETED_DEVICE_FAMILY = "1,2"; SUPPORTS_MACCATALYST = NO; }; };
+    AC0000000000000000000021 = { isa = XCBuildConfiguration; name = Release; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = app.aircontrol.nearby; PRODUCT_NAME = "$(TARGET_NAME)"; CURRENT_PROJECT_VERSION = 25; MARKETING_VERSION = 0.11.0; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; INFOPLIST_FILE = Info.plist; TARGETED_DEVICE_FAMILY = "1,2"; SUPPORTS_MACCATALYST = NO; }; };
+    AC000000000000000000001f = { isa = XCConfigurationList; buildConfigurations = (AC0000000000000000000022, AC0000000000000000000023); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+    AC0000000000000000000022 = { isa = XCBuildConfiguration; name = Debug; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; ENABLE_USER_SCRIPT_SANDBOXING = NO; }; };
+    AC0000000000000000000023 = { isa = XCBuildConfiguration; name = Release; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-O"; ENABLE_USER_SCRIPT_SANDBOXING = NO; }; };
+  };
+  rootObject = AC0000000000000000000001;
+}

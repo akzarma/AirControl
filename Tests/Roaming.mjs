@@ -52,6 +52,17 @@ async function connect(expected) {
 data = JSON.stringify({ host: mac.toString("base64url"), secret: key().toString("base64"),
   wifi: state.homeHost, home: "stale.lancert.dev", bonjour: "wrong.local.example",
   networks: ["other.lancert.dev.example", "bad.local:443"] });
+// A pre-Bonjour installation may have never seen its local hostname. The
+// Mac still has to prove the saved key and confirm the guessed name.
+const legacy = data;
+routes = new Map([[bonjour, { ...state, bonjourHost: "wrong.local" }]]);
+await assert.rejects(new Channel().open(undefined, true));
+routes = new Map([[bonjour, state]]);
+await connect(bonjour);
+assert.equal(JSON.parse(data).bonjour, "studio.local");
+assert(calls.every(([, origin]) => [home, bonjour, vpn].includes(origin)));
+calls.length = 0;
+data = legacy;
 routes = new Map([[home, state]]);
 await connect(home);
 assert.deepEqual(calls.splice(0), [["hello", home], ["state", home]]);

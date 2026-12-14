@@ -71,6 +71,10 @@ This is an experimental feature. Use a trusted network. Enabling Screen Sharing 
 
 **Turn Off Away** closes AirControl’s private listener. Your system VPN stays as you left it. You can remove a built-in Mac node in [Tailscale Machines](https://login.tailscale.com/admin/machines).
 
+## Nearby without a router
+
+The optional [AirControl Nearby iPhone app](Docs/Nearby.md#aircontrol-nearby) uses Apple’s peer-to-peer Wi-Fi support. It’s available as an Xcode project. Approve it once on the Mac, then it looks for that Mac automatically. The Home Screen web app still uses Wi-Fi or Tailscale and keeps its existing pairing.
+
 ## Screen View
 
 1. On the remote, tap **Screen View** beside **Keyboard**. New devices with mouse access have the switch on by default.

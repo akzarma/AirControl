@@ -8,6 +8,7 @@ const fullscreen = matchMedia("(display-mode: fullscreen)");
 const installedKey = "aircontrol.home.v1";
 let installed = false;
 export function isInstalled() {
+  if (location.protocol === "file:" && globalThis.webkit?.messageHandlers?.airNearby) return true;
   if (launch || navigator.standalone === true || standalone.matches || fullscreen.matches) {
     rememberInstall();
   }

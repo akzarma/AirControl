@@ -18,6 +18,7 @@ import { composer } from "./keyboard.js";
 import { PointerLink, trackpad, clickFeedback } from "./trackpad.js";
 import { macList, splitName } from "./macs.js";
 import { Channel, tailnetPage } from "./transport.js";
+import { directID, nearbyAction } from "./nearby.js";
 import { awayPanel } from "./away.js";
 const $ = (id) => document.getElementById(id);
 const dialog = $("sheet");
@@ -198,7 +199,8 @@ function setMode() {
   $("pad").hidden = arrows;
   const quick = !arrows && canDictate(model);
   $("voiceCorner").hidden = !quick;
-  $("mic").hidden = quick;
+  $("mic").hidden = !!directID || quick;
+  if (directID) $("screenMic").hidden = true;
   document.querySelector(".wheelArea").hidden = !arrows;
   $("switch")
     .querySelector("use")
@@ -242,7 +244,7 @@ const page = (id) => {
   document.documentElement.classList.add("remoteReady");
   if (!viewer.active()) document.querySelector('meta[name="theme-color"]').content = "#1c1d20";
   for (const v of ["loading", "remote", "pair", "offline", "voiceStart"]) $(v).hidden = v !== id;
-  for (const el of document.querySelectorAll('.tip[data-show="install"]')) el.hidden = isInstalled();
+  for (const el of document.querySelectorAll('.tip[data-show="install"]')) el.hidden = !!directID || isInstalled();
 };
 function notice(text, duration = 2400) {
   clearTimeout(toastTimer);
@@ -284,6 +286,7 @@ function showNearby() {
   if (dialog.open && sheet === "device" && $("deviceList")) macList($("deviceList"), channel);
 }
 async function refreshNearby() {
+  if (directID) return;
   const current = channel;
   try {
     const s = await current.call("nearby");
@@ -303,16 +306,17 @@ function lost(e) {
   pause();
   ++epoch;
   connecting = false;
-  $("clearSaved").hidden = !channel.trusted;
+  $("clearSaved").hidden = !channel.trusted || !!directID;
   $("unavailable").textContent = channel.name ? "Reconnecting to " + splitName(channel.name)[0] : "Mac out of reach";
   $("reason").textContent =
     e?.message === "changed"
       ? "The Mac identity has changed. Verify the address on your Mac before forgetting this pairing."
       : e?.message === "version"
         ? "Reload AirControl to use the latest version."
+        : directID ? "Looking for this Mac nearby. Leave Wi-Fi and Bluetooth on."
         : channel.away || tailnetPage
-          ? "Trying Wi-Fi and Tailscale. On a new network, connect Tailscale on both devices." +
-            (channel.trusted ? " Your Mac is still saved." : "")
+          ? "No reply over Wi-Fi or Tailscale. Check Tailscale on this iPhone. " +
+            (channel.trusted ? "Your Mac is saved. Retrying automatically." : "Retrying automatically.")
           : "Retrying automatically. Keep AirControl open on your Mac and join the same Wi-Fi.";
   page("offline");
   $("retry").textContent = "Try Again";
@@ -434,6 +438,7 @@ function connected(s) {
   clearTimeout(joinTimer);
   waiting = false;
   if (!channel.trusted || channel.name !== s.name || !channel.persistent) channel.remember(s.name);
+  if (directID) void nearbyAction("remember");
   cacheRemote();
   if (!homeApp && channel.origin === location.origin && !installPrepared && location.protocol === "https:" && ["iPhone", "iPad"].includes(label)) {
     // Prepare a one-use handoff even when Safari was paired long before
@@ -559,6 +564,7 @@ async function send(op, extra = {}) {
     if (op === "forget" && s.ok) {
       epoch++;
       channel.remove();
+      if (directID) { void nearbyAction("forget"); return; }
       channel = new Channel();
       installPrepared = false;
       model = {};
@@ -779,14 +785,14 @@ function show(which, direct = false) {
     case "settings":
       list(
         row("Nearby Macs", "device", "mac"),
-        row("Away from Home", "away", "away"),
-        ...(!model.locked ? [row("Voice typing", "voice", "mic")] : []),
+        ...(!directID ? [row("Away from Home", "away", "away")] : []),
+        ...(!directID && !model.locked ? [row("Voice typing", "voice", "mic")] : []),
         row("Trackpad settings", "tune", "tune"),
         ...(canNavigate() ? [button("Send Space bar", { op: "space" }, "play")] : []),
       );
       list(
-        ...(!isInstalled() ? [row("Add to Home Screen", "install", "share")] : []),
-        updater.button(button("Update version", {}, "update")),
+        ...(!directID && !isInstalled() ? [row("Add to Home Screen", "install", "share")] : []),
+        ...(!directID ? [updater.button(button("Update version", {}, "update"))] : []),
         row("Using the remote", "guide", "code"),
         row("Connection help", "help", "wifi"),
       );
@@ -900,8 +906,15 @@ function show(which, direct = false) {
           : "Connected for this visit. Allow website storage to save this Mac.",
       );
       list(row(model.device || label, "tune", "pad"), row("Connection help", "help", "wifi"));
-      list(row("Away from Home", "away", "away"));
-      p(channel.usingAway ? "Connected over Tailscale" : "On this network · " + new URL(channel.origin).host);
+      if (directID) {
+        const choose = button("Choose another Mac", {}, "mac");
+        choose.onclick = () => nearbyAction("choose");
+        list(choose);
+        p("Connected directly to your Mac.");
+      } else {
+        list(row("Away from Home", "away", "away"));
+        p(channel.usingAway ? "Connected over Tailscale" : "On this network · " + new URL(channel.origin).host);
+      }
       if (!model.permission) list(row("Enable Mac controls", "permission", "mac"));
       list(button("Forget This Mac", { show: "forget" }, "x", false, true));
       break;
@@ -980,6 +993,12 @@ function show(which, direct = false) {
       } else tour.mount(box);
       break;
     case "help":
+      if (directID) {
+        p("Keep both devices nearby with Wi-Fi and Bluetooth on. Open AirControl on the Mac and enable Nearby in its menu.");
+        const choose = primary("Nearby Macs", {});
+        choose.onclick = () => nearbyAction("choose");
+        break;
+      }
       if (tailnetPage || channel.away) {
         steps(
           "Keep the Mac awake with AirControl open.",
@@ -1220,7 +1239,7 @@ ready().then((ok) => {
       void installVoice(installQR || undefined);
     } else {
       const link = installQR || qr;
-      void connect(link?.[2], link?.[1] || voiceMac?.[1]);
+      void connect(link?.[2], link?.[1] || voiceMac?.[1], directID && !channel.trusted ? "join" : undefined);
     }
   }
 });

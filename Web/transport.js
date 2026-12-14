@@ -1,4 +1,5 @@
 import { x25519 } from "@noble/curves/ed25519.js";
+import { directID, nearbyPacket, NearbyStream } from "./nearby.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
@@ -8,7 +9,7 @@ const b64 = (bytes) => btoa(String.fromCharCode(...bytes));
 const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 const join = (...args) => new Uint8Array(args.flatMap((a) => Array.from(a)));
 const random = (count) => crypto.getRandomValues(new Uint8Array(count));
-const store = "aircontrol.identity.v1";
+const store = directID ? "aircontrol.nearby.v1." + directID : "aircontrol.identity.v1";
 
 export const isAwayHost = (name) =>
   typeof name === "string" && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net$/.test(name);
@@ -45,6 +46,13 @@ export class Channel {
       const previous = tailnetPage ? old.wifi : isHomeHost(location.hostname) && old.home;
       this.networks = recentNetworks([previous, ...(Array.isArray(old.networks) ? old.networks : [])]);
       if (isBonjourHost(old.bonjour)) this.bonjour = old.bonjour;
+      else if (tailnetPage) {
+        // Older icons have only a Tailscale name and a stale Wi-Fi lease.
+        // Try its exact local label, still requiring trusted TLS, the saved
+        // Mac identity and its authenticated declaration of the local name.
+        const local = location.hostname.split(".")[0] + ".local";
+        if (isBonjourHost(local)) this.bonjour = local;
+      }
       if (isHomeHost(old.advertised)) this.advertised = old.advertised;
     }
     this.persistent = true;
@@ -130,6 +138,7 @@ export class Channel {
     return this.origin === this.awayOrigin;
   }
   socket(path) {
+    if (directID) return new NearbyStream(path);
     return new WebSocket(this.origin.replace(/^http/, "ws") + path);
   }
   async checkAway() {
@@ -210,7 +219,7 @@ export class Channel {
   }
   async hello(expectedKey, origin = this.origin) {
     const started = performance.now();
-    const response = await fetch(origin + "/hello", {
+    const response = directID ? new Response(await nearbyPacket(0)) : await fetch(origin + "/hello", {
       cache: "no-store",
       redirect: "error",
       // A cold VPN or cellular radio can take several seconds to wake. This
@@ -221,7 +230,8 @@ export class Channel {
     const h = await response.json();
     if (h.v !== 1) throw Error("version");
     const host = h.key.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-    if ((expectedKey && host !== expectedKey) || (this.savedHost && host !== this.savedHost))
+    if ((directID && host !== directID) || (expectedKey && host !== expectedKey) ||
+        (this.savedHost && host !== this.savedHost))
       throw Error("changed");
     return { host, h, origin, started };
   }
@@ -247,7 +257,7 @@ export class Channel {
     // search a subnet, downgrade to HTTP, or race a pairing or a control.
     const routes = new Map();
     if (this.awayOrigin && performance.now() < this.retryWiFiAt) routes.set(this.awayOrigin);
-    for (const host of [this.advertised, this.bonjour, ...this.networks]) {
+    for (const host of [this.advertised || this.networks[0], this.bonjour, ...this.networks]) {
       const origin = directOrigin(host);
       if (origin && origin !== location.origin) routes.set(origin, host);
     }
@@ -320,7 +330,7 @@ export class Channel {
     const start = performance.now();
     const packet = this.pack(op, extra);
 
-    const r = await fetch(origin + "/control", {
+    const r = directID ? new Response(await nearbyPacket(1, packet.body)) : await fetch(origin + "/control", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: packet.body,

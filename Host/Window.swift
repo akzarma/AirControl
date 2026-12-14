@@ -166,7 +166,9 @@ struct AirWindow: View {
           : model.request != nil
             ? "Only allow a request you started. Check that the address matches your phone."
             : (connecting
-              ? (model.usingAwayQR
+              ? (model.directOnly
+                ? "Open AirControl Nearby on your iPhone. Leave Wi-Fi and Bluetooth on."
+                : model.usingAwayQR
                 ? "Connect Tailscale on your iPhone. Scan the code and add AirControl to your Home Screen."
                 : model.waitingForAwayQR
                   ? "Waiting for your private address. Your saved Home Screen app will reconnect automatically."
@@ -184,7 +186,7 @@ struct AirWindow: View {
           .font(.callout).foregroundStyle(.green)
         Text(link).font(.caption.monospaced()).textSelection(.enabled)
           .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-      } else if model.running && connecting && model.waitingForAwayQR && model.request == nil {
+      } else if model.running && connecting && model.waitingForAwayQR && !model.directOnly && model.request == nil {
         Button("Check Tailscale") { model.showAway = true }.capsuleButton()
       } else if model.lanRunning && connecting && model.lanVoiceReady && model.qr != nil && model.request == nil
       {
@@ -274,7 +276,7 @@ struct AirWindow: View {
       Circle().fill(model.running ? Color.green : Color.orange).frame(width: 8, height: 8)
       Text(
         model.running
-          ? (model.lanRunning ? "Local network" : "Tailscale")
+          ? (model.lanRunning ? "Local network" : model.directOnly ? "Nearby" : "Tailscale")
           : (model.paused ? "Paused" : "Offline")
       )
       .fontWeight(.medium)
@@ -318,6 +320,7 @@ struct AirWindow: View {
           model.setPaused(!model.paused)
         }
         if !model.paused {
+          Toggle("Nearby over peer-to-peer Wi-Fi", isOn: $model.nearbyEnabled)
           Button("Away from Home…") { model.showAway = true }
           if let link = model.awayInstallURL {
             Button("Copy Home Screen Link") {
@@ -358,6 +361,12 @@ struct AirWindow: View {
           Label("Scan with Camera", systemImage: "qrcode.viewfinder")
             .font(.system(size: 15, weight: .medium))
         }
+        Text(model.session.serviceSuffix).font(.callout).foregroundStyle(.secondary)
+      }
+    } else if model.directOnly {
+      VStack(spacing: 12) {
+        Image(systemName: "antenna.radiowaves.left.and.right").font(.largeTitle)
+        Text("Ready nearby").font(.headline)
         Text(model.session.serviceSuffix).font(.callout).foregroundStyle(.secondary)
       }
     } else if model.waitingForAwayQR {

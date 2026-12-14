@@ -46,6 +46,7 @@ struct JoinRequest: Equatable, Identifiable {
   let id: String
   let name: String
   let address: String
+  var direct = false
 }
 
 struct Wire: Decodable {
@@ -189,7 +190,7 @@ final class Pairing {
     guard enabled != automaticNearby else { return }
     refreshRequest()
     try commit(phones, automatic: enabled)
-    if enabled, let pending = request {
+    if enabled, let pending = request, !pending.direct {
       try decide(pending, allow: true)
     }
     change()
@@ -268,10 +269,10 @@ final class Pairing {
     request = nil
     close()
   }
-  func hello(ui: String) -> Data {
+  func hello(ui: String, includeLAN: Bool = true) -> Data {
     json([
       "key": publicKey, "salt": salt.base64EncodedString(), "clock": now, "v": 1, "ui": ui,
-      "name": displayName, "nearby": nearby,
+      "name": displayName, "nearby": includeLAN ? nearby : [],
     ])
   }
 
@@ -280,7 +281,8 @@ final class Pairing {
   func handle(
     _ input: Data, stream: Bool = false, voiceID: UUID? = nil, screenID: UUID? = nil,
     address: String = "", home: String? = nil, install: ((String) -> Void)? = nil, roaming: Bool = false,
-    sharingID: UUID? = nil, ui: String? = nil, download: (() -> Data)? = nil, deferred: ((Int, Data) -> Void)? = nil
+    sharingID: UUID? = nil, ui: String? = nil, download: (() -> Data)? = nil, direct: Bool = false,
+    deferred: ((Int, Data) -> Void)? = nil
   ) -> (Int, Data)? {
     let tick = now
     guard available else { return (503, Data()) }
@@ -317,6 +319,11 @@ final class Pairing {
       let box = try ChaChaPoly.SealedBox(combined: packet)
       let plain = try ChaChaPoly.open(box, using: keys.command)
       let msg = try JSONDecoder().decode(Message.self, from: plain)
+      // A peer can be outside the owner's LAN. Discovery is never a grant.
+      if direct && (["prepareInstall", "pair", "openSharing", "uiPackage"].contains(msg.op) ||
+        (!approved && !["state", "join", "joinStatus", "cancelJoin"].contains(msg.op))) {
+        return (403, Data())
+      }
       let nonce = Data(packet.prefix(12))
       if tick >= purgeAt {
         tried = tried.filter { $0.value > tick }
@@ -383,9 +390,13 @@ final class Pairing {
           }
         }
         guard var result = route(
-          msg, wire.key, address: address, home: home, install: install, finishText: finishText)
+          msg, wire.key, address: address, home: home, install: install, direct: direct, finishText: finishText)
         else { return nil }
         if result["name"] != nil, let ui { result["ui"] = ui }
+        if direct {
+          result["unlock"] = false
+          result.removeValue(forKey: "nearby")
+        }
         reply = result
       }
       let sealed = try ChaChaPoly.seal(json(reply), using: keys.reply, authenticating: nonce)
@@ -394,14 +405,16 @@ final class Pairing {
   }
   private func route(
     _ m: Message, _ id: String, address: String, home: String?,
-    install: ((String) -> Void)?, finishText: ((String?) -> Void)?
+    install: ((String) -> Void)?, direct: Bool, finishText: ((String?) -> Void)?
   ) -> Fields? {
+    let address = direct ? "Nearby · " + SHA256.hash(data: Data((publicKey + id).utf8))
+      .prefix(3).map { String(format: "%02X", $0) }.joined() : address
     let label: String = ["iPhone", "iPad", "Mac"].first { $0 == (m.device ?? "") } ?? "Browser"
     let known = phones.contains { $0.owns(id) }
     if m.op == "nearby" { return ["nearby": nearby, "saved": known] }
     if !known && (m.op == "join" || m.op == "joinStatus" || m.op == "cancelJoin") {
       refreshRequest()
-      if request?.id == id && request?.address == address {
+      if request?.id == id && request?.address == address && request?.direct == direct {
         if m.op == "cancelJoin" {
           request = nil
           change()
@@ -415,14 +428,14 @@ final class Pairing {
       guard phones.count < 12 else { return ["error": "limit"] }
       // The listener validated the subnet or Tailscale owner. A
       // discovery advertisement, status poll or unknown command never enrolls.
-      if automaticNearby && !address.isEmpty {
+      if !direct && automaticNearby && !address.isEmpty {
         do {
           try commit(phones + [Peer(id: id, name: label, added: Date(), pointer: true)])
         } catch { return ["error": "storage"] }
         close()
         return ["ok": true, "name": displayName]
       }
-      request = JoinRequest(id: id, name: label, address: address)
+      request = JoinRequest(id: id, name: label, address: address, direct: direct)
       requestSeen = now
       change()
       return ["waiting": true, "address": address]

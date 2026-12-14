@@ -23,3 +23,7 @@ Tailnet/
 *.crt
 *.cer
 *.pfx
+
+xcuserdata/
+*.xcuserstate
+*.ipa

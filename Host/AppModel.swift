@@ -39,6 +39,14 @@ final class AppModel: ObservableObject {
   @Published private(set) var sharingWith: String?
   @Published var needsScreenAccess = false
   private var server: LocalServer?
+  private lazy var nearby = NearbyHost(session)
+  @Published private(set) var nearbyReady = false
+  @Published var nearbyEnabled = !UserDefaults.standard.bool(forKey: "nearbyOff") {
+    didSet {
+      UserDefaults.standard.set(!nearbyEnabled, forKey: "nearbyOff")
+      if nearbyEnabled && !paused { nearby.start() } else { nearby.stop() }
+    }
+  }
   private var timer: Timer?
   private var opened = false
   private var imageTicket: String?
@@ -50,7 +58,8 @@ final class AppModel: ObservableObject {
   private var httpsFailures = 0
   var didChange: (() -> Void)?
   @Published private(set) var lanRunning = false
-  var running: Bool { !paused && (lanRunning || awayInstallURL != nil) }
+  var running: Bool { !paused && (lanRunning || awayInstallURL != nil || nearbyReady) }
+  var directOnly: Bool { nearbyReady && !lanRunning && awayInstallURL == nil }
   @Published var paused = UserDefaults.standard.bool(forKey: "paused")
   @Published var permission = false
   @Published var issue: String?
@@ -475,6 +484,11 @@ final class AppModel: ObservableObject {
     picture = phones.isEmpty
   }
   func start() {
+    nearby.changed = { [weak self] ready in
+      guard let self else { return }
+      self.nearbyReady = ready
+      self.updateAvailability()
+    }
     network()
     wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
@@ -503,6 +517,8 @@ final class AppModel: ObservableObject {
     timer?.invalidate()
     if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
     away.onAvailabilityChange = {}
+    nearby.changed = { _ in }
+    nearby.stop()
     session.available = false
     away.stop()
     screen.stop()
@@ -618,6 +634,9 @@ final class AppModel: ObservableObject {
   }
   func network(force: Bool = false, current: LAN? = LAN.current()) {
     let lan = paused ? nil : current
+    #if !AIRCONTROL_AWAY_TEST
+      if !paused && nearbyEnabled { nearby.start() } else { nearby.stop() }
+    #endif
     if paused {
       if !force && !session.available && server == nil { return }
       away.stop()
@@ -678,7 +697,7 @@ final class AppModel: ObservableObject {
       localVoiceReady && automaticHost == nil && opened
         && (setupOpen || (picture && session.invite != nil))
       ? publicCertificate : nil
-    if let invite = session.invite, running, !waitingForAwayQR {
+    if let invite = session.invite, running, !directOnly, !waitingForAwayQR {
       let start: String
       if usingAwayQR, let awayInstallURL {
         start = awayInstallURL + "#install."
