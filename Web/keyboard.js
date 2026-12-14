@@ -1,5 +1,5 @@
-// Text stays inside this sheet until Send. No draft storage or automatic retry.
-export function composer(box, send) {
+// Drafts never leave memory until Send. A reconnect never replays input.
+export function composer(box, send, recovered = "") {
   const create = (tag, parent, text, cls) => {
     const el = document.createElement(tag);
     if (text) el.textContent = text;
@@ -12,6 +12,7 @@ export function composer(box, send) {
   const field = create("div", box, null, "compose");
   const draft = create("textarea", field);
   draft.id = "draft";
+  draft.value = recovered;
   draft.rows = 3;
   draft.setAttribute("aria-label", "Text to send");
   draft.placeholder = "Type or paste text";
@@ -109,19 +110,21 @@ export function composer(box, send) {
     const text = name ? (target && editable ? "Send to " : "Active app · ") + name : "Waiting for a Mac app";
     if (destination.textContent !== text) destination.textContent = text;
     if (!target) message = answer.error || "Click a text field on your Mac.";
-    else if (changed) message = draft.value ? "Check the destination before sending." : "";
+    else if (changed) message = draft.value ? "Check your Mac before sending." : "";
     validate();
   }
   async function dispatch(payload, label) {
     if (!target || busy || !alive()) return;
     busy = true;
+    const inserting = payload.text !== undefined;
+    if (inserting) message = "Inserting…";
     validate();
     const answer = await send("type", { target, ...payload });
     busy = false;
     if (!alive()) return;
     if (answer?.ok) {
-      if (payload.text !== undefined && draft.value === payload.text) draft.value = "";
-      message = label + " sent";
+      if (inserting && draft.value === payload.text) draft.value = "";
+      message = inserting ? "Text inserted" : label + " sent";
     } else {
       message = answer?.error || "Check the Mac before sending again.";
       void refresh();

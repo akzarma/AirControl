@@ -103,10 +103,15 @@ enum KeyboardInput {
   static let noField = "Click a text field on your Mac."
   static let changed = "The destination changed. Check the app and try again."
   static let blocked = "Unavailable in secure fields or dialogs."
-  static func focus(in app: NSRunningApplication) -> Focus? {
+  static func focus(in app: NSRunningApplication, requestEditor: Bool = false) -> Focus? {
     guard accepts(app), !IsSecureEventInputEnabled() else { return nil }
     let root = AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetMessagingTimeout(root, 0.08)
+    // Electron may expose only its window until an assistive client asks for
+    // the web tree. Do this on target discovery, never during a pending edit.
+    if requestEditor, attribute(root, "AXManualAccessibility") as? Bool == false {
+      AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
     guard
       let window = element(root, kAXFocusedWindowAttribute)
         ?? element(root, kAXMainWindowAttribute),
@@ -181,56 +186,153 @@ enum KeyboardInput {
       up.postToPid(pid)
       return nil
     }
-    guard message.special == nil, let text = message.text, validText(text) else {
-      return "Send a shorter message."
+    return "Unknown key."
+  }
+
+  // A successful AX write can be a no-op in both WebKit and Chromium. Walk the
+  // ancestors so embedded web editors get the same treatment as browser tabs.
+  static func inWebArea(_ field: AXUIElement) -> Bool {
+    var node: AXUIElement? = field
+    for _ in 0..<40 {
+      guard let current = node,
+        let role = attribute(current, kAXRoleAttribute) as? String,
+        role != kAXWindowRole, role != kAXApplicationRole
+      else { return false }
+      if role == "AXWebArea" { return true }
+      node = element(current, kAXParentAttribute)
     }
-    guard destination.editable else { return noField }
-    // Replace only the selection (or insert at the caret). This avoids both
-    // the Mac clipboard and interpreting pasted line breaks as Return keys.
+    return false
+  }
+
+  // Only query lengths and selection offsets. Never read the field's contents.
+  struct Position {
+    let count: Int?
+    let selection: CFRange?
+
+    static func read(_ field: AXUIElement) -> Position {
+      let count = attribute(field, kAXNumberOfCharactersAttribute) as? Int
+      var range = CFRange()
+      if let raw = attribute(field, kAXSelectedTextRangeAttribute),
+        CFGetTypeID(raw) == AXValueGetTypeID(),
+        AXValueGetValue(raw as! AXValue, .cfRange, &range),
+        range.location >= 0, range.length >= 0
+      {
+        return Position(count: count, selection: range)
+      }
+      return Position(count: count, selection: nil)
+    }
+
+    func confirms(_ after: Position, units: Int) -> Bool {
+      if let count, let end = after.count {
+        let removed = selection?.length ?? 0
+        guard end - count == units - removed else { return false }
+        if end != count { return true }
+      }
+      // A same-length replacement must collapse the original selection.
+      guard let selection, let caret = after.selection, caret.length == 0 else { return false }
+      return caret.location - selection.location == units
+    }
+  }
+
+  // A leading newline or tab can be interpreted as Return or Tab by a web
+  // editor. Keep separators inside a packet and never split a composed glyph.
+  static func packets(_ text: String) -> [[UniChar]]? {
+    var result = [[UniChar]]()
+    var packet = [UniChar]()
+    var index = text.startIndex
+    while index != text.endIndex {
+      if text[index] == "\n" || text[index] == "\t" { return nil }
+      let start = index
+      text.formIndex(after: &index)
+      while index != text.endIndex && (text[index] == "\n" || text[index] == "\t") {
+        text.formIndex(after: &index)
+      }
+      let units = text[start..<index].utf16
+      guard units.count <= 20 else { return nil }
+      if packet.count + units.count > 20 {
+        result.append(packet)
+        packet.removeAll(keepingCapacity: true)
+      }
+      packet.append(contentsOf: units)
+    }
+    if !packet.isEmpty { result.append(packet) }
+    return result
+  }
+
+  static let unconfirmed = "Couldn’t confirm the edit. Check your Mac before sending again."
+
+  static func insert(
+    _ text: String, into destination: Focus, allowed: @escaping () -> Bool,
+    finish: @escaping (String?) -> Void
+  ) {
+    let field = destination.field
+    let app = destination.app
+    guard let current = focus(in: app), current.matches(destination) else { return finish(changed) }
+    guard current.editable else { return finish(noField) }
+    let before = Position.read(field)
+    guard before.count != nil || before.selection != nil else {
+      return finish("This field can’t confirm edits. Try another text field.")
+    }
+    // Only send the next packet after the editor has applied the previous
+    // one. WebKit can process back-to-back text events out of order, even
+    // though the resulting field has the right total character count.
+    let deadline = ProcessInfo.processInfo.systemUptime + 4.5
+    let delays = [0.002, 0.005, 0.010, 0.020, 0.040, 0.080, 0.160, 0.300]
+    func verify(_ units: Int, then next: @escaping () -> Void, pass: Int = 0) {
+      DispatchQueue.main.asyncAfter(deadline: .now() + delays[pass]) {
+        guard ProcessInfo.processInfo.systemUptime < deadline, allowed(),
+          app.isActive, !IsSecureEventInputEnabled(), !protected(field) else {
+          return finish(unconfirmed)
+        }
+        if before.confirms(Position.read(field), units: units) { return next() }
+        guard pass + 1 < delays.count else { return finish(unconfirmed) }
+        verify(units, then: next, pass: pass + 1)
+      }
+    }
+    func complete() {
+      guard let current = focus(in: app), current.matches(destination) else {
+        return finish(unconfirmed)
+      }
+      finish(nil)
+    }
     var writable: DarwinBoolean = false
-    if AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &writable)
-      == .success && writable.boolValue
+    if !inWebArea(field),
+      AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &writable)
+        == .success, writable.boolValue
     {
-      guard stillFocused() else { return changed }
+      guard let current = focus(in: app), current.matches(destination) else { return finish(changed) }
       let status = AXUIElementSetAttributeValue(
         field, kAXSelectedTextAttribute as CFString, text as CFString)
-      if status == .success { return nil }
-      if status != .attributeUnsupported && status != .notImplemented {
-        return "Couldn’t confirm insertion. Check the Mac before sending again."
-      }
+      if status == .success { return verify(text.utf16.count, then: complete) }
+      if status != .attributeUnsupported && status != .notImplemented { return finish(unconfirmed) }
     }
-    // Some browser fields support text input but do not expose an AX setter.
-    // Use Unicode text events for these fields, never a synthesized paste shortcut.
-    guard !text.contains("\n"), !text.contains("\t") else {
-      return "This field accepts one line at a time."
+    guard let chunks = packets(text) else {
+      return finish("Try shorter text without a leading line break or tab.")
     }
-    var packets = [[UniChar]]()
-    var buffer = [UniChar]()
-    for scalar in text.unicodeScalars {
-      let units = String(scalar).utf16
-      if buffer.count + units.count > 20 {
-        packets.append(buffer)
-        buffer = []
-      }
-      buffer.append(contentsOf: units)
-    }
-    if !buffer.isEmpty { packets.append(buffer) }
     let source = CGEventSource(stateID: .privateState)
-    for packet in packets {
-      guard stillFocused(),
+    let pid = app.processIdentifier
+    let root = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(root, 0.08)
+    func post(_ index: Int, inserted: Int) {
+      guard index < chunks.count else { return complete() }
+      guard app.isActive, !IsSecureEventInputEnabled(), !protected(field),
+        let focused = element(root, kAXFocusedUIElementAttribute)
+          ?? element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute),
+        CFEqual(focused, field),
         let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
         let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
-      else {
-        return "Typing stopped. Check the text on your Mac."
-      }
+      else { return finish(unconfirmed) }
       down.flags = []
       up.flags = []
-      packet.withUnsafeBufferPointer { data in
+      let chunk = chunks[index]
+      chunk.withUnsafeBufferPointer { data in
         down.keyboardSetUnicodeString(stringLength: data.count, unicodeString: data.baseAddress)
       }
       down.postToPid(pid)
       up.postToPid(pid)
+      let sent = inserted + chunk.count
+      verify(sent, then: { post(index + 1, inserted: sent) })
     }
-    return nil
+    post(0, inserted: 0)
   }
 }

@@ -189,6 +189,27 @@ import Foundation
     precondition(!KeyboardInput.validText(String(repeating: "🪴", count: 1025)))
     precondition(!KeyboardInput.validText("test\u{1b}"))
     precondition(!KeyboardInput.validText(""))
+    let sample = String(repeating: "a", count: 19) + "🪴\nनमस्ते\t👩🏽‍💻" + String(repeating: "y", count: 21)
+    let packets = KeyboardInput.packets(sample)!
+    precondition(packets.allSatisfy {
+      !$0.isEmpty && $0.count <= 20 && $0.first != 9 && $0.first != 10
+    })
+    precondition(packets.map { String(decoding: $0, as: UTF16.self) }.joined() == sample)
+    precondition(KeyboardInput.packets("\nTest") == nil && KeyboardInput.packets("\tTest") == nil)
+    precondition(KeyboardInput.packets("a" + String(repeating: "\n", count: 20)) == nil)
+    func position(_ count: Int?, _ at: Int, _ length: Int = 0) -> KeyboardInput.Position {
+      KeyboardInput.Position(count: count, selection: CFRange(location: at, length: length))
+    }
+    let empty = position(0, 0)
+    precondition(!empty.confirms(empty, units: 5))
+    precondition(!empty.confirms(position(3, 3), units: 5))
+    precondition(empty.confirms(position(5, 5), units: 5))
+    let selectedText = position(10, 3, 4)
+    precondition(selectedText.confirms(position(10, 7), units: 4))
+    precondition(!selectedText.confirms(selectedText, units: 4))
+    precondition(selectedText.confirms(position(8, 5), units: 2))
+    precondition(position(nil, 5).confirms(position(nil, 7), units: 2))
+    precondition(!position(nil, 5).confirms(position(nil, 5), units: 2))
     precondition(KeyboardInput.keys.count == 18)
     precondition(
       KeyboardInput.keys["copy"]?.code == 8 && KeyboardInput.keys["copy"]?.flags == .maskCommand)

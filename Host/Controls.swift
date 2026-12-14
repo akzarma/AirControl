@@ -189,6 +189,7 @@ final class Controls {
     busyUntil = now + 0.055
     switch msg.op {
     case "type":
+      guard !inserting else { return "Wait for the text to appear." }
       guard let destination = keyboardFocus, msg.target == keyboardID else {
         return KeyboardInput.changed
       }
@@ -225,6 +226,30 @@ final class Controls {
   }
   private var keyboardFocus: KeyboardInput.Focus?
   private var keyboardID = UUID().uuidString
+  private var inserting = false
+
+  func insertText(_ message: Message, granted: @escaping () -> Bool, finish: @escaping (String?) -> Void) {
+    guard permission, !locked else { return finish(KeyboardInput.blocked) }
+    guard let destination = keyboardFocus, message.target == keyboardID else {
+      return finish(KeyboardInput.changed)
+    }
+    guard message.special == nil, let text = message.text, KeyboardInput.validText(text) else {
+      return finish("Send up to 4 KB of plain text.")
+    }
+    let now = ProcessInfo.processInfo.systemUptime
+    guard !inserting, now >= busyUntil else { return finish("Try again in a moment.") }
+    inserting = true
+    busyUntil = now + 0.055
+    let target = keyboardID
+    KeyboardInput.insert(text, into: destination, allowed: { [weak self] in
+      guard let self else { return false }
+      return granted() && self.keyboardID == target && self.permission && !self.locked
+    }) { [weak self] issue in
+      self?.inserting = false
+      finish(issue)
+    }
+  }
+
   func keyboardTarget() -> Fields {
     guard permission, !locked else {
       keyboardFocus = nil
@@ -235,7 +260,7 @@ final class Controls {
       return ["error": "Switch to a text field in a document or browser on your Mac."]
     }
     let name = app.localizedName ?? "Mac"
-    guard let focus = KeyboardInput.focus(in: app) else {
+    guard let focus = KeyboardInput.focus(in: app, requestEditor: true) else {
       keyboardFocus = nil
       return [
         "targetName": name,

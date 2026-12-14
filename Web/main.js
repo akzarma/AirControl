@@ -72,6 +72,9 @@ const voiceMac = voiceInstall && location.hash.match(/^#mac\.([\w-]{43})$/);
 const qr = location.hash.match(/^#v1\.([\w-]{43})\.([\w-]{32})$/);
 if (location.hash) history.replaceState(null, "", location.pathname + location.search);
 let channel = new Channel();
+// Only a connection drop can carry an open draft across a sheet dismissal.
+// Keep it in memory and never transfer it to another pairing.
+let interruptedDraft;
 const homeApp =
   navigator.standalone === true ||
   matchMedia("(display-mode: standalone)").matches ||
@@ -210,7 +213,11 @@ $("switch").onclick = () => {
   setMode();
 };
 const page = (id) => {
+  if (id === "pair") interruptedDraft = undefined;
   if (view !== id) {
+    if (id === "offline" && sheet === "keyboard" && dialog.open && channel.trusted && $("draft")?.value) {
+      interruptedDraft = { host: channel.savedHost, text: $("draft").value };
+    }
     cancelHold();
     interruptVoice();
     viewer.close(true);
@@ -373,6 +380,9 @@ function paint(s, seq) {
   $("awakeLabel").textContent = s.awake > 0 ? Math.ceil(s.awake / 60) + " min left" : "Stay awake";
   const fresh = view !== "remote";
   page("remote");
+  if (interruptedDraft && (interruptedDraft.host !== channel.savedHost || !s.pointer || s.locked))
+    interruptedDraft = undefined;
+  if (fresh && interruptedDraft) notice("Your draft is in Keyboard.");
   preferWiFi(s);
   if (s.locked && (!previous.locked || fresh)) show("locked");
   else if (!s.locked && sheet === "locked" && dialog.open) dialog.close();
@@ -705,7 +715,8 @@ function show(which, direct = false) {
       stopVoice = microphone(box, model, channel, send, direct);
       break;
     case "keyboard":
-      editor = composer(box, send);
+      editor = composer(box, send, interruptedDraft?.host === channel.savedHost ? interruptedDraft?.text : "");
+      interruptedDraft = undefined;
       break;
     case "screenSetup": {
       const message = !model.screenView

@@ -446,6 +446,10 @@ final class AppModel: ObservableObject {
     }
     session.voiceEnded = { [weak self] stream in self?.voiceBridge?.disconnect(stream) }
     session.keyboardTarget = { [weak self] in self?.controls.keyboardTarget() ?? [:] }
+    session.insertText = { [weak self] message, granted, finish in
+      guard let self, self.running else { return finish("AirControl is paused.") }
+      self.controls.insertText(message, granted: granted, finish: finish)
+    }
     session.perform = { [weak self] m in self?.controls.run(m) }
     session.change = { [weak self] in self?.refresh() }
     phones = session.phones

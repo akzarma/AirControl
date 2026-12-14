@@ -59,18 +59,23 @@ import Foundation
       }
       return ["target": "test-app", "targetName": "Safari", "editable": true]
     }
+    engine.insertText = { req, granted, finish in
+      precondition(granted() && req.target == "test-app" && req.special == nil)
+      let refused = req.text == "Ignored by editor"
+      precondition(refused || req.text == "Movie night 🎬\nनमस्ते"
+        || req.text == String(repeating: "🪴", count: 900))
+      print("Simulated type")
+      fflush(stdout)
+      DispatchQueue.main.asyncAfter(deadline: .now() + (refused ? 0.25 : 0.04)) {
+        finish(refused ? "Couldn’t confirm the edit. Check your Mac before sending again." : nil)
+      }
+    }
     engine.perform = { req in
       switch req.op {
       case "type":
         guard req.target == "test-app" else { return "Wrong target" }
-        if let special = req.special {
-          precondition(req.text == nil)
-          print("Special", special)
-        } else {
-          precondition(
-            req.text == "Movie night 🎬\nनमस्ते" || req.text == String(repeating: "🪴", count: 900))
-          print("Text delivered")
-        }
+        precondition(req.text == nil && req.special != nil)
+        print("Special", req.special!)
       case "seek":
         precondition(req.target == "track-1" && (0...5437).contains(req.value ?? -1))
       case "mute": silent.toggle()

@@ -288,7 +288,8 @@ export class Channel {
       credentials:
         op === "prepareInstall" || (op === "pair" && extra.confirmation === "home") ? "same-origin" : "omit",
       redirect: "error",
-      signal: AbortSignal.timeout(op === "state" ? 5500 : 3200),
+      // A 4 KB edit can take several seconds while the Mac verifies each part.
+      signal: AbortSignal.timeout(op === "state" || (op === "type" && extra.text) ? 5500 : 3200),
     });
     if (!r.ok) throw Error(r.status === 429 ? "busy" : "refresh");
     const buffer = await r.arrayBuffer();

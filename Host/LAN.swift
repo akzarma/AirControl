@@ -427,10 +427,15 @@ final class LocalServer {
         self.send(c, 403)
         return
       }
-      let result = self.engine.handle(
+      let reply: (Int, Data) -> Void = { status, data in
+        self.send(c, status, data, setupOrigin: roaming ? source : nil, cookie: cookie)
+      }
+      if let result = self.engine.handle(
         body, address: self.bridgeToken == nil ? address.debugDescription : h["x-aircontrol-peer"]!,
-        home: home, install: install, roaming: roaming)
-      self.send(c, result.0, result.1, setupOrigin: roaming ? source : nil, cookie: cookie)
+        home: home, install: install, roaming: roaming, deferred: reply)
+      {
+        reply(result.0, result.1)
+      }
     }
   }
   private func send(

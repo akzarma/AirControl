@@ -115,6 +115,7 @@ final class Pairing {
   var available = true
   var state: () -> Fields = { [:] }
   var keyboardTarget: () -> Fields = { [:] }
+  var insertText: ((Message, @escaping () -> Bool, @escaping (String?) -> Void) -> Void)?
   var voice: (Message, UUID, String) -> Fields = { _, _, _ in ["error": "Voice is off on your Mac."]
   }
   // The screen socket returns either an authenticated JPEG or a JSON status.
@@ -246,8 +247,9 @@ final class Pairing {
   // authenticated request nonce. A fresh salt at each launch separates epochs.
   func handle(
     _ input: Data, stream: Bool = false, voiceID: UUID? = nil, screenID: UUID? = nil,
-    address: String = "", home: String? = nil, install: ((String) -> Void)? = nil, roaming: Bool = false
-  ) -> (Int, Data) {
+    address: String = "", home: String? = nil, install: ((String) -> Void)? = nil, roaming: Bool = false,
+    deferred: ((Int, Data) -> Void)? = nil
+  ) -> (Int, Data)? {
     let tick = now
     guard available else { return (503, Data()) }
     do {
@@ -315,7 +317,22 @@ final class Pairing {
         lastSeen[phone.id] = now
         reply = voice(msg, voiceID, wire.key)
       } else {
-        reply = route(msg, wire.key, address: address, home: home, install: install)
+        // The editor processes text events asynchronously. Hold only this HTTP
+        // response while it catches up, leaving the main queue free for input.
+        var finishText: ((String?) -> Void)?
+        if msg.op == "type", msg.text != nil, let deferred {
+          finishText = { issue in
+            let fields: Fields = issue.map { ["error": $0] } ?? ["ok": true]
+            do {
+              let sealed = try ChaChaPoly.seal(json(fields), using: keys.reply, authenticating: nonce)
+              deferred(200, sealed.combined)
+            } catch { deferred(400, Data()) }
+          }
+        }
+        guard let result = route(
+          msg, wire.key, address: address, home: home, install: install, finishText: finishText)
+        else { return nil }
+        reply = result
       }
       let sealed = try ChaChaPoly.seal(json(reply), using: keys.reply, authenticating: nonce)
       return (200, sealed.combined)
@@ -323,8 +340,8 @@ final class Pairing {
   }
   private func route(
     _ m: Message, _ id: String, address: String, home: String?,
-    install: ((String) -> Void)?
-  ) -> Fields {
+    install: ((String) -> Void)?, finishText: ((String?) -> Void)?
+  ) -> Fields? {
     let label: String = ["iPhone", "iPad", "Mac"].first { $0 == (m.device ?? "") } ?? "Browser"
     let known = phones.contains { $0.owns(id) }
     if m.op == "nearby" { return ["nearby": nearby, "saved": known] }
@@ -421,6 +438,18 @@ final class Pairing {
       }
       if m.op == "keyboardTarget" { return keyboardTarget() }
       let pending = clears.removeValue(forKey: id)
+      if m.text != nil {
+        guard m.special == nil, let insertText, let finishText else {
+          return ["error": "Text input unavailable."]
+        }
+        // Sending a long draft can span several turns of the main run loop.
+        // A user can revoke access or pause the remote between packets.
+        insertText(m, { [weak self] in
+          guard let self, self.available else { return false }
+          return self.phones.contains { $0.owns(id) && $0.pointer == true }
+        }, finishText)
+        return nil
+      }
       if m.special == "clearAll" {
         let current = keyboardTarget()
         guard m.text == nil, let target = m.target, target == current["target"] as? String,

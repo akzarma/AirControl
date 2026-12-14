@@ -101,8 +101,8 @@ final class PointerStream {
       default:
         // A slow receiver cannot enqueue a backlog of display frames.
         guard screenID == nil || writes == 0 else { return false }
-        let result = engine.handle(body, stream: true, voiceID: voiceID, screenID: screenID)
-        guard result.0 == 200 else { return false }
+        guard let result = engine.handle(body, stream: true, voiceID: voiceID, screenID: screenID),
+          result.0 == 200 else { return false }
         lastActivity = engine.now
         send(result.1, 0x82)
       }
