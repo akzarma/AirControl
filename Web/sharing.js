@@ -1,15 +1,16 @@
 // Apple Screen Sharing and the macOS Lock Screen are separate sign-ins.
 // Only an authenticated console state can restore the normal remote.
-export function sharing(getChannel, poll, notice) {
+export function sharing(getChannel, poll, notice, onControls) {
   const $ = (id) => document.getElementById(id);
   const view = $("sharing"), login = $("sharingLogin"), password = $("sharingPassword");
   const message = $("sharingStatus"), start = $("unlockMac"), help = $("unlockHelp");
-  const title = $("sharingTitle"), finish = $("finishSignIn"), end = $("endSignIn");
+  const title = $("sharingTitle"), finish = $("finishSignIn");
   const consoleView = $("consoleSignIn"), preview = $("consolePreview");
   const interrupted = "Screen Sharing ended. Your Mac is still locked.";
   const secure = window.isSecureContext && location.protocol === "https:";
   const unavailable = "Check Screen Sharing on your Mac.";
   let active, allowed = false;
+  const display = phoneDisplay();
 
   function clearFields(s) {
     password.value = "";
@@ -37,7 +38,10 @@ export function sharing(getChannel, poll, notice) {
     if (!s) return;
     active = undefined;
     dismiss(s);
-    end.hidden = true;
+    if (s.controls) {
+      display.stop();
+      onControls(false);
+    }
     const viewer = s.viewer, socket = s.socket;
     s.viewer = s.socket = undefined;
     try { viewer?.disconnect(); } catch {}
@@ -60,7 +64,8 @@ export function sharing(getChannel, poll, notice) {
           s.controls = true;
           s.viewer.viewOnly = true;
           dismiss(s);
-          end.hidden = false;
+          onControls(true);
+          display.start();
         }
       } else if (s.connected && state.signInID === s.id && !s.confirmed) {
         s.confirmed = true;
@@ -89,12 +94,12 @@ export function sharing(getChannel, poll, notice) {
   window.visualViewport?.addEventListener("scroll", resize);
   view.oncancel = (event) => { event.preventDefault(); close(); };
   $("sharingClose").onclick = () => close();
-  end.onclick = () => {
-    if (!active?.controls) return;
+  function disconnect() {
+    if (!active?.controls || !current(active)) return;
     close();
-    notice("Screen Sharing ended. Your Mac may lock again.");
+    notice("Screen Sharing disconnected.");
     void poll();
-  };
+  }
 
   function current(s) {
     return !!s && active === s && !document.hidden && s.channel === getChannel() &&
@@ -252,5 +257,72 @@ export function sharing(getChannel, poll, notice) {
   function pollFields() {
     return current(active) && active.connected ? { signInID: active.id } : {};
   }
-  return { update, close, pollFields, active: () => !!active };
+  return {
+    update, close, pollFields, disconnect, display,
+    active: () => !!active, inControl: () => !!active?.controls,
+  };
+}
+
+// The phone's screen can sleep even with a live connection. Only request
+// a visible-page wake lock if the user opted in, never on the Lock Screen.
+function phoneDisplay() {
+  const key = "aircontrol.keepPhoneAwake";
+  let preferred = false, foreground = false, request, control, status;
+  try { preferred = localStorage.getItem(key) === "1"; } catch {}
+  const supported = !!navigator.wakeLock?.request;
+  function refresh() {
+    if (!control?.isConnected) return;
+    control.checked = preferred;
+    status.hidden = !preferred || !!request;
+  }
+  function release() {
+    const previous = request;
+    request = undefined;
+    previous?.lock?.release().catch(() => {});
+  }
+  async function acquire() {
+    if (!supported || !foreground || !preferred || request || document.hidden) return;
+    const pending = request = {};
+    const lost = () => {
+      if (request !== pending) return;
+      request = undefined;
+      refresh();
+    };
+    try {
+      const lock = await navigator.wakeLock.request("screen");
+      if (pending !== request || document.hidden) {
+        lost();
+        await lock.release();
+        return;
+      }
+      pending.lock = lock;
+      if (lock.released) lost();
+      else lock.addEventListener("release", lost, { once: true });
+    } catch { lost(); }
+  }
+  return {
+    supported,
+    start() {
+      foreground = true;
+      void acquire();
+    },
+    stop() {
+      foreground = false;
+      control = status = undefined;
+      release();
+    },
+    bind(input, warning) {
+      control = input;
+      status = warning;
+      refresh();
+      input.onchange = () => {
+        if (!foreground || input !== control || !input.isConnected) return;
+        preferred = input.checked;
+        try { localStorage.setItem(key, preferred ? "1" : "0"); } catch {}
+        if (preferred) void acquire();
+        else release();
+        refresh();
+      };
+    },
+  };
 }

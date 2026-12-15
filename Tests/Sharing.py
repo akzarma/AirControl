@@ -56,6 +56,7 @@ def sharing(app, folder, engine):
             for down in [1, 0]:
                 assert receive(conn, 8) == struct.pack(">BBHI", 4, down, 0, key)
         returned.set()
+        conn.settimeout(35)
         assert conn.recv(1) == b""
 
     def fixture(server, complete=False):
@@ -131,12 +132,84 @@ def sharing(app, folder, engine):
         expect(app.locator("#pad")).to_be_visible(timeout=7000)
         expect(app.locator("#sharing")).to_be_hidden()
         expect(app.locator("#sharing canvas, #consoleKeys")).to_have_count(0)
-        expect(app.locator("#endSignIn")).to_be_visible()
-        # The ordinary remote must stay available past an idle check.
-        app.wait_for_timeout(1250)
+        active = app.locator("#sharingActive")
+        expect(active).to_be_visible()
+        expect(app.locator("#endSignIn, #remote [data-disconnect-sharing]")).to_have_count(0)
+        # Lose one ordinary status read. The next one must succeed on this
+        # same connection, without opening another Apple sharing channel.
+        app.evaluate("""() => {
+          const original = window.fetch;
+          window.reads = 0;
+          window.fetch = async (url, opts) => {
+            if (String(url).endsWith("/control")) {
+              if (++window.reads === 1) throw new TypeError("simulated one lost read");
+              window.fetch = original;
+            }
+            return original(url, opts);
+          };
+        }""")
+        for _ in range(55):
+            if app.evaluate("window.reads") == 2:
+                break
+            app.wait_for_timeout(100)
+        assert app.evaluate("window.reads") == 2
         assert not closed.is_set(), errors
+        expect(active).to_be_visible()
+        expect(app.locator("#notice")).to_be_hidden()
         app.screenshot(path=folder / "unlocked.png", animations="disabled")
-        app.tap("#endSignIn")
+        # Holding a navigation key longer than the foreground timeout must
+        # not starve the status check. This server does not send Mac input.
+        app.tap("#switch")
+        arrow = app.locator('[data-op="up"]')
+        arrow.hover()
+        app.mouse.down()
+        expect(arrow).to_have_class("held")
+        app.wait_for_timeout(8800)
+        app.mouse.up()
+        expect(active).to_be_visible()
+        assert not closed.is_set(), errors
+        app.tap("#switch")
+        # Use a dummy wake lock. No test should keep the actual device awake.
+        supports_wake = app.evaluate("""() => {
+          if (!navigator.wakeLock?.request) return false;
+          window.wakeCount = 0;
+          navigator.wakeLock.request = async () => {
+            ++window.wakeCount;
+            const lock = new EventTarget();
+            lock.release = async () => {
+              --window.wakeCount;
+              lock.dispatchEvent(new Event("release"));
+            };
+            return lock;
+          };
+          return true;
+        }""")
+        for action in ["#close", "#sheetBody [data-dismiss]", "[data-disconnect-sharing]"]:
+            app.tap("#menu")
+            app.tap('[data-show="sharingOptions"]')
+            expect(app.locator("#sheetBody")).to_contain_text("lock your Mac again")
+            assert not closed.is_set(), errors
+            if action == "#close":
+                app.screenshot(path=folder / "sharing-options.png", animations="disabled")
+            if supports_wake:
+                switch = app.locator("#keepPhoneAwake")
+                if action == "#close":
+                    expect(switch).not_to_be_checked()
+                    switch.tap()
+                expect(switch).to_be_checked()
+                assert app.evaluate("window.wakeCount") == 1
+            else:
+                expect(app.locator("#keepPhoneAwake")).to_have_count(0)
+            app.tap(action)
+            expect(app.locator("#sheet")).to_be_hidden()
+            if action != "[data-disconnect-sharing]":
+                expect(active).to_be_visible()
+                assert not closed.is_set(), errors
         assert closed.wait(3) and not errors, errors
-        expect(app.locator("#endSignIn")).to_be_hidden()
-    print(engine, "sign-in accepted, console still locked, interactive Return, home and end passed")
+        if supports_wake:
+            assert app.evaluate("window.wakeCount") == 0
+        expect(active).to_be_hidden()
+        app.tap("#menu")
+        expect(app.locator('[data-show="sharingOptions"]')).to_have_count(0)
+        app.tap("#close")
+    print(engine, "unlock, missed read, held arrow, two cancellations and explicit disconnect passed")

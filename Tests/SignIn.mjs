@@ -32,7 +32,7 @@ const ui = {
   sharing: { style: { setProperty() {} }, showModal() { this.open = true; }, close() { this.open = false; } },
   sharingLogin: {}, sharingPassword: { value: "", focus() {} }, sharingClose: {},
   sharingStatus: {}, unlockMac: {}, unlockHelp: {},
-  sharingTitle: {}, finishSignIn: { hidden: true }, endSignIn: { hidden: true },
+  sharingTitle: {}, finishSignIn: { hidden: true },
   consolePreview: { replaceChildren() {}, addEventListener() {} },
   consoleSignIn: { hidden: true }, consoleKeyboard: { append() {} }, consoleReturn: {},
 };
@@ -44,7 +44,23 @@ const channel = {
   pack: () => ({ body: "" }), unpack: () => ({ ok: true, account: "fixture", signInID: "test-session" }),
 };
 const notices = [];
-const sheet = sharing(() => channel, () => polls++, text => notices.push(text));
+let sharingActive = false;
+const locks = [];
+function mockLock() {
+  const lock = new EventTarget();
+  lock.release = async () => {
+    lock.released = true;
+    lock.dispatchEvent(new Event("release"));
+  };
+  locks.push(lock);
+  return lock;
+}
+const wakeLock = { request: async kind => {
+  assert.equal(kind, "screen");
+  return mockLock();
+} };
+Object.defineProperty(globalThis, "navigator", { value: { wakeLock }, configurable: true });
+const sheet = sharing(() => channel, () => polls++, text => notices.push(text), value => sharingActive = value);
 const state = { locked: true, pointer: true, screenView: true, unlock: true };
 async function open() {
   sheet.update(state);
@@ -84,9 +100,19 @@ assert(!client.viewOnly && !ui.consoleSignIn.hidden && !client.closed);
 assert.equal(sends, 1, "do not reuse credentials at the console");
 sheet.update({ ...state, ...sheet.pollFields(), locked: false });
 assert(sheet.active() && !ui.sharing.open && !client.closed);
-assert(client.viewOnly && ui.consoleSignIn.hidden && !ui.endSignIn.hidden);
-ui.endSignIn.onclick();
-assert(!sheet.active() && client.closed && ui.endSignIn.hidden);
+assert(client.viewOnly && ui.consoleSignIn.hidden && sharingActive && sheet.inControl());
+assert.equal(locks.length, 0, "leave phone auto-lock alone by default");
+const input = { isConnected: true }, warning = {};
+sheet.display.bind(input, warning);
+assert(!input.checked && warning.hidden);
+input.checked = true;
+input.onchange();
+await Promise.resolve();
+assert.equal(locks.length, 1);
+assert(!locks[0].released);
+sheet.disconnect();
+assert(!sheet.active() && client.closed && !sharingActive && !sheet.inControl());
+assert(locks[0].released);
 assert.deepEqual(sheet.pollFields(), {});
 assert.equal(notices.length, 1);
 const afterEnd = polls;
@@ -124,6 +150,48 @@ ui.sharingPassword.value = "fixture-only";
 submit();
 client.dispatchEvent(new Event("connect"));
 client.dispatchEvent(new Event("disconnect"));
-assert(!sheet.active() && !ui.sharing.open && ui.endSignIn.hidden);
+assert(!sheet.active() && !ui.sharing.open && !sharingActive);
 assert.match(ui.unlockHelp.textContent, /still locked/);
+assert.equal(locks.length, 1, "never request a wake lock while signing in");
+
+async function useRemote() {
+  await open();
+  client.ready();
+  ui.sharingPassword.value = "fixture-only";
+  submit();
+  client.dispatchEvent(new Event("connect"));
+  sheet.update({ ...state, ...sheet.pollFields() });
+  sheet.update({ ...state, locked: false });
+  assert(sheet.inControl());
+}
+await useRemote();
+sheet.display.bind(input, warning);
+assert(input.checked && warning.hidden);
+await locks[1].release();
+assert(!warning.hidden && sheet.inControl(), "respect OS release without disconnecting");
+input.checked = false;
+input.onchange();
+assert(warning.hidden);
+input.checked = true;
+input.onchange();
+await Promise.resolve();
+sheet.update({ ...state, locked: false, unlock: false });
+assert(!sheet.active() && locks[2].released, "revocation releases the phone display");
+let resolveLock;
+wakeLock.request = () => new Promise(resolve => { resolveLock = resolve; });
+await useRemote();
+document.hidden = true;
+sheet.close();
+const late = mockLock();
+resolveLock(late);
+await Promise.resolve();
+assert(late.released && !sharingActive, "no stale wake lock after the app leaves the foreground");
+document.hidden = false;
+wakeLock.request = async () => { throw Error("denied"); };
+await useRemote();
+sheet.display.bind(input, warning);
+assert(!warning.hidden && sheet.inControl());
+sheet.update(state);
+assert(!sharingActive && !sheet.active());
+console.log("PASS · optional foreground display, denial, late grant, OS release and revocation");
 console.log("PASS · accepted but locked, explicit completion, confirmed return, decline, disconnect and revocation");

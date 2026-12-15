@@ -132,6 +132,12 @@ const link = new PointerLink((reason) => {
     void send("state");
     return;
   }
+  // A dropped trackpad socket alone doesn't mean Screen Sharing disconnected.
+  // A successful state check will reopen the pointer on the current route.
+  if (loginView.inControl()) {
+    void poll();
+    return;
+  }
   const fallback = channel.failedWiFi() || !!channel.wifiRoute;
   setTimeout(() => {
     if (view === "remote" && !document.hidden && !connecting && !link.socket) void connect();
@@ -154,7 +160,15 @@ const viewer = screenView(
   },
   reportVoiceStopped,
 );
-const loginView = sharing(() => channel, poll, notice);
+const loginView = sharing(() => channel, poll, notice, (active) => {
+  $("sharingActive").hidden = !active;
+  if (active) $("device").setAttribute("aria-describedby", "sharingActive");
+  else {
+    $("device").removeAttribute("aria-describedby");
+    if (dialog.open && sheet === "sharingOptions") dialog.close();
+    else if (dialog.open && sheet === "settings") show("settings");
+  }
+});
 let arrows = false;
 function authorize() {
   if (view !== "remote" || arrows || dialog.open) return false;
@@ -554,7 +568,7 @@ window.addEventListener("focus", () => {
 
 const navOps = ["select", "up", "down", "left", "right", "back", "full", "space"];
 const free = ["mute", "volume", "brightness", "awake", "forget", "state"];
-async function send(op, extra = {}) {
+async function send(op, extra = {}, retryState = true) {
   if (view !== "remote" || connecting) return;
   if (!free.includes(op)) {
     if (model.locked) {
@@ -623,6 +637,12 @@ async function send(op, extra = {}) {
       notice("Please slow down.");
       return;
     }
+    // One lost status response shouldn't tear down a healthy, visible remote.
+    // Only retry a read on this exact connection. Never replay user input.
+    if (retryState && op === "state" && extra.signInID && loginView.inControl() &&
+        extra.signInID === loginView.pollFields().signInID &&
+        (e instanceof TypeError || e.name === "TimeoutError" || e.name === "AbortError"))
+      return send("state", extra, false);
     channel.failedWiFi();
     if (channel.trusted && channel.wifiRoute && !document.hidden) {
       // Do not flash an offline sheet or replay the failed command when a
@@ -740,6 +760,17 @@ function show(which, direct = false) {
   function row(text, page, icon) {
     return button(text, { show: page }, icon, true);
   }
+  function toggle(text, id) {
+    const label = append("label", text);
+    label.className = "toggleRow";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.setAttribute("switch", "");
+    input.id = id;
+    if (!("switch" in input)) input.className = "fallback";
+    label.append(input);
+    return input;
+  }
   function primary(text, attr, danger = false) {
     const b = button(text, attr);
     b.className = "primary" + (danger ? " danger" : "");
@@ -759,6 +790,7 @@ function show(which, direct = false) {
   }
   const titles = {
     settings: "More controls",
+    sharingOptions: "Screen Sharing",
     away: "Away from Home",
     screenSetup: "Screen View",
     device: "Nearby Macs",
@@ -810,8 +842,21 @@ function show(which, direct = false) {
     case "away":
       awayPanel(box, model, channel);
       break;
+    case "sharingOptions":
+      if (!loginView.inControl()) return show("settings");
+      p("Keep AirControl open. Leaving the app or disconnecting can lock your Mac again.");
+      if (loginView.display.supported) {
+        const input = toggle("Keep iPhone awake", "keepPhoneAwake");
+        const warning = append("p", "Your iPhone may still go to sleep. Check Low Power Mode.");
+        warning.setAttribute("role", "status");
+        loginView.display.bind(input, warning);
+      }
+      primary("Keep connected", { dismiss: "yes" });
+      list(button("Disconnect Screen Sharing", { disconnectSharing: "yes" }, "x", false, true));
+      break;
     case "settings":
       list(
+        ...(loginView.inControl() ? [row("Screen Sharing", "sharingOptions", "screen")] : []),
         row("Nearby Macs", "device", "mac"),
         ...(!directID ? [row("Away from Home", "away", "away")] : []),
         ...(!directID && !model.locked ? [row("Voice typing", "voice", "mic")] : []),
@@ -898,20 +943,13 @@ function show(which, direct = false) {
         channel.speed = Number(range.value);
         channel.remember(model.name);
       };
-      const toggle = append("label", "Haptic feedback");
-      toggle.className = "toggleRow";
-      const toggleInput = document.createElement("input");
-      toggleInput.type = "checkbox";
-      toggleInput.setAttribute("switch", "");
-      toggleInput.id = "haptics";
-      if (!("switch" in toggleInput)) toggleInput.className = "fallback";
+      const toggleInput = toggle("Haptic feedback", "haptics");
       toggleInput.checked = channel.haptics;
       toggleInput.onchange = () => {
         channel.haptics = toggleInput.checked;
         channel.remember(model.name);
         feedback.sync();
       };
-      toggle.append(toggleInput);
       if (!feedback.supported) p("This browser can show a press but can’t provide physical feedback.");
       p(
         "Tap to click. Tap twice to double-click. Use two fingers to scroll or tap with both to right-click.",
@@ -1117,6 +1155,7 @@ document.addEventListener("click", (e) => {
   }
   if (d.show) return show(d.show, b.id === "padMic");
   if (d.dismiss) return dialog.close();
+  if (d.disconnectSharing && dialog.open && sheet === "sharingOptions") return loginView.disconnect();
   if (d.op || d.minutes || d.confirm) {
     const token = pendingLock;
     if (dialog.open) dialog.close();
@@ -1129,7 +1168,7 @@ async function poll() {
   if (document.hidden || polling || connecting) return;
   polling = true;
   try {
-    if (view === "remote" && !heldKey) {
+    if (view === "remote" && (!heldKey || loginView.inControl())) {
       await send("state", loginView.pollFields());
       if (sheet === "device" && dialog.open) await refreshNearby();
     } else if (view === "pair" && !waiting && !dialog.open) await refreshNearby();
@@ -1147,7 +1186,7 @@ function nextPoll() {
         nextPoll();
       }
     },
-    playhead.visible() || channel.localLink || (view === "loading" && channel.wifiRoute) ? 1150 : 2500,
+    loginView.inControl() || playhead.visible() || channel.localLink || (view === "loading" && channel.wifiRoute) ? 1150 : 2500,
   );
 }
 nextPoll();
@@ -1178,6 +1217,7 @@ function pause() {
 }
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) pause();
+  else if (loginView.active()) void poll();
   else if (view === "remote" || view === "offline" || view === "pair" ||
            (view === "loading" && connecting && reconnecting)) reconnectNow();
 });

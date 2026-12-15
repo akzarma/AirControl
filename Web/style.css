@@ -174,7 +174,8 @@ header:has([data-op="back"][hidden]) #device {
   min-width: 0;
   text-align: center;
 }
-#serviceLabel {
+#serviceLabel,
+#sharingActive {
   font-size: 11px;
   font-weight: 500;
   color: var(--dim);
@@ -183,12 +184,15 @@ header:has([data-op="back"][hidden]) #device {
   font-variant-numeric: tabular-nums;
 }
 #name,
-#serviceLabel {
+#serviceLabel,
+#sharingActive {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   line-height: 1.4;
 }
+#sharingActive { color: #ffb15c; }
+.deviceName:has(#sharingActive:not([hidden])) #serviceLabel { display: none; }
 .dot {
   width: 7px;
   height: 7px;
@@ -345,23 +349,6 @@ header:has([data-op="back"][hidden]) #device {
   width: 20px;
   height: 20px;
 }
-#endSignIn {
-  border-radius: 24px;
-  color: #ffb15c;
-  background: #ff9f0a1a;
-  font-weight: 590;
-  font-size: 14px;
-  padding-inline: 13px;
-  height: 44px;
-  white-space: nowrap;
-}
-#endSignIn svg { margin-right: 6px; }
-#endSignIn span { margin-left: 0.25em; }
-@media (max-width: 360px), (orientation: landscape) {
-  #endSignIn span { display: none; }
-  .context:has(#endSignIn:not([hidden])) { gap: 8px; }
-}
-.context:has(.mainKey:not([hidden])) #endSignIn span { display: none; }
 .context #keyboard svg,
 .context #screenShortcut svg {
   width: 23px;
@@ -996,11 +983,11 @@ dialog::backdrop {
   min-height: 54px;
   cursor: pointer;
 }
-#haptics {
+.toggleRow input {
   accent-color: #34c759;
   flex: none;
 }
-#haptics.fallback {
+.toggleRow input.fallback {
   width: 24px;
   height: 24px;
 }

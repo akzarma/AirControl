@@ -59,7 +59,11 @@
 
 AirControl never saves your password or copies it to the clipboard. Your phone may offer to save it separately. Turning off **Unlock Mac**, **Mouse and keyboard** or **Screen View** for a device revokes its sign-in access. Apple’s Screen Sharing service stays reachable on your network until you turn it off in System Settings.
 
-The Lock Screen preview and its keyboard close when you unlock. Screen Sharing stays connected while you use the remote. Tapping **End sharing** or leaving AirControl disconnects it, which may lock the Mac again. You can also choose **… → End Apple Screen Sharing** on the Mac.
+After you unlock, the preview and keyboard close and the regular remote comes back. **Screen Sharing active** under the Mac’s name means you’re connected. There’s nothing else to press.
+
+Keep AirControl open. Switching apps, locking your phone or losing the connection can disconnect Screen Sharing and lock the Mac again. In **… → Screen Sharing**, turn on **Keep iPhone awake** to prevent the phone from dimming during remote use. AirControl remembers this choice on the phone. The switch appears on supported browsers and iOS can decline the request.
+
+To disconnect deliberately, choose **… → Screen Sharing → Disconnect Screen Sharing** on the phone or **… → Disconnect Apple Screen Sharing** on the Mac. Choose **Keep connected** to return to the remote.
 
 This feature is experimental. The Mac needs an active user session with AirControl running. It cannot unlock FileVault at startup or turn on a powered-off Mac.
 
@@ -98,7 +102,7 @@ Turn the phone sideways. If portrait lock is on, hold the top of the phone to yo
 - **Mic** starts Wispr Flow in the focused Mac text field. Use the secure [Voice setup](#voice-with-wispr-flow). Speak when the button turns red, then tap it again to stop.
 - **Return** presses Enter. **Delete** removes selected text or the character before the cursor. Both work in editable fields once dictation stops.
 
-Switching apps, locking the Mac or disconnecting also ends the stream. **Stop sharing** on the Mac turns off access for that device. Turning off mouse control also removes screen access.
+Switching apps, locking the Mac or disconnecting also ends the stream. Use **×** on the phone to leave Screen View and return to the remote. **Revoke Screen View** on the Mac removes screen access for that device. Revoking it or turning off mouse control also ends that device’s Apple Screen Sharing connection, which can lock the Mac again.
 
 Joining never starts capture. Capture starts when the device opens Screen View. Only one device can view at once. AirControl keeps frames in memory and sends no display audio. Use this only on trusted networks. The secure Voice icon also supports Screen View. Protected video may appear black.
 

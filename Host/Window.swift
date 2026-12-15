@@ -20,6 +20,7 @@ struct AirWindow: View {
   @State private var removing: Peer?
   @State private var help = false
   @State private var voiceSetup = false
+  @State private var confirmDisconnect = false
   @State private var editing: Peer?
   @State private var alias = ""
   @State private var pointer = false
@@ -62,6 +63,15 @@ struct AirWindow: View {
       Text(
         "This disconnects the device and its Home Screen app. Turn off automatic connections to require approval if it rejoins."
       )
+    }
+    .alert("Disconnect Apple Screen Sharing?", isPresented: $confirmDisconnect) {
+      Button("Keep Connected", role: .cancel) {}
+      Button("Disconnect", role: .destructive) { model.session.stopSignIn() }
+    } message: {
+      Text("Disconnecting can lock this Mac again.")
+    }
+    .onChange(of: model.signingIn) { _, active in
+      if !active { confirmDisconnect = false }
     }
     .alert("Allow Screen Recording", isPresented: $model.needsScreenAccess) {
       Button("Open Settings") {
@@ -288,15 +298,15 @@ struct AirWindow: View {
         Button("Devices") { model.devices() }.capsuleButton()
       }
       if model.signingIn {
-        Button { model.session.stopSignIn() } label: {
-          Label("End sign-in", systemImage: "rectangle.badge.xmark").labelStyle(.iconOnly)
-        }.capsuleButton().foregroundStyle(.red)
-          .help("End Apple Screen Sharing. Your Mac may lock again.")
+        Button { confirmDisconnect = true } label: {
+          Label("Apple Screen Sharing", systemImage: "rectangle.on.rectangle").labelStyle(.iconOnly)
+        }.capsuleButton().foregroundStyle(.orange)
+          .help("Apple Screen Sharing is active. Manage connection…")
       }
       if model.sharingWith != nil {
-        Button("Stop sharing") { model.stopSharing() }
+        Button("Revoke Screen View") { model.stopSharing() }
           .capsuleButton().foregroundStyle(.red).help(
-            "Stop sharing and turn off Screen View for this device")
+            "Remove screen access for this device. This can disconnect Apple Screen Sharing and lock your Mac.")
       }
       if model.speaking {
         Button("Stop voice") { model.stopSpeaking() }.capsuleButton().foregroundStyle(.red)
@@ -327,7 +337,7 @@ struct AirWindow: View {
         }
         if !model.paused {
           if model.signingIn {
-            Button("End Apple Screen Sharing") { model.session.stopSignIn() }
+            Button("Disconnect Apple Screen Sharing…") { confirmDisconnect = true }
           }
           Toggle("Nearby over peer-to-peer Wi-Fi", isOn: $model.nearbyEnabled)
           Button("Away from Home…") { model.showAway = true }

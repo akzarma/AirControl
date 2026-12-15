@@ -289,7 +289,11 @@
           </button>
           <button id="device" data-show="device">
             <span class="dot"></span>
-            <span class="deviceName"><span id="name">Mac</span><span id="serviceLabel" hidden></span></span>
+            <span class="deviceName">
+              <span id="name">Mac</span>
+              <span id="serviceLabel" hidden></span>
+              <span id="sharingActive" hidden>Screen Sharing active</span>
+            </span>
             <svg><use href="#i-chevron" /></svg>
           </button>
           <button class="round glass" id="menu" data-show="settings" aria-label="More controls">
@@ -353,9 +357,6 @@
             </button>
             <button class="round" id="screenShortcut" data-show="screen" aria-label="Screen View">
               <svg><use href="#i-screen" /></svg>
-            </button>
-            <button id="endSignIn" aria-label="End Apple Screen Sharing. Your Mac may lock again." hidden>
-              <svg aria-hidden="true"><use href="#i-mac" /></svg>End<span>sharing</span>
             </button>
           </div>
           <div id="scrubber" hidden>
