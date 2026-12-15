@@ -86,7 +86,7 @@ private final class FakePush: DictationProvider {
     #endif
     session.computerName = "Living Room Mac"
     let locked = { FileManager.default.fileExists(atPath: folder.appendingPathComponent("locked").path) }
-    session.lockDisplayAvailable = locked
+    session.consoleLock = { locked() }
     session.state = {
       var result: Fields = [
         "name": session.displayName, "voiceEnabled": true,

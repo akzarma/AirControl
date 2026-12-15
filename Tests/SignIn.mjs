@@ -16,7 +16,7 @@ globalThis.MockViewer = class extends EventTarget {
   }
   sendCredentials(input) {
     sends++;
-    this.input = { ...input };
+    this.input = input;
   }
   disconnect() { this.closed = true; }
 };
@@ -32,14 +32,19 @@ const ui = {
   sharing: { style: { setProperty() {} }, showModal() { this.open = true; }, close() { this.open = false; } },
   sharingLogin: {}, sharingPassword: { value: "", focus() {} }, sharingClose: {},
   sharingStatus: {}, unlockMac: {}, unlockHelp: {},
+  sharingTitle: {}, finishSignIn: { hidden: true }, endSignIn: { hidden: true },
+  consolePreview: { replaceChildren() {}, addEventListener() {} },
+  consoleSignIn: { hidden: true }, consoleKeyboard: { append() {} }, consoleReturn: {},
 };
-globalThis.document = { hidden: false, getElementById: id => ui[id], createElement: () => ({}) };
+globalThis.document = { hidden: false, getElementById: id => ui[id],
+  createElement: () => ({ setAttribute() {}, focus() {}, remove() {} }) };
 const channel = {
   trusted: true, savedHost: "mac", host: "mac", origin: location.origin,
   socket() { return stream = { close() {}, send() {} }; },
-  pack: () => ({ body: "" }), unpack: () => ({ ok: true, account: "fixture" }),
+  pack: () => ({ body: "" }), unpack: () => ({ ok: true, account: "fixture", signInID: "test-session" }),
 };
-const sheet = sharing(() => channel, () => polls++);
+const notices = [];
+const sheet = sharing(() => channel, () => polls++, text => notices.push(text));
 const state = { locked: true, pointer: true, screenView: true, unlock: true };
 async function open() {
   sheet.update(state);
@@ -65,11 +70,26 @@ assert.equal(sends, 1);
 assert.deepEqual(client.input, { username: "fixture", password: "fixture-only" });
 assert.equal(ui.sharingPassword.value, "");
 client.dispatchEvent(new Event("connect"));
-assert(client.closed && sheet.active() && polls === 1);
+assert(!client.closed && sheet.active() && polls === 1);
+assert.deepEqual(client.input, { username: "", password: "" });
+assert.deepEqual(sheet.pollFields(), { signInID: "test-session" });
 sheet.update(state);
 assert(sheet.active(), "Screen Sharing accepted the request but the console is still locked");
-sheet.update({ ...state, locked: false });
-assert(!sheet.active() && !ui.sharing.open);
+assert(ui.finishSignIn.hidden);
+sheet.update({ ...state, ...sheet.pollFields() });
+await new Promise(resolve => setTimeout(resolve, 850));
+assert(!ui.finishSignIn.hidden && ui.consoleSignIn.hidden && client.viewOnly);
+ui.finishSignIn.onclick();
+assert(!client.viewOnly && !ui.consoleSignIn.hidden && !client.closed);
+assert.equal(sends, 1, "do not reuse credentials at the console");
+sheet.update({ ...state, ...sheet.pollFields(), locked: false });
+assert(sheet.active() && !ui.sharing.open && !client.closed);
+assert(client.viewOnly && ui.consoleSignIn.hidden && !ui.endSignIn.hidden);
+ui.endSignIn.onclick();
+assert(!sheet.active() && client.closed && ui.endSignIn.hidden);
+assert.deepEqual(sheet.pollFields(), {});
+assert.equal(notices.length, 1);
+const afterEnd = polls;
 
 // A revoked grant or dismissed sheet must cancel pending input.
 await open();
@@ -97,5 +117,13 @@ client.dispatchEvent(new Event("disconnect"));
 assert.match(ui.unlockHelp.textContent, /declined/);
 assert(!sheet.active() && client.closed);
 assert.equal(sends, 2);
-assert.equal(polls, 1);
-console.log("PASS · single submit, confirmed return, declined sign-in, cancellation and revocation");
+assert.equal(polls, afterEnd);
+await open();
+client.ready();
+ui.sharingPassword.value = "fixture-only";
+submit();
+client.dispatchEvent(new Event("connect"));
+client.dispatchEvent(new Event("disconnect"));
+assert(!sheet.active() && !ui.sharing.open && ui.endSignIn.hidden);
+assert.match(ui.unlockHelp.textContent, /still locked/);
+console.log("PASS · accepted but locked, explicit completion, confirmed return, decline, disconnect and revocation");

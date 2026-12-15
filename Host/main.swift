@@ -49,7 +49,7 @@ final class AirDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   func updateIcon() {
     let name =
-      model.sharingWith != nil
+      model.signingIn || model.sharingWith != nil
       ? "rectangle.on.rectangle"
       : model.speaking
         ? "mic.fill"
@@ -61,7 +61,7 @@ final class AirDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ?? NSImage(systemSymbolName: "play.circle.fill", accessibilityDescription: "AirControl")
     }
     item.button?.toolTip =
-      model.sharingWith != nil
+      model.signingIn ? "AirControl · Apple Screen Sharing is active" : model.sharingWith != nil
       ? "AirControl · Screen View is active"
       : model.paused ? "AirControl paused" : "AirControl · \(model.active.count) connected"
   }

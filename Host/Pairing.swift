@@ -76,6 +76,7 @@ struct Message: Decodable {
   var audio: String?
   var target: String?
   var wifiStamp: String?
+  var signInID: String?
   var x: Int?
   var y: Int?
   var pointer: Bool { ["move", "click", "secondary", "scroll", "probe"].contains(op) }
@@ -84,6 +85,39 @@ struct Message: Decodable {
 typealias Fields = [String: Any]
 func json(_ fields: Fields) -> Data {
   (try? JSONSerialization.data(withJSONObject: fields)) ?? Data("{}".utf8)
+}
+
+// Apple's sharing connection and the Mac's lock state are independent.
+// Only the login phase carries display or input. Foreground controls use
+// the normal AirControl channel, never the desktop sharing stream.
+enum SharingPhase { case login, controls, ended }
+struct SignInConnection {
+  let stream: UUID
+  let key: String
+  let deadline: Double
+  private(set) var phase = SharingPhase.login
+  private var foregroundUntil: Double?
+
+  init(stream: UUID, key: String, now: Double) {
+    self.stream = stream
+    self.key = key
+    self.deadline = now + 90
+  }
+  mutating func update(now: Double, locked: Bool?, foreground: Bool = false) -> SharingPhase {
+    guard let locked, phase != .ended,
+      phase != .login || now < deadline,
+      foregroundUntil.map({ now < $0 }) ?? true
+    else { phase = .ended; return phase }
+    // A phone can attest that Screen Sharing connected only while this
+    // console is still locked. Never adopt a later, unrelated unlock.
+    if foreground && (locked || foregroundUntil != nil) { foregroundUntil = now + 8 }
+    if locked {
+      if phase == .controls { phase = .ended }
+    } else {
+      phase = foregroundUntil == nil ? .ended : .controls
+    }
+    return phase
+  }
 }
 
 // Accessed only on the main queue. An install stores its own key and approved
@@ -126,15 +160,24 @@ final class Pairing {
   private var derived = [String: (command: SymmetricKey, reply: SymmetricKey)]()
   private var clears: [String: (code: String, target: String, until: Double)] = [:]
   private var locks: [String: (code: String, until: Double)] = [:]
-  var lockDisplayAvailable: () -> Bool = { false }
-  private var sharing: (stream: UUID, key: String, expires: Double)?
-  private var lastSharing = -Double.infinity
-  func isSharing(_ stream: UUID) -> Bool {
-    guard let active = sharing, active.stream == stream, available, now < active.expires,
-          phones.contains(where: { $0.permitsSignIn(active.key) })
-    else { return false }
-    return lockDisplayAvailable()
+  // nil means unavailable or another account owns the console.
+  var consoleLock: () -> Bool? = { nil }
+  private var sharing: SignInConnection? {
+    didSet { if sharing?.stream != oldValue?.stream { sharingChanged?(sharing != nil) } }
   }
+  var sharingChanged: ((Bool) -> Void)?
+  private var lastSharing = -Double.infinity
+  func sharingPhase(_ stream: UUID, foreground: Bool = false) -> SharingPhase {
+    guard var active = sharing, active.stream == stream else { return .ended }
+    guard available, phones.contains(where: { $0.permitsSignIn(active.key) }) else {
+      sharing = nil
+      return .ended
+    }
+    let phase = active.update(now: now, locked: consoleLock(), foreground: foreground)
+    sharing = phase == .ended ? nil : active
+    return phase
+  }
+  func stopSignIn() { sharing = nil }
   func endSharing(_ stream: UUID) {
     if sharing?.stream == stream { sharing = nil }
   }
@@ -365,9 +408,9 @@ final class Pairing {
       if let sharingID {
         guard approved, sharing == nil, tick - lastSharing >= 3,
               phones.contains(where: { $0.permitsSignIn(wire.key) }),
-              lockDisplayAvailable() else { return (403, Data()) }
+              consoleLock() == true else { return (403, Data()) }
         lastSharing = tick
-        sharing = (sharingID, wire.key, tick + 90)
+        sharing = SignInConnection(stream: sharingID, key: wire.key, now: tick)
         // Account selection stays on the Mac. Only a live, authenticated
         // sign-in request receives it, never discovery or ordinary polling.
         #if AIRCONTROL_TEST
@@ -375,7 +418,7 @@ final class Pairing {
         #else
           let account = NSUserName()
         #endif
-        let sealed = try ChaChaPoly.seal(json(["ok": true, "account": account]),
+        let sealed = try ChaChaPoly.seal(json(["ok": true, "account": account, "signInID": sharingID.uuidString]),
           using: keys.reply, authenticating: nonce)
         return (200, sealed.combined)
       }
@@ -443,7 +486,7 @@ final class Pairing {
     if m.op == "nearby" { return ["nearby": nearby, "saved": known] }
     // A newly discovered phone cannot join at a locked console. Saved
     // devices can still reconnect as usual even if the address changed.
-    if !known && ["join", "pair", "prepareInstall"].contains(m.op) && lockDisplayAvailable() {
+    if !known && ["join", "pair", "prepareInstall"].contains(m.op) && consoleLock() == true {
       return ["error": "locked"]
     }
     if !known && (m.op == "join" || m.op == "joinStatus" || m.op == "cancelJoin") {
@@ -596,7 +639,13 @@ final class Pairing {
     // Sample after reading the controls. A phone's first HTTPS request can
     // spend seconds waking its VPN before the Mac sees any traffic.
     if m.op == "state" || m.op == "pair" {
-      if m.op == "state" { result["clock"] = now }
+      if m.op == "state" {
+        result["clock"] = now
+        if !direct, let active = sharing, active.key == id, active.stream.uuidString == m.signInID,
+          sharingPhase(active.stream, foreground: true) != .ended {
+          result["signInID"] = active.stream.uuidString
+        }
+      }
       if let stamp = m.wifiStamp, let wifiRoute, stamp != wifiRoute["stamp"] as? String {
         result["wifiRoute"] = wifiRoute
       }

@@ -53,7 +53,7 @@ final class PointerStream {
     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
       guard let self else { return }
       if let id = self.sharingID {
-        if self.engine.isSharing(id) { self.checkIdle(0.5) } else { self.connection.cancel() }
+        if self.engine.sharingPhase(id) != .ended { self.checkIdle(0.5) } else { self.connection.cancel() }
         return
       }
       // Five seconds is the deadline for the first authenticated message.
@@ -126,12 +126,16 @@ final class PointerStream {
     }
     return true
   }
-  // Only a locked console and an individually approved, authenticated
-  // HTTPS device may start the built-in Screen Sharing viewer. The Mac
-  // service, not AirControl, authenticates the user. No configurable target.
+  // Only a locked console and an eligible, authenticated HTTPS device
+  // may start Screen Sharing. Apple authenticates the user on this Mac.
   private func share(_ body: Data, id: UUID) -> Bool {
     if let display {
-      guard engine.isSharing(id), displayWrites < 16, !body.isEmpty else { return false }
+      switch engine.sharingPhase(id) {
+      case .ended: return false
+      case .controls: return true  // Discard even late input once the Mac unlocks.
+      case .login: break
+      }
+      guard displayWrites < 16, !body.isEmpty else { return false }
       // Pin the viewer to RFB 3.8 and Apple's user authentication. Disallow
       // anonymous access and the legacy VNC-password negotiation.
       switch negotiation {
@@ -152,7 +156,7 @@ final class PointerStream {
       return true
     }
     guard let grant = engine.handle(body, stream: true, sharingID: id),
-          grant.0 == 200, engine.isSharing(id) else { return false }
+          grant.0 == 200, engine.sharingPhase(id) == .login else { return false }
     #if AIRCONTROL_TEST
       // An isolated test binary can never talk to the Mac's login service.
       let port: NWEndpoint.Port = 18490
@@ -173,7 +177,7 @@ final class PointerStream {
       guard let self else { return }
       switch state {
       case .ready:
-        guard self.engine.isSharing(id) else { self.connection.cancel(); return }
+        guard self.engine.sharingPhase(id) == .login else { self.connection.cancel(); return }
         self.send(grant.1, 0x82) { [weak self] in self?.receiveDisplay(id) }
       case .failed, .waiting, .cancelled: self.connection.cancel()
       default: break
@@ -186,9 +190,18 @@ final class PointerStream {
     display?.receive(minimumIncompleteLength: 1, maximumLength: 65535) {
       [weak self] bytes, _, end, error in
       guard let self else { return }
-      guard !end, error == nil, self.engine.isSharing(id), let bytes, !bytes.isEmpty else {
+      guard !end, error == nil, let bytes, !bytes.isEmpty else {
         self.connection.cancel()
         return
+      }
+      switch self.engine.sharingPhase(id) {
+      case .ended: self.connection.cancel(); return
+      case .controls:
+        // macOS can lock again if Screen Sharing disconnects. Keep the
+        // foreground connection, but never forward unlocked desktop frames.
+        self.receiveDisplay(id)
+        return
+      case .login: break
       }
       var output = bytes
       if self.greeting.count < 12 {

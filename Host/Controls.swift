@@ -95,15 +95,13 @@ final class Controls {
     return app
   }
   // Fast user switching alone is never permission to open a login display.
-  var consoleLocked: Bool {
-    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+  var consoleLock: Bool? {
+    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+      session["kCGSSessionOnConsoleKey"] as? Bool == true else { return nil }
     return session["CGSSessionScreenIsLocked"] as? Bool == true
-      && session["kCGSSessionOnConsoleKey"] as? Bool == true
   }
   var locked: Bool {
-    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-    return session?["CGSSessionScreenIsLocked"] as? Bool == true
-      || session?["kCGSSessionOnConsoleKey"] as? Bool == false
+    consoleLock != false
   }
   func state() -> Fields {
     let sound = Sound()

@@ -49,15 +49,19 @@
 <p align="center">
   <img src="Docs/Unlock.png" width="215" alt="AirControl showing the Unlock Mac button">
   <img src="Docs/SignIn.png" width="215" alt="Unlock Mac sheet with a single Mac password field and an Unlock button">
+  <img src="Docs/FinishSignIn.png" width="215" alt="Finish on Lock Screen appears when macOS still requires sign-in">
 </p>
 
 1. On the Mac, open **System Settings → General → Sharing → Screen Sharing**. Choose **Only these users**, add just your account and turn on Screen Sharing. Leave public requests and the separate VNC password disabled. [Apple’s setup guide](https://support.apple.com/guide/mac-help/mh11848/mac) explains the access list.
 2. While the Mac is unlocked, connect the phone using the secure AirControl web app. New pairings have **Unlock Mac** on by default. For an older pairing, enable it under **Devices** or use **… → Enable Unlock Mac for Saved Devices** on the Mac. Both options require local approval.
-3. When the Mac locks, tap **Unlock Mac** on the phone. Enter your Mac login password and press **Return** or tap **Unlock**. The Mac supplies the account name. AirControl returns to the remote as soon as macOS confirms the Mac is unlocked.
+3. When the Mac locks, tap **Unlock Mac** on the phone. Enter your Mac password and tap **Unlock** to connect to [Apple Screen Sharing](https://support.apple.com/guide/mac-help/mh14066/mac). AirControl fills in the account name.
+4. If **Finish on Lock Screen** appears, macOS still requires a separate sign-in. Tap that button, then tap the Mac password field in the preview. Type your password again with the phone keyboard and press **Return**. AirControl returns to the trackpad once the Mac confirms it is unlocked.
 
 AirControl never saves your password or copies it to the clipboard. Your phone may offer to save it separately. Turning off **Unlock Mac**, **Mouse and keyboard** or **Screen View** for a device revokes its sign-in access. Apple’s Screen Sharing service stays reachable on your network until you turn it off in System Settings.
 
-This feature is experimental. The Mac needs an active user session with AirControl running. If macOS accepts Screen Sharing but keeps the console locked, AirControl asks you to check the Mac. It cannot unlock FileVault at startup or turn on a powered-off Mac.
+The Lock Screen preview and its keyboard close when you unlock. Screen Sharing stays connected while you use the remote. Tapping **End sharing** or leaving AirControl disconnects it, which may lock the Mac again. You can also choose **… → End Apple Screen Sharing** on the Mac.
+
+This feature is experimental. The Mac needs an active user session with AirControl running. It cannot unlock FileVault at startup or turn on a powered-off Mac.
 
 ## Away from Home
 

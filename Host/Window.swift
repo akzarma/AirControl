@@ -287,6 +287,12 @@ struct AirWindow: View {
       if model.picture && !model.phones.isEmpty {
         Button("Devices") { model.devices() }.capsuleButton()
       }
+      if model.signingIn {
+        Button { model.session.stopSignIn() } label: {
+          Label("End sign-in", systemImage: "rectangle.badge.xmark").labelStyle(.iconOnly)
+        }.capsuleButton().foregroundStyle(.red)
+          .help("End Apple Screen Sharing. Your Mac may lock again.")
+      }
       if model.sharingWith != nil {
         Button("Stop sharing") { model.stopSharing() }
           .capsuleButton().foregroundStyle(.red).help(
@@ -303,7 +309,7 @@ struct AirWindow: View {
       }
       if !model.paused {
         Button { model.showAway = true } label: {
-          if model.awake > 0 || model.sharingWith != nil {
+          if model.awake > 0 || model.sharingWith != nil || model.signingIn {
             Image(systemName: "globe")
           } else {
             Label("Away", systemImage: "globe")
@@ -320,6 +326,9 @@ struct AirWindow: View {
           model.setPaused(!model.paused)
         }
         if !model.paused {
+          if model.signingIn {
+            Button("End Apple Screen Sharing") { model.session.stopSignIn() }
+          }
           Toggle("Nearby over peer-to-peer Wi-Fi", isOn: $model.nearbyEnabled)
           Button("Away from Home…") { model.showAway = true }
           if model.phones.contains(where: { $0.canViewScreen && !$0.canUnlock }) {

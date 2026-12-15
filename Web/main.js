@@ -154,7 +154,7 @@ const viewer = screenView(
   },
   reportVoiceStopped,
 );
-const loginView = sharing(() => channel, poll);
+const loginView = sharing(() => channel, poll, notice);
 let arrows = false;
 function authorize() {
   if (view !== "remote" || arrows || dialog.open) return false;
@@ -1130,7 +1130,7 @@ async function poll() {
   polling = true;
   try {
     if (view === "remote" && !heldKey) {
-      await send("state");
+      await send("state", loginView.pollFields());
       if (sheet === "device" && dialog.open) await refreshNearby();
     } else if (view === "pair" && !waiting && !dialog.open) await refreshNearby();
     else if (view === "offline" && (!dialog.open || sheet !== "offlineForget")) await connect();

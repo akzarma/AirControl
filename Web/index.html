@@ -354,6 +354,9 @@
             <button class="round" id="screenShortcut" data-show="screen" aria-label="Screen View">
               <svg><use href="#i-screen" /></svg>
             </button>
+            <button id="endSignIn" aria-label="End Apple Screen Sharing. Your Mac may lock again." hidden>
+              <svg aria-hidden="true"><use href="#i-mac" /></svg>End<span>sharing</span>
+            </button>
           </div>
           <div id="scrubber" hidden>
             <input type="range" id="seek" min="0" step="1" aria-label="Playback position" />
@@ -453,6 +456,14 @@
         <button class="primary" type="submit">Unlock</button>
       </form>
       <p id="sharingStatus" role="status" aria-live="polite"></p>
+      <button class="primary" id="finishSignIn" hidden>Finish on Lock Screen</button>
+      <section id="consoleSignIn" aria-label="Live Mac Lock Screen" hidden>
+        <div id="consolePreview"></div>
+        <div class="consoleTools">
+          <label id="consoleKeyboard"><svg aria-hidden="true"><use href="#i-keyboard" /></svg></label>
+          <button id="consoleReturn"><svg aria-hidden="true"><use href="#i-return" /></svg>Return</button>
+        </div>
+      </section>
     </dialog>
     <div id="notice" role="status" hidden></div>
     <dialog id="sheet" aria-labelledby="sheetTitle">

@@ -28,6 +28,26 @@ import Foundation
     localOnly.screenView = false
     precondition(!localOnly.canUnlock)
     print("PASS · New paired devices can request sign-in. Existing choices, key changes and revocations are respected")
+    func login() -> SignInConnection { SignInConnection(stream: UUID(), key: "fixture", now: 0) }
+    var live = login()
+    precondition(live.update(now: 1, locked: true) == .login)
+    precondition(live.update(now: 3, locked: true, foreground: true) == .login)
+    precondition(live.update(now: 7, locked: false) == .controls)
+    precondition(live.update(now: 10, locked: false, foreground: true) == .controls)
+    precondition(live.update(now: 16, locked: false) == .controls)
+    precondition(live.update(now: 18, locked: false, foreground: true) == .ended)
+    var local = login()
+    precondition(local.update(now: 2, locked: false, foreground: true) == .ended)
+    var expired = login()
+    precondition(expired.update(now: 90, locked: true, foreground: true) == .ended)
+    for next in [true, nil] as [Bool?] {
+      var phone = login()
+      precondition(phone.update(now: 2, locked: true, foreground: true) == .login)
+      precondition(phone.update(now: 3, locked: false) == .controls)
+      precondition(phone.update(now: 4, locked: next) == .ended)
+      precondition(phone.update(now: 5, locked: true, foreground: true) == .ended)
+    }
+    print("PASS · Sign-in lifetime, foreground expiry, relock, local unlock and account switch")
     var disabled = fresh
     disabled.pointer = false
     precondition(!disabled.canViewScreen)

@@ -37,6 +37,7 @@ final class AppModel: ObservableObject {
   private let controls = Controls()
   private let screen = ScreenView()
   @Published private(set) var sharingWith: String?
+  @Published private(set) var signingIn = false
   @Published var needsScreenAccess = false
   private var server: LocalServer?
   private let wifi = WiFiRoute()
@@ -444,9 +445,13 @@ final class AppModel: ObservableObject {
       self.showAway = true
     }
     away.origins = { [weak self] in self?.trustedOrigins ?? [] }
-    session.lockDisplayAvailable = { [weak self] in
-      guard let self, self.running, self.controls.consoleLocked else { return false }
-      return true
+    session.consoleLock = { [weak self] in
+      guard let self, self.running else { return nil }
+      return self.controls.consoleLock
+    }
+    session.sharingChanged = { [weak self] active in
+      self?.signingIn = active
+      self?.didChange?()
     }
     session.state = { [weak self] in
       guard let self else { return [:] }
@@ -524,7 +529,7 @@ final class AppModel: ObservableObject {
         }
       }
       if self.ticks % 3 == 0, Date() >= self.automaticCheck, !self.speaking,
-        self.sharingWith == nil
+        self.sharingWith == nil, !self.signingIn
       {
         self.recoverHTTPS()
       }

@@ -345,6 +345,23 @@ header:has([data-op="back"][hidden]) #device {
   width: 20px;
   height: 20px;
 }
+#endSignIn {
+  border-radius: 24px;
+  color: #ffb15c;
+  background: #ff9f0a1a;
+  font-weight: 590;
+  font-size: 14px;
+  padding-inline: 13px;
+  height: 44px;
+  white-space: nowrap;
+}
+#endSignIn svg { margin-right: 6px; }
+#endSignIn span { margin-left: 0.25em; }
+@media (max-width: 360px), (orientation: landscape) {
+  #endSignIn span { display: none; }
+  .context:has(#endSignIn:not([hidden])) { gap: 8px; }
+}
+.context:has(.mainKey:not([hidden])) #endSignIn span { display: none; }
 .context #keyboard svg,
 .context #screenShortcut svg {
   width: 23px;
@@ -2011,11 +2028,54 @@ dialog {
 }
 #sharingPassword::placeholder { color: var(--dim); }
 #sharingStatus {
-  margin: 14px 0;
+  margin: 4px 0 16px;
   font-size: 16px;
   text-align: center;
   color: var(--dim);
 }
+#sharingLogin:not([hidden]) + #sharingStatus { margin-top: 12px; }
+#consolePreview {
+  height: clamp(104px, calc(var(--available, 90dvh) - 208px), 270px);
+  background: #060607;
+  border-radius: 18px;
+  overflow: hidden;
+  touch-action: none;
+}
+#consolePreview > div { height: 100%; width: 100%; }
+.consoleTools {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+.consoleTools > * {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 7px;
+  border-radius: 26px;
+  background: #ffffff14;
+  min-height: 46px;
+  font-size: 15px;
+  font-weight: 550;
+}
+.consoleTools svg { width: 20px; height: 20px; }
+#consoleReturn { color: #101012; background: #f6f6fa; }
+#consoleKeyboard:focus-within { color: #70b8ff; background: #0a84ff21; }
+#consoleKeys {
+  width: 78px;
+  padding: 0;
+  border: 0;
+  height: 42px;
+  color: inherit;
+  background: none;
+  font: inherit;
+  font-size: 16px;
+  caret-color: transparent;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#consoleKeys::placeholder { color: inherit; opacity: 1; }
 @media (max-height: 430px) {
   #unlockMac { margin-top: 12px; }
   #sharing .sheetHead { padding-block: 12px; }
