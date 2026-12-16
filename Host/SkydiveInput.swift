@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreAudio
 
 // Skydive listens across apps. There is no focused field or keystroke to
@@ -31,8 +32,11 @@ final class SkydiveInput: MicrophoneSink {
 
   func start() throws {
     guard route.installed() else { throw Issue("Check Skydive mic in AirControl → Voice on your Mac.") }
-    guard route.running(), let readers = route.listeners(), readers.skydive else {
+    guard route.running() else {
       throw Issue("Open Skydive in ChatGPT and switch to Voice on your Mac.")
+    }
+    guard let readers = route.listeners(), readers.skydive else {
+      throw Issue("Skydive is open. Turn on Voice in its composer on your Mac.")
     }
     guard !readers.other else { throw Issue("Another app is using the Mac microphone. Close it and try again.") }
     guard let prior = route.current() else { throw Issue("Check Sound → Input on your Mac.") }
@@ -93,8 +97,10 @@ enum SkydiveAudio {
 
   private static let app = "com.openai.sky.dive"
   private static let helper = "com.openai.sky.dive.agent"
+  private static let replay = "com.apple.replayd"
   private static let key = "skydivePreviousInput"
   private static let system = AudioHardwareSystem.shared
+  private static var voiceCheck: (at: TimeInterval, pid: pid_t, enabled: Bool)?
   private static var input: AudioHardwareDevice? { try? system.device(forUID: SkydiveRoute.uid) }
   private static var feed: AudioObjectPropertyAddress {
     AudioObjectPropertyAddress(mSelector: 0x61637631, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0) // acv1
@@ -122,23 +128,54 @@ enum SkydiveAudio {
   static var running: Bool {
     !NSRunningApplication.runningApplications(withBundleIdentifier: app).isEmpty
   }
+  // ScreenCaptureKit can run the actual microphone stream in ReplayKit.
+  // ReplayKit alone is ambiguous, so require Skydive's enabled Stop Voice
+  // command as well. Reading the menu doesn't open it or trigger the command.
+  private static func voiceMenuActive() -> Bool {
+    guard let skydive = NSRunningApplication.runningApplications(withBundleIdentifier: app).first
+    else { return false }
+    let pid = skydive.processIdentifier
+    let now = ProcessInfo.processInfo.systemUptime
+    if let check = voiceCheck, check.pid == pid, now - check.at < 0.35 { return check.enabled }
+    let root = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(root, 0.06)
+    func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+      var result: CFTypeRef?
+      return AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success ? result : nil
+    }
+    func children(_ element: AXUIElement) -> [AXUIElement] {
+      attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    }
+    var enabled = false
+    if let raw = attribute(root, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID(),
+      let session = children(raw as! AXUIElement).first(where: {
+        attribute($0, kAXTitleAttribute) as? String == "Session"
+      }) {
+      enabled = children(session).flatMap(children).contains {
+        attribute($0, kAXTitleAttribute) as? String == "Stop Voice"
+          && attribute($0, kAXEnabledAttribute) as? Bool == true
+      }
+    }
+    voiceCheck = (now, pid, enabled)
+    return enabled
+  }
+
+  static func inputListeners(_ names: [String], voiceActive: () -> Bool,
+    reading: () -> Bool) -> SkydiveRoute.Listeners {
+    let proxy = names.filter { $0 == replay }.count == 1 && voiceActive()
+    var result = SkydiveRoute.Listeners()
+    result.skydive = proxy || names.contains { $0 == app || $0 == helper }
+    result.other = names.contains { $0 != app && $0 != helper && !($0 == replay && proxy) }
+    result.onPhone = result.skydive && !result.other && reading()
+    return result
+  }
   private static func listeners() -> SkydiveRoute.Listeners? {
     guard let clients = try? system.processes, let id = input?.id else { return nil }
-    var result = SkydiveRoute.Listeners()
-    for process in clients where (try? process.isRunningInput) == true {
-      guard let pid = try? process.pid,
-        let name = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? (try? process.bundleID),
-        name == app || name == helper
-      else {
-        result.other = true
-        continue
-      }
-      result.skydive = true
+    let names = clients.filter { (try? $0.isRunningInput) == true }.map { process in
+      let running = (try? process.pid).flatMap { NSRunningApplication(processIdentifier: $0) }
+      return running?.bundleIdentifier ?? (try? process.bundleID) ?? ""
     }
-    // The driver is input-only. Check for a real reader as well as the
-    // active Skydive process and reject any competing input client.
-    result.onPhone = result.skydive && !result.other && hasInputReader(id)
-    return result
+    return inputListeners(names, voiceActive: voiceMenuActive, reading: { hasInputReader(id) })
   }
   static var route: SkydiveRoute {
     SkydiveRoute(

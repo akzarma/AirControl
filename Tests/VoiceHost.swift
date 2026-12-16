@@ -61,8 +61,10 @@ private final class FakePush: DictationProvider {
         },
         running: { !flag("skyClosed") },
         listeners: {
-          .init(skydive: !flag("muted"),
-            onPhone: selection == SkydiveRoute.uid && !flag("disconnected"), other: flag("busyMic"))
+          var readers = ["com.apple.replayd"]
+          if flag("busyMic") { readers.append("test.other-app") }
+          return SkydiveAudio.inputListeners(readers, voiceActive: { !flag("muted") },
+            reading: { selection == SkydiveRoute.uid && !flag("disconnected") })
         },
         send: { block in
           if block.isEmpty { nonzero = 0 }
