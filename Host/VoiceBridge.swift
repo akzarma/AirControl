@@ -104,7 +104,12 @@ protocol MicrophoneSink: AnyObject {
   var receiving: Bool { get }
   func start() throws
   func write(_ data: Data) -> Bool
+  func finishDelay() -> Double
   func stop()
+}
+
+extension MicrophoneSink {
+  func finishDelay() -> Double { 0.09 }
 }
 
 // The Swift process.devices list can be empty for a live virtual input.
@@ -389,7 +394,10 @@ final class VoiceBridge {
     timer = Timer.scheduledTimer(withTimeInterval: 0.20, repeats: true) { [weak self] _ in
       guard let self else { return }
       let stalled = self.now - self.last > 1.25
-      if stalled || self.focusOK?() != true
+      // Buffered Skydive audio may still be draining between packets.
+      let lostReader = self.usingSkydive && self.live && (self.finishing || self.now >= self.nextCheck)
+        && !self.output.receiving
+      if stalled || lostReader || self.focusOK?() != true
         || (!self.usingSkydive && (self.now - self.started > 120 || !self.provider.running))
       {
         // A frozen phone may never get a chance to play its warning.
@@ -412,10 +420,16 @@ final class VoiceBridge {
         interruptionAlert?()
         return ["ok": true]
       }
+      if usingSkydive && live && (focusOK?() != true || !output.receiving) {
+        stop()
+        return ["error": "Skydive stopped listening or the Mac input changed."]
+      }
       finishing = true
-      // Let the final scheduled buffer reach the virtual input before Fn-up.
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in self?.disconnect(id) }
-      return ["ok": true]
+      // Keep the owning socket alive until the last audio reaches the mic.
+      // Disconnect, permission loss and interruption still cancel immediately.
+      let delay = output.finishDelay()
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.disconnect(id) }
+      return ["ok": true, "drainMs": Int(ceil(delay * 1000))]
     }
     guard msg.op == "voiceAudio", let encoded = msg.audio,
       encoded.utf8.count == VoicePCM.base64Length,
@@ -465,8 +479,9 @@ final class VoiceBridge {
       live = listening
     }
     if live && !output.write(bytes) {
+      let issue = usingSkydive ? "Skydive audio stalled. Tap to retry." : "Audio output changed. Tap to try again."
       stop()
-      return ["error": "Audio output changed. Tap to try again."]
+      return ["error": issue]
     }
     return ["ok": true, "listening": live]
   }

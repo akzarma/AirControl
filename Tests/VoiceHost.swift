@@ -35,8 +35,40 @@ private final class FakePush: DictationProvider {
   }
 #endif
 
+// Simulate a burst larger than the HAL's eight slots. The driver silently
+// rejects excess writes, so check pacing as well as byte-for-byte delivery.
+private func checkSkydivePlayout() throws {
+  var writes = [(Double, Data)]()
+  let sink = SkydiveInput(SkydiveRoute(
+    installed: { true }, current: { SkydiveRoute.uid }, select: { _ in preconditionFailure() },
+    running: { true }, listeners: { .init(skydive: true, onPhone: true) },
+    send: { block in
+      if !block.isEmpty { writes.append((ProcessInfo.processInfo.systemUptime, block)) }
+      return true
+    }, remember: { _ in }))
+  let batch = (1...24).map { Data(repeating: UInt8($0), count: VoicePCM.byteCount) }
+  try sink.start()
+  for block in batch { precondition(sink.write(block)) }
+  Thread.sleep(forTimeInterval: sink.finishDelay())
+  sink.stop() // synchronizes with the delivery queue
+  precondition(writes.map { $0.1 } == batch)
+  precondition(writes.last!.0 - writes.first!.0 >= 0.18)
+  writes.removeAll()
+  try sink.start()
+  for block in batch.prefix(6) { precondition(sink.write(block)) }
+  sink.stop() // interrupted before prefill
+  precondition(writes.isEmpty)
+  try sink.start()
+  for block in batch.suffix(4) { precondition(sink.write(block)) }
+  Thread.sleep(forTimeInterval: sink.finishDelay())
+  sink.stop()
+  precondition(writes.map { $0.1 } == Array(batch.suffix(4)))
+  print("PASS · paced Skydive burst, cancellation, short utterance and final samples")
+}
+
 @main struct VoiceTest {
   static func main() throws {
+    if CommandLine.arguments[1] == "--playout" { return try checkSkydivePlayout() }
     let folder = URL(fileURLWithPath: CommandLine.arguments[1])
     #if MEMORY_MIC
       let mic = MemoryMic(folder)

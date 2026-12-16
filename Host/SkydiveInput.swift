@@ -20,6 +20,75 @@ struct SkydiveRoute {
   let remember: (String?) -> Void
 }
 
+// The HAL accepts only eight blocks and returns success even if full. A
+// network burst must never become a burst of property writes. Keep enough
+// audio here for 130 ms of jitter and just ~50 ms in the device. Playback
+// runs independently of the UI, screen encoder and listener checks.
+private final class SkydivePlayout {
+  private let clock = DispatchQueue(label: "app.aircontrol.skydive.playout", qos: .userInteractive)
+  private let send: (Data) -> Bool
+  private let driverLead = 5
+  private var blocks = [Data]()
+  private var timer: DispatchSourceTimer?
+  private var due = 0
+  private var failed = false
+
+  init(send: @escaping (Data) -> Bool) { self.send = send }
+
+  func append(_ block: Data) -> Bool {
+    clock.sync {
+      // Fail visibly instead of silently skipping speech or accumulating lag.
+      guard !failed, blocks.count < 30 else { return false }
+      blocks.append(block)
+      if timer != nil { deliver() } else if blocks.count >= 14 { prime() }
+      return !failed
+    }
+  }
+
+  // Refill any slots that came due during a late packet. Without this,
+  // one delayed burst permanently consumes the driver's safety margin.
+  private func deliver() {
+    while due > 0 && !blocks.isEmpty {
+      guard send(blocks.removeFirst()) else { failed = true; return }
+      due -= 1
+    }
+  }
+
+  private func prime() {
+    guard timer == nil, !blocks.isEmpty, !failed else { return }
+    due = driverLead
+    deliver()
+    guard !failed else { return }
+    let source = DispatchSource.makeTimerSource(flags: .strict, queue: clock)
+    source.schedule(deadline: .now() + VoicePCM.duration, repeating: VoicePCM.duration,
+      leeway: .milliseconds(1))
+    source.setEventHandler { [weak self] in
+      guard let self, let timer = self.timer, !self.failed else { return }
+      self.due = min(self.driverLead, self.due + Int(timer.data))
+      self.deliver()
+    }
+    timer = source
+    source.resume()
+  }
+
+  func finishDelay() -> Double {
+    clock.sync {
+      prime() // Also play short utterances that hadn't reached the prefill.
+      return Double(blocks.count) * VoicePCM.duration + 0.09
+    }
+  }
+
+  func cancel() {
+    clock.sync {
+      timer?.cancel()
+      timer = nil
+      due = 0
+      blocks.removeAll()
+      failed = false
+    }
+  }
+}
+
 final class SkydiveInput: MicrophoneSink {
   struct Issue: LocalizedError {
     let errorDescription: String?
@@ -28,7 +97,11 @@ final class SkydiveInput: MicrophoneSink {
   private let route: SkydiveRoute
   private var previous: String?
   private var started = false
-  init(_ route: SkydiveRoute) { self.route = route }
+  private let playout: SkydivePlayout
+  init(_ route: SkydiveRoute) {
+    self.route = route
+    playout = SkydivePlayout(send: route.send)
+  }
 
   func start() throws {
     guard route.installed() else { throw Issue("Check Skydive mic in AirControl → Voice on your Mac.") }
@@ -58,11 +131,13 @@ final class SkydiveInput: MicrophoneSink {
     return readers.skydive && readers.onPhone && !readers.other
   }
   func write(_ data: Data) -> Bool {
-    started && data.count == VoicePCM.byteCount && route.send(data)
+    started && data.count == VoicePCM.byteCount && playout.append(data)
   }
+  func finishDelay() -> Double { playout.finishDelay() }
   func stop() {
     guard started else { return }
     started = false
+    playout.cancel()
     _ = route.send(Data())
     if let previous {
       Self.restore(previous, route: route)

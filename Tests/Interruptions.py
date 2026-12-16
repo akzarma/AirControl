@@ -36,7 +36,18 @@ window.mockMic = MediaDevices.prototype.getUserMedia = async () => {
 };
 window.WebSocket = new Proxy(WebSocket, { construct(cls, args) {
   const ws = new cls(...args);
-  if (args[0].endsWith("/voice")) window.socket = ws;
+  if (args[0].endsWith("/voice")) {
+    window.socket = ws;
+    if (window.replyDelay) {
+      const delay = window.replyDelay;
+      ws.addEventListener("message", event => {
+        event.stopImmediatePropagation();
+        setTimeout(() => ws.onmessage?.(event), delay);
+      });
+      const send = ws.send.bind(ws);
+      ws.send = bytes => { window.voiceWrites++; send(bytes); };
+    }
+  }
   if (args[0].endsWith("/pointer")) window.pointer = ws;
   return ws;
 }});
@@ -327,8 +338,20 @@ def skydive(page, folder, engine, log):
     expect(home).to_have_attribute("aria-pressed", "false")
     assert page.evaluate("track.readyState === 'ended' && !notes.length")
     assert "Input: Laptop" in log.read_text()
+    # Delay acknowledgements beyond the old six-frame window. Count frames
+    # from the real worklet, not a wall-clock estimate of browser throughput.
+    page.evaluate("window.replyDelay = 150; window.voiceWrites = 0")
     page.tap("#screenSkydive")
     expect(page.locator("#screenSkydive.listening")).to_be_visible()
+    page.evaluate("""() => {
+      window.voiceWrites = window.produced = 0;
+      worklet.port.addEventListener('message', () => window.produced++);
+    }""")
+    page.wait_for_timeout(1250)
+    made, sent = page.evaluate("[produced, voiceWrites]")
+    assert made >= 80 and sent == made, (made, sent)
+    print(engine, f"Screen View: sent all {made} frames with 150 ms delayed replies")
+    page.evaluate("window.replyDelay = 0")
     (folder / "disconnected").touch()
     expect(page.locator("#screenStatus")).to_contain_text("Skydive mic stopped")
     (folder / "disconnected").unlink()

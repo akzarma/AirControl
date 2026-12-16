@@ -332,7 +332,7 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
           clearTimeout(r.timeout);
           r.timeout = setTimeout(() => {
             if (run === r) reset("Stopped", skydive ? "Phone mic off. Skydive may still hear your Mac." : "Tap to dictate again.");
-          }, 125);
+          }, skydive ? Math.min(500, Math.max(125, (reply.drainMs || 0) + 35)) : 125);
           return;
         }
         if (r.finishing) return;
@@ -373,7 +373,12 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
         if (run !== r || r.finishing || !r.accepted) return;
         if (document.hidden) return reset("Voice stopped", "Keep AirControl open while speaking.");
         if (r.live) button.style.setProperty("--peak", Math.min(1, data.peak * 4).toFixed(2));
-        if (r.waiting.length >= 6 || ws.bufferedAmount > 8000) return;
+        // An acknowledgment includes the return trip. Six packets can be
+        // outstanding on a healthy remote link while Screen View is active.
+        if (skydive) {
+          if (r.waiting.length >= 36 || ws.bufferedAmount > 32768)
+            return reset("Voice stopped", "Audio connection stalled. Tap to retry.");
+        } else if (r.waiting.length >= 6 || ws.bufferedAmount > 8000) return;
         const pcm = r.live ? new Uint8Array(data.pcm) : new Uint8Array(data.pcm.byteLength);
         // Silent PCM is valid. Watch delivery of frames, never speech level.
         if (
