@@ -96,7 +96,7 @@ enum VoicePCM {
   static let sampleRate = 24000
   static let frames = sampleRate / 100
   static let byteCount = frames * MemoryLayout<Int16>.size
-  static let base64Length = 4 * ((byteCount + 2) / 3)
+  static let skydivePacketBlocks = 4
   static let duration = Double(frames) / Double(sampleRate)
 }
 
@@ -407,7 +407,9 @@ final class VoiceBridge {
       }
     }
     change?(true)
-    return ["ok": true, "voiceMode": usingSkydive ? "skydive" : "wispr"]
+    var result: Fields = ["ok": true, "voiceMode": usingSkydive ? "skydive" : "wispr"]
+    if usingSkydive { result["audioBlocks"] = VoicePCM.skydivePacketBlocks }
+    return result
   }
   func handle(_ msg: Message, id: UUID, phone: String) -> Fields {
     guard id == owner, phone == peer, !finishing else {
@@ -431,9 +433,12 @@ final class VoiceBridge {
       DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.disconnect(id) }
       return ["ok": true, "drainMs": Int(ceil(delay * 1000))]
     }
+    let maxBlocks = usingSkydive ? VoicePCM.skydivePacketBlocks : 1
+    let blockSize = VoicePCM.byteCount
     guard msg.op == "voiceAudio", let encoded = msg.audio,
-      encoded.utf8.count == VoicePCM.base64Length,
-      let bytes = Data(base64Encoded: encoded), bytes.count == VoicePCM.byteCount
+      encoded.utf8.count <= 4 * ((maxBlocks * blockSize + 2) / 3),
+      let bytes = Data(base64Encoded: encoded), !bytes.isEmpty, bytes.count.isMultiple(of: blockSize),
+      bytes.count <= maxBlocks * blockSize
     else {
       stop()
       return ["error": "Voice stream interrupted."]
@@ -478,10 +483,15 @@ final class VoiceBridge {
       }
       live = listening
     }
-    if live && !output.write(bytes) {
-      let issue = usingSkydive ? "Skydive audio stalled. Tap to retry." : "Audio output changed. Tap to try again."
-      stop()
-      return ["error": issue]
+    if live {
+      for offset in stride(from: 0, to: bytes.count, by: blockSize) {
+        let block = bytes.count == blockSize ? bytes : bytes.subdata(in: offset..<(offset + blockSize))
+        guard output.write(block) else {
+          let issue = usingSkydive ? "Skydive audio stalled. Tap to retry." : "Audio output changed. Tap to try again."
+          stop()
+          return ["error": issue]
+        }
+      }
     }
     return ["ok": true, "listening": live]
   }

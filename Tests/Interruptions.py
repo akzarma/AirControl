@@ -49,6 +49,7 @@ window.WebSocket = new Proxy(WebSocket, { construct(cls, args) {
     }
   }
   if (args[0].endsWith("/pointer")) window.pointer = ws;
+  if (args[0].endsWith("/screen")) window.screenSocket = ws;
   return ws;
 }});
 window.AudioWorkletNode = new Proxy(AudioWorkletNode, { construct(cls, args) {
@@ -288,6 +289,14 @@ def check(browser, engine, folder, cfg):
 
 
 def skydive(page, folder, engine, log):
+    def wait_for_screen(condition):
+        # Evaluate through Playwright rather than injecting eval into the CSP.
+        for _ in range(65):
+            if page.evaluate(condition):
+                return
+            page.wait_for_timeout(60)
+        assert page.evaluate(condition), condition
+
     previous = log.read_text().count("Pressed")
     (folder / "restartDriver").touch()
     (folder / "skydive").touch()
@@ -338,9 +347,8 @@ def skydive(page, folder, engine, log):
     expect(home).to_have_attribute("aria-pressed", "false")
     assert page.evaluate("track.readyState === 'ended' && !notes.length")
     assert "Input: Laptop" in log.read_text()
-    # Delay acknowledgements beyond the old six-frame window. Count frames
-    # from the real worklet, not a wall-clock estimate of browser throughput.
-    page.evaluate("window.replyDelay = 150; window.voiceWrites = 0")
+    # Exceed the old 360 ms reply window while displaying the Mac.
+    page.evaluate("window.replyDelay = 480; window.voiceWrites = 0")
     page.tap("#screenSkydive")
     expect(page.locator("#screenSkydive.listening")).to_be_visible()
     page.evaluate("""() => {
@@ -349,11 +357,30 @@ def skydive(page, folder, engine, log):
     }""")
     page.wait_for_timeout(1250)
     made, sent = page.evaluate("[produced, voiceWrites]")
-    assert made >= 80 and sent == made, (made, sent)
-    print(engine, f"Screen View: sent all {made} frames with 150 ms delayed replies")
+    assert made >= 80 and abs(4 * sent - made) <= 3, (made, sent)
+    expect(page.locator("#screenWindow")).to_be_visible()
+    wait_for_screen("screenImage.width === 480")
+    # A failure on either socket must leave the mic and display open.
+    page.evaluate("""() => {
+      window.liveVoice = socket;
+      window.oldPointer = pointer;
+      window.oldScreen = screenSocket;
+      oldPointer.close();
+      oldScreen.close();
+    }""")
+    expect(page.locator("#screenWindow")).to_be_visible()
+    assert page.evaluate("screenImage.width === 480")
+    wait_for_screen("""pointer !== oldPointer && pointer.readyState === WebSocket.OPEN &&
+      screenSocket !== oldScreen && screenSocket.readyState === WebSocket.OPEN""")
+    expect(page.locator("#screenSkydive.listening")).to_be_visible()
+    assert page.evaluate("socket === liveVoice && track.readyState === 'live'")
+    expect(page.locator("#screenReturn")).to_be_enabled()
+    print(engine, f"Skydive batched {made} frames with 480 ms delayed replies. Screen and pointer recovered independently.")
     page.evaluate("window.replyDelay = 0")
     (folder / "disconnected").touch()
     expect(page.locator("#screenStatus")).to_contain_text("Skydive mic stopped")
+    expect(page.locator("#screenWindow")).to_be_visible()
+    wait_for_screen("screenImage.width === 960")
     (folder / "disconnected").unlink()
     page.tap("#screenExit")
     listen()

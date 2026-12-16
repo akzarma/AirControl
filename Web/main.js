@@ -120,9 +120,14 @@ const playhead = timeline(send);
 const link = new PointerLink((reason) => {
   if (view !== "remote" || document.hidden) return;
   resetPad();
-  if (viewer.active()) {
-    viewer.close(true);
-    notice("Trackpad disconnected. Screen View stopped.");
+  if (viewer.active() && reason === "reconnect") {
+    // A transient pointer failure should leave the display and mic alone.
+    // The next successful state poll also reopens the pointer.
+    const current = channel;
+    setTimeout(() => {
+      if (viewer.active() && channel === current && canViewScreen() && !connecting) link.open(current);
+    }, 1000);
+    return;
   }
   if (reason === "pointer") {
     model.pointer = false;
@@ -655,8 +660,9 @@ async function send(op, extra = {}, retryState = true) {
     }
     // One lost status response shouldn't tear down a healthy, visible remote.
     // Only retry a read on this exact connection. Never replay user input.
-    if (retryState && op === "state" && extra.signInID && loginView.inControl() &&
-        extra.signInID === loginView.pollFields().signInID &&
+    if (retryState && op === "state" &&
+        (viewer.active() || (extra.signInID && loginView.inControl() &&
+          extra.signInID === loginView.pollFields().signInID)) &&
         (e instanceof TypeError || e.name === "TimeoutError" || e.name === "AbortError"))
       return send("state", extra, false);
     channel.failedWiFi();

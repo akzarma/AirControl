@@ -80,6 +80,7 @@ struct Message: Decodable {
   var keystrokes: Bool?
   var audio: String?
   var voiceMode: String?
+  var screenPreview: Bool?
   var target: String?
   var wifiStamp: String?
   var signInID: String?
@@ -225,7 +226,7 @@ final class Pairing {
   var voice: (Message, UUID, String) -> Fields = { _, _, _ in ["error": "Voice is off on your Mac."]
   }
   // The screen socket returns either an authenticated JPEG or a JSON status.
-  var screenFrame: (UUID, String) -> Data = { _, _ in json(["error": "unavailable"]) }
+  var screenFrame: (UUID, String, Bool) -> Data = { _, _, _ in json(["error": "unavailable"]) }
   var screenEnded: (UUID) -> Void = { _ in }
   var voiceEnded: (UUID) -> Void = { _ in }
   var perform: (Message) -> String? = { _ in "Not available." }
@@ -455,7 +456,7 @@ final class Pairing {
           phone.canViewScreen
         else { return (403, Data()) }
         lastSeen[phone.id] = tick
-        let frame = screenFrame(screenID, phone.id)
+        let frame = screenFrame(screenID, phone.id, msg.screenPreview == true)
         let sealed = try ChaChaPoly.seal(frame, using: keys.reply, authenticating: nonce)
         return (200, sealed.combined)
       }

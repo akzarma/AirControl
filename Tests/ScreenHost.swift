@@ -25,7 +25,7 @@ import Foundation
       FileManager.default.fileExists(atPath: folder.appendingPathComponent(key).path)
     }
     var pulls: [UUID: Int] = [:]
-    engine.screenFrame = { id, _ in
+    engine.screenFrame = { id, _, _ in
       if flag("blocked") { return json(["error": "permission"]) }
       let count = (pulls[id] ?? 0) + 1
       pulls[id] = count

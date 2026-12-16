@@ -191,9 +191,12 @@ private func checkSkydivePlayout() throws {
     #if MEMORY_MIC
       let card = CIImage(color: CIColor(red: 0.18, green: 0.2, blue: 0.24)).cropped(
         to: CGRect(x: 0, y: 0, width: 960, height: 540))
-      let jpeg = CIContext().jpegRepresentation(
-        of: card, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)!
-      session.screenFrame = { _, _ in jpeg }
+      let context = CIContext()
+      let colors = CGColorSpace(name: CGColorSpace.sRGB)!
+      let jpeg = context.jpegRepresentation(of: card, colorSpace: colors)!
+      let preview = context.jpegRepresentation(
+        of: card.transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5)), colorSpace: colors)!
+      session.screenFrame = { _, _, reduced in reduced ? preview : jpeg }
     #endif
     session.voice = { msg, id, phone in
       if msg.op == "voiceStart" {

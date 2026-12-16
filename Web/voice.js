@@ -218,10 +218,14 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
     r.socket.send(new TextEncoder().encode(packet.body));
     return true;
   }
+  function sendAudio(r, bytes) {
+    return push(r, "voiceAudio", { audio: btoa(String.fromCharCode(...bytes)) });
+  }
   function finish() {
     const r = run;
     if (!r || r.finishing) return;
     r.finishing = true;
+    if (skydive && r.live && r.audioSize) sendAudio(r, r.audio.subarray(0, r.audioSize));
     release(r);
     if (!r.accepted || !push(r, "voiceEnd")) return skydive ? reset("Mic off", "") : reset();
     button.disabled = true;
@@ -233,7 +237,7 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
   async function begin() {
     if (run || disposed || document.hidden || button.disabled) return;
     silenceWarning();
-    const r = (run = { waiting: [], accepted: false, live: false });
+    const r = (run = { waiting: [], accepted: false, live: false, audioSize: 0 });
     blockEdits(true);
     button.setAttribute("aria-label", skydive ? "Stop Skydive mic" : "Stop dictation");
     button.querySelector("use").setAttribute("href", "#i-stop");
@@ -338,6 +342,12 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
         if (r.finishing) return;
         if (request.op === "voiceStart") {
           if (skydive && reply.voiceMode !== "skydive") return reset("Update AirControl", "Update AirControl on your Mac.");
+          if (skydive) {
+            // An older Mac accepts one 480-byte block per packet.
+            const blocks = reply.audioBlocks === 4 ? 4 : 1;
+            r.audio = new Uint8Array(480 * blocks);
+            r.replyLimit = blocks === 4 ? 16 : 36;
+          }
           r.accepted = true;
           r.input.connect(r.node);
           r.node.connect(ctx.destination);
@@ -373,19 +383,17 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
         if (run !== r || r.finishing || !r.accepted) return;
         if (document.hidden) return reset("Voice stopped", "Keep AirControl open while speaking.");
         if (r.live) button.style.setProperty("--peak", Math.min(1, data.peak * 4).toFixed(2));
-        // An acknowledgment includes the return trip. Six packets can be
-        // outstanding on a healthy remote link while Screen View is active.
-        if (skydive) {
-          if (r.waiting.length >= 36 || ws.bufferedAmount > 32768)
-            return reset("Voice stopped", "Audio connection stalled. Tap to retry.");
-        } else if (r.waiting.length >= 6 || ws.bufferedAmount > 8000) return;
         const pcm = r.live ? new Uint8Array(data.pcm) : new Uint8Array(data.pcm.byteLength);
+        if (skydive) {
+          r.audio.set(pcm, r.audioSize);
+          r.audioSize += pcm.length;
+          if (r.audioSize < r.audio.length) return;
+          if (r.waiting.length >= r.replyLimit || ws.bufferedAmount > 32768)
+            return reset("Voice stopped", "Audio connection stalled. Tap to retry.");
+          r.audioSize = 0;
+        } else if (r.waiting.length >= 6 || ws.bufferedAmount > 8000) return;
         // Silent PCM is valid. Watch delivery of frames, never speech level.
-        if (
-          push(r, "voiceAudio", { audio: btoa(String.fromCharCode(...pcm)) }) &&
-          !r.track.muted &&
-          ctx.state === "running"
-        )
+        if (sendAudio(r, skydive ? r.audio : pcm) && !r.track.muted && ctx.state === "running")
           r.lastAudio = performance.now();
       };
     } catch (error) {

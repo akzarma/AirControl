@@ -186,7 +186,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
 
   function open() {
     if (session || !enabled() || document.hidden) return;
-    const s = (session = { live: false, started: performance.now() });
+    const s = (session = { live: false });
     const channel = current();
     s.speech = dictation(mic, channel, send, {
       blockEdits: () => syncTools(s),
@@ -210,73 +210,108 @@ export function screenView(link, current, enabled, model, send, report, interrup
     exit.focus({ preventScroll: true });
     hint("Connecting…");
     document.querySelector('meta[name="theme-color"]').content = "#000000";
-    const arm = () => {
-      clearTimeout(s.timeout);
-      s.timeout = setTimeout(() => fail(), 3200);
-    };
-    arm();
-    let ws;
-    try {
-      ws = s.socket = channel.socket("/screen");
-      ws.binaryType = "arraybuffer";
-    } catch {
-      return fail();
-    }
-    function request() {
+    function connectScreen() {
       if (session !== s) return;
-      if (document.hidden) return close(true);
-      if (!enabled() || current() !== channel || ws.readyState !== WebSocket.OPEN) return fail();
-      arm();
-      s.sent = performance.now();
-      s.packet = channel.pack("screenFrame");
-      ws.send(encoder.encode(s.packet.body));
-    }
-    ws.onopen = request;
-    ws.onerror = ws.onclose = () => fail();
-    ws.onmessage = async (event) => {
-      if (session !== s) return;
-      try {
-        const bytes = channel.decrypt(event.data, s.packet);
-        s.packet = null;
-        if (bytes[0] === 0xff && bytes[1] === 0xd8) {
-          const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
-          try {
-            if (session !== s || document.hidden) return;
-            if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
-              canvas.width = bitmap.width;
-              canvas.height = bitmap.height;
-              if (zoom > 1) showZoom();
-            }
-            context.drawImage(bitmap, 0, 0);
-          } finally {
-            bitmap.close();
-          }
-          if (!s.live) {
-            s.live = true;
-            syncTools(s);
-            hint("Swipe to move · Tap to click", 1900);
-          }
-        } else {
-          const state = JSON.parse(new TextDecoder().decode(bytes));
-          if (state.error) return fail(state.error);
-          if (state.waiting && s.live) {
-            s.live = false;
-            syncTools(s);
-            reset();
-            fitDisplay();
-            canvas.width = canvas.height = 1;
-            s.started = performance.now();
-            hint("Switching displays…");
-          }
-          if (!s.live && performance.now() - s.started > 8500) return fail("unavailable");
-        }
+      if (document.hidden || !enabled() || current() !== channel) return close(true);
+      let ws;
+      const currentSocket = () => session === s && ws === s.socket;
+      function recover(reason = "offline") {
+        if (!currentSocket()) return;
+        if (document.hidden || !enabled() || current() !== channel) return close(true);
+        const transient = ["offline", "unavailable"].includes(reason) || (reason === "busy" && s.recoverUntil);
+        if (!s.hadFrame || !transient) return fail(reason);
+        s.recoverUntil ??= performance.now() + 7000;
+        if (performance.now() >= s.recoverUntil) return fail(reason);
+
+        // Keep the last picture and the mic while retrying the display socket.
         clearTimeout(s.timeout);
-        s.next = setTimeout(request, Math.max(0, 50 - (performance.now() - s.sent)));
-      } catch {
-        fail("unavailable");
+        clearTimeout(s.next);
+        s.socket = undefined;
+        ws?.close();
+        s.live = false;
+        reset();
+        syncTools(s);
+        hint("Reconnecting screen…");
+        s.next = setTimeout(connectScreen, 350);
       }
-    };
+      const arm = () => {
+        clearTimeout(s.timeout);
+        s.timeout = setTimeout(recover, 3200);
+      };
+      try {
+        ws = s.socket = channel.socket("/screen");
+        ws.binaryType = "arraybuffer";
+      } catch {
+        return recover();
+      }
+      const started = performance.now();
+      arm();
+      function request() {
+        if (!currentSocket()) return;
+        if (document.hidden || !enabled() || current() !== channel) return close(true);
+        if (ws.readyState !== WebSocket.OPEN) return recover();
+        try {
+          arm();
+          const sent = performance.now();
+          const preview = sky.active();
+          const packet = channel.pack("screenFrame", preview ? { screenPreview: true } : {});
+          ws.onmessage = async (event) => {
+            if (!currentSocket()) return;
+            try {
+              const bytes = channel.decrypt(event.data, packet);
+              if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+                const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+                try {
+                  if (!currentSocket() || document.hidden) return;
+                  if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+                    canvas.width = bitmap.width;
+                    canvas.height = bitmap.height;
+                    if (zoom > 1) showZoom();
+                  }
+                  context.drawImage(bitmap, 0, 0);
+                } finally {
+                  bitmap.close();
+                }
+                if (!s.live) {
+                  const firstFrame = !s.hadFrame;
+                  const recovered = !!s.recoverUntil;
+                  s.live = s.hadFrame = true;
+                  s.recoverUntil = s.switchingAt = undefined;
+                  syncTools(s);
+                  if (firstFrame) hint("Swipe to move · Tap to click", 1900);
+                  else if (recovered) hint("Screen reconnected", 1200);
+                  else status.hidden = true;
+                }
+              } else {
+                const state = JSON.parse(new TextDecoder().decode(bytes));
+                if (state.error) return recover(state.error);
+                if (state.waiting && s.live) {
+                  s.live = false;
+                  s.switchingAt = performance.now();
+                  syncTools(s);
+                  reset();
+                  hint("Switching displays…");
+                }
+                const deadline = s.recoverUntil ?? (s.switchingAt ?? started) + 8500;
+                if (!s.live && performance.now() >= deadline) return recover("unavailable");
+              }
+              clearTimeout(s.timeout);
+              s.next = setTimeout(request, Math.max(0, (sky.active() ? 160 : 50) - (performance.now() - sent)));
+            } catch {
+              recover("unavailable");
+            }
+          };
+          ws.send(encoder.encode(packet.body));
+        } catch {
+          recover();
+        }
+      }
+      ws.onopen = request;
+      ws.onerror = ws.onclose = () => recover();
+    }
+    connectScreen();
   }
+
   exit.onclick = () => close();
   document.addEventListener("keydown", (e) => {
     if (session && e.key === "Escape") {

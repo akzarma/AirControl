@@ -30,7 +30,7 @@ import Foundation
       if message.op == "click" { mark("clicked") }
       return nil
     }
-    session.screenFrame = { _, _ in mark("screen"); return Data([255, 216, 255, 217]) }
+    session.screenFrame = { _, _, _ in mark("screen"); return Data([255, 216, 255, 217]) }
     session.change = { if let pending = session.request, pending.direct { mark("pending") } }
     host.start()
     let _ = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
