@@ -1792,18 +1792,14 @@ dialog {
   display: none;
 }
 
-/* Letterbox areas still accept swipes. The rail is a sibling of the pad,
-   so pressing its controls can never click through to the Mac. */
+/* The controls sit outside the trackpad so they never click through. */
 #screenWindow {
-  container-type: size;
   position: fixed;
   inset: 0;
   z-index: 20;
   background: #000;
   overflow: hidden;
-  touch-action: none;
 }
-#screenLandscape,
 #screenPad {
   position: absolute;
   inset: 0;
@@ -1824,27 +1820,31 @@ dialog {
     0 1px 7px #0003;
 }
 #screenLandscape {
-  container-type: size;
-  --rail-left: max(8px, env(safe-area-inset-left));
-  --rail-end: calc(var(--rail-left) + 64px);
-  --far-edge: env(safe-area-inset-right, 0px);
+  position: absolute;
+  top: var(--screen-top, 0px);
+  width: 100%;
+  height: var(--screen-height, 100%);
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: "tools display" "tools composer";
+  column-gap: 8px;
+  padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+    max(4px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+}
+#screenStage {
+  grid-area: display;
+  position: relative;
+  min-block-size: 0;
+  overflow: hidden;
 }
 #screenImage {
   position: absolute;
-  /* Preserve the centered display when the rail fits in the margin.
-     On narrower phones, shift and fit without covering any Mac pixels. */
-  --picture: calc(100cqh * var(--ratio, 1.6));
-  left: var(--rail-end);
-  width: calc(100% - var(--rail-end) - var(--far-edge));
+  inset: 0;
+  width: 100%;
   height: 100%;
   object-fit: contain;
   pointer-events: none;
-}
-@supports (width: 1cqh) {
-  #screenImage {
-    left: max(var(--rail-end), (100% - var(--picture)) / 2);
-    width: min(var(--picture), 100% - var(--rail-end) - var(--far-edge));
-  }
 }
 #screenPad.pressed::after {
   content: "";
@@ -1854,16 +1854,16 @@ dialog {
   pointer-events: none;
 }
 #screenTools {
-  position: absolute;
-  left: var(--rail-left);
-  top: 50%;
-  transform: translateY(-50%);
+  grid-area: tools;
+  align-self: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: clamp(4px, 2.3cqh, 12px);
+  gap: clamp(2px, 1.3dvh, 8px);
   border-radius: 30px;
-  padding: 6px;
+  padding: 4px;
+  max-height: 100%;
+  overflow: auto;
   background: linear-gradient(150deg, #323235f0, #1d1d20f5 75%);
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
@@ -1901,19 +1901,11 @@ dialog {
 #screenStatus.interrupted {
   background-color: #a4241df5;
 }
-@container (height < 208px) {
-  #screenTools {
-    gap: 0;
-    padding-block: 2px;
-    max-height: 100%;
-    overflow-y: auto;
-  }
-}
 #screenStatus {
   position: absolute;
-  left: calc((100% + var(--rail-end) - var(--far-edge)) / 2);
-  max-width: min(440px, 100% - var(--rail-end) - var(--far-edge) - 16px);
-  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  max-width: min(440px, 100% - 16px);
+  bottom: 8px;
   transform: translateX(-50%);
   border-radius: 30px;
   padding: 11px 18px;
@@ -1926,22 +1918,69 @@ dialog {
   line-height: 1.3;
   pointer-events: none;
 }
+#screenResetZoom {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 22px;
+  background: #222228eb;
+}
+#screenKeyboard[aria-expanded="true"] {
+  background: #ffffff24;
+}
+#screenCompose {
+  grid-area: composer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 26px;
+  padding: 4px;
+  margin-top: 6px;
+  background: #27282d;
+  border: 1px solid #ffffff16;
+}
+#screenDraft {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 16px;
+}
+#screenSend {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #417df0;
+  color: #fff;
+}
+#screenSend svg { width: 22px; height: 22px; }
 @media (orientation: portrait) {
   #screenLandscape {
-    width: 100dvh;
-    height: 100vw;
-    width: 100cqh;
-    height: 100cqw;
-    transform-origin: 0 0;
-    transform: rotate(90deg) translateY(-100%);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, min(100% - 122px, 90vw)) auto auto;
+    grid-template-areas: "display" "tools" "composer";
+    align-content: center;
+    row-gap: 6px;
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   }
-  #screenLandscape {
-    --rail-left: max(8px, env(safe-area-inset-top));
-    --far-edge: env(safe-area-inset-bottom, 0px);
+  #screenStage {
+    border-radius: 18px;
+    background: #141518;
   }
-  #screenStatus {
-    bottom: 14px;
+  #screenTools {
+    justify-self: center;
+    flex-direction: row;
+    gap: clamp(2px, 1.5vw, 8px);
+    max-width: 100%;
   }
+  #screenCompose { margin: 0; }
 }
 
 .awayPanel {
@@ -2104,7 +2143,4 @@ dialog {
 @container (width < 306px) {
   #skydiveMic { padding-inline: 10px; font-size: 13px; }
   #skydiveMic svg { display: none; }
-}
-@container (height < 263px) {
-  #screenTools:has(#screenSkydive:not([hidden])) { gap: 2px; padding-block: 3px; max-height: 100%; overflow-y: auto; }
 }

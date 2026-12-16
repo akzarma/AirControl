@@ -419,15 +419,19 @@
     </main>
     <section id="screenWindow" role="dialog" aria-label="Screen View" aria-modal="true" hidden>
       <div id="screenLandscape">
-        <div
-          id="screenPad"
-          role="button"
-          tabindex="0"
-          aria-label="Mac display and trackpad. Swipe to move, tap to click, use two fingers to scroll or right-click."
-        >
-          <canvas id="screenImage" width="1" height="1" aria-hidden="true"></canvas>
-          <input type="checkbox" switch tabindex="-1" aria-hidden="true" hidden />
-          <div class="touch"></div>
+        <div id="screenStage">
+          <div
+            id="screenPad"
+            role="button"
+            tabindex="0"
+            aria-label="Mac display and trackpad. Swipe to move or tap to click. Pinch in portrait to zoom."
+          >
+            <canvas id="screenImage" width="1" height="1" aria-hidden="true"></canvas>
+            <input type="checkbox" switch tabindex="-1" aria-hidden="true" hidden />
+            <div class="touch"></div>
+          </div>
+          <button id="screenResetZoom" class="glass" aria-label="Reset screen zoom" hidden>1×</button>
+          <div id="screenStatus" role="status">Connecting…</div>
         </div>
         <div id="screenTools" class="glass" role="group" aria-label="Screen View controls">
           <button id="screenExit" aria-label="Close Screen View">
@@ -439,6 +443,9 @@
           <button id="screenSkydive" hidden aria-label="Skydive mic" aria-pressed="false">
             <svg><use href="#i-waveform" /></svg>
           </button>
+          <button id="screenKeyboard" aria-label="Show keyboard" aria-expanded="false" disabled>
+            <svg><use href="#i-keyboard" /></svg>
+          </button>
           <button id="screenReturn" aria-label="Enter" disabled>
             <svg><use href="#i-return" /></svg>
           </button>
@@ -446,7 +453,14 @@
             <svg><use href="#i-backspace" /></svg>
           </button>
         </div>
-        <div id="screenStatus" role="status">Connecting…</div>
+        <form id="screenCompose" autocomplete="off" hidden>
+          <input id="screenDraft" type="text" aria-label="Text to send to your Mac"
+            placeholder="Type or paste text" autocomplete="off" autocapitalize="none"
+            autocorrect="off" spellcheck="false" enterkeyhint="send" />
+          <button id="screenSend" aria-label="Send text" type="submit" disabled>
+            <svg><use href="#i-send" /></svg>
+          </button>
+        </form>
       </div>
     </section>
     <dialog id="sharing" aria-labelledby="sharingTitle">

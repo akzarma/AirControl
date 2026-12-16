@@ -32,7 +32,7 @@
 | Change tracks or seek | Previous and Next appear when the player exposes those controls. Tap or drag the timeline to seek during playback. When media stops, the trackpad expands. |
 | Adjust volume | Swipe **Volume** left or right, or tap for the full slider. Tap the left speaker to mute or unmute. Fixed HDMI outputs need the TV remote. |
 | Adjust brightness | Swipe **Brightness** left or right, or tap for the full 0–100% slider. The MacBook display takes priority when connected to a TV. Other monitors may need their own controls. |
-| Type or paste | Click a regular text field on the Mac. Open the keyboard next to Screen View, type or paste, check the destination and tap the up arrow to send. Expand **Special keys** for Copy, Paste, Cut, Select All, Undo, Redo and navigation. These act immediately. |
+| Type or paste | Open **Keyboard**, type or paste, check the active Mac app and tap Send. Expand **Special keys** for editing and navigation. macOS prompts that require local keyboard input show a message in AirControl. |
 | Dictate into a Mac field | Set up [Voice with Wispr Flow](#voice-with-wispr-flow), then tap the mic in the trackpad corner. |
 | Talk to ChatGPT across Mac apps | Tap [Skydive mic](#skydive-mic) beside the keyboard or the waveform in Screen View. |
 | Adjust feedback | Open **… → Trackpad settings → Haptic feedback**. Direct taps can tick on supported phones. iOS controls the strength. |
@@ -95,14 +95,15 @@ The optional [AirControl Nearby iPhone app](Docs/Nearby.md#aircontrol-nearby) us
 
 1. On the remote, tap **Screen View** beside **Keyboard**. New devices with mouse access have the switch on by default.
 2. If macOS needs permission, choose **Saved Devices → Allow Screen Recording** on the Mac. Reopen AirControl if asked, then retry. For older devices or if you previously stopped sharing, check the device’s **Screen View** switch.
-3. Swipe anywhere to move the cursor, tap to click, use two fingers to scroll, or tap with both fingers to right-click. The view follows the display containing your cursor, including a connected TV.
+3. Swipe the preview to move the pointer, tap to click, or tap with two fingers to right-click. The view follows the display under your pointer.
 
-Turn the phone sideways. If portrait lock is on, hold the top of the phone to your left. The sidebar sits to the left of the full Mac picture.
+Hold the phone upright to see the preview above the controls. Pinch to zoom, drag with two fingers to pan, and tap **1×** to reset. Turn the phone sideways for a larger picture with a sidebar and two-finger scrolling.
 
 - **×** closes Screen View and stops the microphone.
 - **Mic** starts Wispr Flow in the focused Mac text field. Use the secure [Voice setup](#voice-with-wispr-flow). Speak when the button turns red, then tap it again to stop.
 - **Waveform** starts or stops the [Skydive mic](#skydive-mic). You can also start it before entering Screen View.
-- **Return** presses Enter. **Delete** removes selected text or the character before the cursor. Both work in editable fields once dictation stops.
+- **Keyboard** opens a text box while the Mac picture stays visible. Type or paste, then tap Send.
+- **Return** and **Delete** send individual keys to the active Mac app. Use Return after sending text if the app needs it.
 
 Switching apps, locking the Mac or disconnecting also ends the stream. Use **×** on the phone to leave Screen View and return to the remote. **Revoke Screen View** on the Mac removes screen access for that device. Revoking it or turning off mouse control also ends that device’s Apple Screen Sharing connection, which can lock the Mac again.
 

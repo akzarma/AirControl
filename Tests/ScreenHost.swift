@@ -50,11 +50,20 @@ import Foundation
       ]
     }
     engine.keyboardTarget = {
-      ["target": "edit", "targetName": "Notes", "editable": !flag("readonly")]
+      if flag("protected") { return ["keyTarget": "", "keyError": "This Mac prompt requires local keyboard input."] }
+      if flag("readonly") { return ["keyTarget": "notes", "targetName": "Notes"] }
+      return ["target": "edit", "keyTarget": "notes", "targetName": "Notes", "editable": true]
+    }
+    engine.insertText = { message, allowed, finish in
+      precondition(allowed() && message.keystrokes == true && message.target == "notes")
+      precondition(message.text == "Screen test" && flag("readonly") && !flag("protected"))
+      print("Text sent")
+      fflush(stdout)
+      finish(nil)
     }
     engine.perform = { m in
       if m.op == "type" {
-        precondition(m.target == "edit" && !flag("readonly"))
+        precondition(m.target == "notes" && m.keystrokes == true && !flag("protected"))
         print("Key", m.special ?? "unknown")
         fflush(stdout)
         return nil

@@ -1,5 +1,6 @@
 import { trackpad, clickFeedback } from "./trackpad.js";
 import { canDictate, dictation } from "./voice.js";
+import { keyDestination } from "./keyboard.js";
 
 // Keep the pointer on its own low-latency socket. Only request another
 // picture once the previous one is displayed. No backlog after a Wi-Fi stall.
@@ -11,6 +12,11 @@ export function screenView(link, current, enabled, model, send, report, interrup
   const skydive = document.getElementById("screenSkydive");
   const enter = document.getElementById("screenReturn");
   const del = document.getElementById("screenDelete");
+  const keyboard = document.getElementById("screenKeyboard");
+  const compose = document.getElementById("screenCompose");
+  const draft = document.getElementById("screenDraft");
+  const submit = document.getElementById("screenSend");
+  const resetZoom = document.getElementById("screenResetZoom");
   const status = document.getElementById("screenStatus");
   const main = document.querySelector("main");
   const canvas = document.getElementById("screenImage");
@@ -19,6 +25,50 @@ export function screenView(link, current, enabled, model, send, report, interrup
   const haptics = clickFeedback(surface, () => current().haptics);
   const encoder = new TextEncoder();
   let session;
+  let zoom = 1, offsetX = 0, offsetY = 0;
+
+  function showZoom() {
+    const { width, height } = surface.getBoundingClientRect();
+    const ratio = canvas.width / canvas.height;
+    const borderX = Math.max(0, (Math.min(width, height * ratio) * zoom - width) / 2);
+    const borderY = Math.max(0, (Math.min(height, width / ratio) * zoom - height) / 2);
+    const bound = (value, limit) => Math.min(limit, Math.max(-limit, value));
+    offsetX = bound(offsetX, borderX);
+    offsetY = bound(offsetY, borderY);
+    canvas.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${zoom})`;
+    resetZoom.hidden = zoom === 1;
+  }
+  function fitDisplay() {
+    zoom = 1;
+    offsetX = offsetY = 0;
+    showZoom();
+  }
+  resetZoom.onclick = fitDisplay;
+  new ResizeObserver(() => { if (session && zoom > 1) showZoom(); }).observe(surface);
+
+  function pinch(point, other, event) {
+    if (!portrait.matches) return false;
+    const before = Math.max(14, Math.hypot(point.x - other.x, point.y - other.y));
+    const after = Math.max(14, Math.hypot(event.clientX - other.x, event.clientY - other.y));
+    const next = Math.min(4, Math.max(1, zoom * after / before));
+    const { left, top, width, height } = surface.getBoundingClientRect();
+    const centerX = (point.x + other.x) / 2 - left - width / 2;
+    const centerY = (point.y + other.y) / 2 - top - height / 2;
+    offsetX += (event.clientX - point.x) / 2 + (centerX - offsetX) * (1 - next / zoom);
+    offsetY += (event.clientY - point.y) / 2 + (centerY - offsetY) * (1 - next / zoom);
+    zoom = next;
+    showZoom();
+    return true;
+  }
+
+  function resize() {
+    const viewport = window.visualViewport;
+    if (!session || !viewport) return;
+    root.style.setProperty("--screen-height", viewport.height + "px");
+    root.style.setProperty("--screen-top", viewport.offsetTop + "px");
+  }
+  window.visualViewport?.addEventListener("resize", resize);
+  window.visualViewport?.addEventListener("scroll", resize);
 
   function hint(text, duration = 0, warning = false) {
     if (!session) return;
@@ -36,15 +86,22 @@ export function screenView(link, current, enabled, model, send, report, interrup
     () => current().speed,
     (text) => hint(text, 1600),
     haptics,
-    () => portrait.matches,
+    pinch,
   );
-  portrait.addEventListener("change", reset);
+  portrait.addEventListener("change", () => {
+    reset();
+    fitDisplay();
+    resize();
+  });
 
   function syncTools(s) {
     if (s !== session) return;
     const speaking = s.speech.active();
     skydive.disabled = speaking || (!sky.active() && (!s.live || s.editing));
     enter.disabled = del.disabled = !s.live || s.editing || speaking;
+    keyboard.disabled = !s.live || speaking;
+    const size = encoder.encode(draft.value).length;
+    submit.disabled = !s.live || s.editing || speaking || size === 0 || size > 4096;
     // Keep Stop available through display changes. Only the voice controller
     // disables it while the Mac is finishing a dictation.
     if (!speaking) mic.disabled = !s.live || s.editing;
@@ -62,25 +119,47 @@ export function screenView(link, current, enabled, model, send, report, interrup
     }
     s.speech.toggle();
   };
-  async function press(special) {
+  async function press(payload) {
     const s = session;
     if (!s?.live || s.editing || s.speech.active() || document.hidden || !enabled()) return;
     s.editing = true;
     syncTools(s);
     try {
-      const dest = await send("keyboardTarget");
+      const dest = keyDestination(await send("keyboardTarget"));
       if (session !== s || !s.live || document.hidden || !enabled()) return;
       if (!dest?.target || !dest.editable)
-        return hint(dest?.error || "Click a text field on your Mac.", 2800);
-      const result = await send("type", { target: dest.target, special });
-      if (s === session && !result?.ok) hint(result?.error || "Couldn’t confirm the keystroke.", 2800);
+        return hint(dest.error, 3600, true);
+      const result = await send("type", { target: dest.target, keystrokes: dest.keystrokes, ...payload });
+      if (s !== session) return;
+      if (!result?.ok) return hint(result?.error || "Couldn’t confirm the keystroke.", 3600, true);
+      if (payload.text !== undefined && draft.value === payload.text) {
+        draft.value = "";
+        hint("Text sent", 1200);
+      }
     } finally {
       s.editing = false;
       syncTools(s);
     }
   }
-  enter.onclick = () => press("return");
-  del.onclick = () => press("backspace");
+  enter.onclick = () => press({ special: "return" });
+  del.onclick = () => press({ special: "backspace" });
+  function showKeyboard(visible) {
+    compose.hidden = !visible;
+    keyboard.setAttribute("aria-expanded", String(visible));
+    keyboard.setAttribute("aria-label", visible ? "Hide keyboard" : "Show keyboard");
+    if (visible) draft.focus({ preventScroll: true });
+    else draft.blur();
+  }
+  keyboard.onclick = () => showKeyboard(compose.hidden);
+  draft.oninput = () => {
+    if (!session) return;
+    syncTools(session);
+    if (encoder.encode(draft.value).length > 4096) hint("Send up to 4 KB at a time.", 2000);
+  };
+  compose.onsubmit = (event) => {
+    event.preventDefault();
+    if (!submit.disabled) void press({ text: draft.value });
+  };
 
   function close(forced = false) {
     const s = session;
@@ -88,18 +167,19 @@ export function screenView(link, current, enabled, model, send, report, interrup
     session = null;
     sky.disconnect(forced);
     const stopped = s.speech.dispose(forced);
-    mic.disabled = enter.disabled = del.disabled = true;
+    mic.disabled = keyboard.disabled = enter.disabled = del.disabled = true;
     clearTimeout(s.tip);
     clearTimeout(s.next);
     clearTimeout(s.timeout);
     s.socket?.close();
     reset();
+    showKeyboard(false);
+    draft.value = "";
+    fitDisplay();
     root.hidden = true;
     main.inert = false;
     canvas.width = canvas.height = 1;
     document.querySelector('meta[name="theme-color"]').content = "#1c1d20";
-    if (s.locked) screen.orientation?.unlock?.();
-    if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {});
     if (!document.hidden) document.getElementById("screenShortcut").focus({ preventScroll: true });
     if (stopped) interrupted();
   }
@@ -125,32 +205,11 @@ export function screenView(link, current, enabled, model, send, report, interrup
     }
     main.inert = true;
     root.hidden = false;
+    resize();
     haptics.sync();
     exit.focus({ preventScroll: true });
     hint("Connecting…");
     document.querySelector('meta[name="theme-color"]').content = "#000000";
-    // A standalone iPhone can refuse element fullscreen or orientation lock.
-    // The viewport overlay and rotated coordinate system work independently.
-    if (
-      root.requestFullscreen &&
-      !navigator.standalone &&
-      !matchMedia("(display-mode: standalone)").matches
-    ) {
-      root
-        .requestFullscreen({ navigationUI: "hide" })
-        .then(async () => {
-          if (s !== session) {
-            if (document.fullscreenElement === root && !session) await document.exitFullscreen();
-            return;
-          }
-          if (screen.orientation?.lock) {
-            await screen.orientation.lock("landscape");
-            if (session === s) s.locked = true;
-            else screen.orientation.unlock();
-          }
-        })
-        .catch(() => {});
-    }
     const arm = () => {
       clearTimeout(s.timeout);
       s.timeout = setTimeout(() => fail(), 3200);
@@ -186,7 +245,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
             if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
               canvas.width = bitmap.width;
               canvas.height = bitmap.height;
-              canvas.style.setProperty("--ratio", String(bitmap.width / bitmap.height));
+              if (zoom > 1) showZoom();
             }
             context.drawImage(bitmap, 0, 0);
           } finally {
@@ -204,6 +263,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
             s.live = false;
             syncTools(s);
             reset();
+            fitDisplay();
             canvas.width = canvas.height = 1;
             s.started = performance.now();
             hint("Switching displays…");
@@ -218,15 +278,11 @@ export function screenView(link, current, enabled, model, send, report, interrup
     };
   }
   exit.onclick = () => close();
-  document.addEventListener("fullscreenchange", () => {
-    if (!session) return;
-    if (document.fullscreenElement === root) session.fullscreen = true;
-    else if (session.fullscreen) close();
-  });
   document.addEventListener("keydown", (e) => {
     if (session && e.key === "Escape") {
       e.preventDefault();
-      close();
+      if (!compose.hidden) showKeyboard(false);
+      else close();
     }
   });
   return { open, close, reset, hint, active: () => !!session };

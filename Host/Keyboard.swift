@@ -103,6 +103,58 @@ enum KeyboardInput {
   static let noField = "Click a text field on your Mac."
   static let changed = "The destination changed. Check the app and try again."
   static let blocked = "Unavailable in secure fields or dialogs."
+  static let protectedKeyboard = "This Mac prompt requires local keyboard input."
+
+  // Ordinary keystrokes need an active app, even when it exposes no editor
+  // through Accessibility. Leave secure input to macOS.
+  static func keyRecipient() -> NSRunningApplication? {
+    guard !IsSecureEventInputEnabled(),
+      let app = NSWorkspace.shared.frontmostApplication, accepts(app)
+    else { return nil }
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 0.08)
+    if let field = element(system, kAXFocusedUIElementAttribute) {
+      var pid: pid_t = 0
+      guard AXUIElementGetPid(field, &pid) == .success,
+        pid == app.processIdentifier, !protected(field)
+      else { return nil }
+    }
+    return app
+  }
+
+  static func postKey(_ code: CGKeyCode, flags: CGEventFlags = [], text: [UniChar] = [],
+    to pid: pid_t
+  ) -> Bool {
+    let source = CGEventSource(stateID: .privateState)
+    guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+      let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+    else { return false }
+    down.flags = flags
+    up.flags = flags
+    if !text.isEmpty {
+      text.withUnsafeBufferPointer {
+        down.keyboardSetUnicodeString(stringLength: $0.count, unicodeString: $0.baseAddress)
+      }
+    }
+    down.postToPid(pid)
+    up.postToPid(pid)
+    return true
+  }
+
+  static func typeKeys(_ text: String, to pid: pid_t, allowed: @escaping () -> Bool,
+    finish: @escaping (String?) -> Void
+  ) {
+    guard let chunks = packets(text), !chunks.isEmpty else {
+      return finish("Try shorter text without a leading line break or tab.")
+    }
+    func send(_ index: Int) {
+      guard allowed(), keyRecipient()?.processIdentifier == pid else { return finish(unconfirmed) }
+      guard postKey(0, text: chunks[index], to: pid) else { return finish(unconfirmed) }
+      if index + 1 == chunks.count { return finish(nil) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.012) { send(index + 1) }
+    }
+    send(0)
+  }
   static func focus(in app: NSRunningApplication, requestEditor: Bool = false) -> Focus? {
     guard accepts(app), !IsSecureEventInputEnabled() else { return nil }
     let root = AXUIElementCreateApplication(app.processIdentifier)

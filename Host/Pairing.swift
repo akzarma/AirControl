@@ -77,6 +77,7 @@ struct Message: Decodable {
   var confirmation: String?
   var text: String?
   var special: String?
+  var keystrokes: Bool?
   var audio: String?
   var voiceMode: String?
   var target: String?

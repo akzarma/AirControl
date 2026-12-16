@@ -175,7 +175,7 @@ export function clickFeedback(area, enabled) {
   return { sync, reset, tick, levelStart, level, step, supported: useSwitch || vibration };
 }
 
-export function trackpad(area, link, authorize, speed, notice, feedback, turned = () => false) {
+export function trackpad(area, link, authorize, speed, notice, feedback, pinch) {
   let points = new Map();
   let fingers = 0,
     began = 0,
@@ -218,8 +218,8 @@ export function trackpad(area, link, authorize, speed, notice, feedback, turned 
   }
   function locate(e) {
     const r = area.getBoundingClientRect();
-    const x = turned() ? e.clientY - r.top : e.clientX - r.left;
-    const y = turned() ? r.right - e.clientX : e.clientY - r.top;
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
     spot.style.transform = "translate3d(" + x + "px," + y + "px,0)";
   }
   area.oncontextmenu = (e) => e.preventDefault();
@@ -255,13 +255,18 @@ export function trackpad(area, link, authorize, speed, notice, feedback, turned 
     if (e.cancelable) e.preventDefault();
     const x = e.clientX - p.x,
       y = e.clientY - p.y;
+    const other = fingers === 2 && [...points.values()].find((point) => point !== p);
+    if (other && pinch?.(p, other, e)) {
+      p.x = e.clientX;
+      p.y = e.clientY;
+      return;
+    }
     p.x = e.clientX;
     p.y = e.clientY;
     // Small movements are precise. A flick can cross a large external display.
     const gain = fingers === 1 ? speed() * (1.15 + Math.min(4.65, Math.hypot(x, y) * 0.19)) : 1.35;
-    // In the portrait fallback the landscape surface is rotated clockwise.
-    dx += (turned() ? y : x) * gain;
-    dy += (turned() ? -x : y) * gain;
+    dx += x * gain;
+    dy += y * gain;
     last = performance.now();
     // Send immediately at ordinary touch rates. Coalesce bursts between samples.
     if (last - sentAt >= 7.5) flush();

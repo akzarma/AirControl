@@ -194,6 +194,17 @@ final class Controls {
     switch msg.op {
     case "type":
       guard !inserting else { return "Wait for the text to appear." }
+      if msg.keystrokes == true {
+        guard let app = KeyboardInput.keyRecipient() else { return KeyboardInput.protectedKeyboard }
+        guard msg.target == keyID, app.processIdentifier == keyApp?.processIdentifier else {
+          return KeyboardInput.changed
+        }
+        guard let name = msg.special, let stroke = KeyboardInput.keys[name] else {
+          return "Unknown key."
+        }
+        return KeyboardInput.postKey(stroke.code, flags: stroke.flags, to: app.processIdentifier)
+          ? nil : "Key unavailable."
+      }
       guard let destination = keyboardFocus, msg.target == keyboardID else {
         return KeyboardInput.changed
       }
@@ -230,18 +241,48 @@ final class Controls {
   }
   private var keyboardFocus: KeyboardInput.Focus?
   private var keyboardID = UUID().uuidString
+  private var keyApp: NSRunningApplication?
+  private var keyID = UUID().uuidString
   private var inserting = false
 
   func insertText(_ message: Message, granted: @escaping () -> Bool, finish: @escaping (String?) -> Void) {
     guard permission, !locked else { return finish(KeyboardInput.blocked) }
-    guard let destination = keyboardFocus, message.target == keyboardID else {
-      return finish(KeyboardInput.changed)
-    }
     guard message.special == nil, let text = message.text, KeyboardInput.validText(text) else {
       return finish("Send up to 4 KB of plain text.")
     }
     let now = ProcessInfo.processInfo.systemUptime
     guard !inserting, now >= busyUntil else { return finish("Try again in a moment.") }
+    if message.keystrokes == true {
+      guard let app = KeyboardInput.keyRecipient() else { return finish(KeyboardInput.protectedKeyboard) }
+      guard message.target == keyID, app.processIdentifier == keyApp?.processIdentifier else {
+        return finish(KeyboardInput.changed)
+      }
+      let target = keyID
+      inserting = true
+      busyUntil = now + 0.055
+      let allowed = { [weak self] in
+        guard let self else { return false }
+        return granted() && self.keyID == target && self.permission && !self.locked
+      }
+      let complete: (String?) -> Void = { [weak self] issue in
+        self?.inserting = false
+        finish(issue)
+      }
+      // Keep confirmed insertion for editors that expose usable metadata.
+      if let field = keyboardFocus, field.app == app, field.editable,
+        let current = KeyboardInput.focus(in: app), current.matches(field) {
+        let position = KeyboardInput.Position.read(field.field)
+        if position.count != nil || position.selection != nil {
+          KeyboardInput.insert(text, into: field, allowed: allowed, finish: complete)
+          return
+        }
+      }
+      KeyboardInput.typeKeys(text, to: app.processIdentifier, allowed: allowed, finish: complete)
+      return
+    }
+    guard let destination = keyboardFocus, message.target == keyboardID else {
+      return finish(KeyboardInput.changed)
+    }
     inserting = true
     busyUntil = now + 0.055
     let target = keyboardID
@@ -257,23 +298,33 @@ final class Controls {
   func keyboardTarget() -> Fields {
     guard permission, !locked else {
       keyboardFocus = nil
-      return ["error": "Check Mac permissions and unlock your Mac."]
+      keyApp = nil
+      return ["error": "Check Mac permissions and unlock your Mac.", "keyTarget": ""]
     }
+    let recipient = KeyboardInput.keyRecipient()
+    if recipient != keyApp { keyID = UUID().uuidString }
+    keyApp = recipient
+    var result: Fields = ["keyTarget": recipient == nil ? "" : keyID]
+    if let recipient { result["targetName"] = recipient.localizedName ?? "Mac" }
+    else { result["keyError"] = KeyboardInput.protectedKeyboard }
     guard let app = KeyboardInput.active else {
       keyboardFocus = nil
-      return ["error": "Switch to a text field in a document or browser on your Mac."]
+      result["error"] = "Switch to a text field in a document or browser on your Mac."
+      return result
     }
     let name = app.localizedName ?? "Mac"
     guard let focus = KeyboardInput.focus(in: app, requestEditor: true) else {
       keyboardFocus = nil
-      return [
-        "targetName": name,
-        "error": "Click a regular text field in " + name + ". Close any dialogs first.",
-      ]
+      result["targetName"] = name
+      result["error"] = "Click a regular text field in " + name + ". Close any dialogs first."
+      return result
     }
     if keyboardFocus?.matches(focus) != true { keyboardID = UUID().uuidString }
     keyboardFocus = focus
-    return ["target": keyboardID, "targetName": name, "editable": focus.editable]
+    result["target"] = keyboardID
+    result["targetName"] = name
+    result["editable"] = focus.editable
+    return result
   }
   func voiceFocus(_ target: String?) -> (() -> Bool)? {
     guard permission, !locked, target == keyboardID, let field = keyboardFocus, field.editable

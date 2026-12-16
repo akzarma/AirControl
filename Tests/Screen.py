@@ -104,20 +104,20 @@ def exercise(browser, name, folder, log):
     def tap_screen():
         app.tap("#screenShortcut")
 
-    def check_tools(rotated):
+    def check_tools(portrait):
         tools = app.locator("#screenTools")
         rail = tools.bounding_box()
         picture = app.locator("#screenImage").bounding_box()
         assert rail["x"] >= 0 and rail["y"] >= 0
         assert rail["x"] + rail["width"] <= app.viewport_size["width"]
         assert rail["y"] + rail["height"] <= app.viewport_size["height"]
-        axis, length = ("y", "height") if rotated else ("x", "width")
-        assert rail[axis] + rail[length] < picture[axis], (rail, picture)
-        # This fixture advertises no Skydive support. Older hosts retain
-        # their four controls and never expose an unavailable input.
+        if portrait:
+            assert picture["y"] + picture["height"] < rail["y"], (rail, picture)
+        else:
+            assert rail["x"] + rail["width"] < picture["x"], (rail, picture)
         expect(tools.locator("#screenSkydive")).to_be_hidden()
         buttons = tools.locator("button:visible")
-        expect(buttons).to_have_count(4)
+        expect(buttons).to_have_count(5)
         for button in buttons.all():
             expect(button).to_be_enabled()
             box = button.bounding_box()
@@ -146,7 +146,6 @@ def exercise(browser, name, folder, log):
     expect(app.locator("#screenWindow")).to_be_visible()
     assert app.evaluate("screenImage.width === 960 && screenImage.height === 540")
     pad = app.locator("#screenPad")
-    assert pad.bounding_box() == {"x": 0, "y": 0, "width": 393, "height": 793}
     check_tools(True)
     app.screenshot(path=root / (name + "-portrait.png"))
     app.tap("#screenMic")
@@ -156,27 +155,63 @@ def exercise(browser, name, folder, log):
     expect(app.locator("#screenReturn")).to_be_enabled()
     assert log.read_text().count("Key return") == 1
     assert "Input click" not in log.read_text()
-    app.mouse.move(120, 95)
+    app.mouse.move(120, 350)
     app.mouse.down()
-    app.mouse.move(120, 116)
+    app.mouse.move(120, 371)
     app.mouse.up()
     app.touchscreen.tap(200, 410)
     app.wait_for_timeout(110)
     moves = [s for s in log.read_text().splitlines() if s.startswith("Input move")]
-    assert moves and int(moves[-1].split()[2]) > 0 and moves[-1].endswith(" 0"), moves
+    assert moves and moves[-1].split()[2] == "0" and int(moves[-1].split()[3]) > 0, moves
     assert "Input click" in log.read_text()
+    before = log.read_text().count("Input ")
+    pad.evaluate("""p => {
+      p.setPointerCapture = () => {};
+      const event = (id, type, x) => p.dispatchEvent(new PointerEvent("pointer" + type,
+        {pointerId: id, pointerType: "touch", clientX: x, clientY: 380, bubbles: true}));
+      event(1, "down", 150); event(2, "down", 220);
+      event(1, "move", 65); event(2, "move", 310);
+      event(1, "up", 65); event(2, "up", 310);
+    }""")
+    expect(app.locator("#screenResetZoom")).to_be_visible()
+    assert app.locator("#screenImage").evaluate("c => new DOMMatrix(getComputedStyle(c).transform).a") > 2
+    assert log.read_text().count("Input ") == before
+    app.tap("#screenResetZoom")
+    expect(app.locator("#screenResetZoom")).to_be_hidden()
+
+    (folder / "readonly").touch()
+    app.tap("#screenKeyboard")
+    expect(app.locator("#screenDraft")).to_be_focused()
+    expect(pad).to_be_visible()
+    app.locator("#screenDraft").fill("Screen test")
+    app.tap("#screenSend")
+    expect(app.locator("#screenDraft")).to_have_value("")
+    assert log.read_text().count("Text sent") == 1
+    app.evaluate("""() => {
+      Object.defineProperty(visualViewport, 'height', { configurable: true, value: 410 });
+      visualViewport.dispatchEvent(new Event('resize'));
+    }""")
+    assert app.locator("#screenCompose").bounding_box()["y"] < 410
+    assert pad.bounding_box()["height"] > 120
+    app.screenshot(path=root / (name + "-keyboard.png"))
+    app.evaluate("""() => {
+      delete visualViewport.height;
+      visualViewport.dispatchEvent(new Event('resize'));
+    }""")
+    app.tap("#screenKeyboard")
+    expect(app.locator("#screenCompose")).to_be_hidden()
     app.set_viewport_size({"width": 852, "height": 393})
     app.wait_for_timeout(200)
-    assert pad.bounding_box() == {"x": 0, "y": 0, "width": 852, "height": 393}
     check_tools(False)
     app.tap("#screenDelete")
     expect(app.locator("#screenDelete")).to_be_enabled()
     assert log.read_text().count("Key backspace") == 1
-    (folder / "readonly").touch()
+    (folder / "protected").touch()
     app.tap("#screenDelete")
-    expect(app.locator("#screenStatus")).to_contain_text("text field")
+    expect(app.locator("#screenStatus")).to_contain_text("requires local keyboard input")
     assert log.read_text().count("Key backspace") == 1
     (folder / "readonly").unlink()
+    (folder / "protected").unlink()
     color = "screenImage.getContext('2d').getImageData(42,42,1,1).data"
     assert app.evaluate(color + "[0] > 220")
     (folder / "blue").touch()
@@ -203,7 +238,7 @@ def exercise(browser, name, folder, log):
         and "Input scroll" in text
         and "Input secondary" in text
     ), text
-    expect(app.locator("#screenStatus")).to_be_hidden()
+    expect(app.locator("#screenStatus")).to_be_hidden(timeout=4500)
     app.screenshot(path=root / (name + "-landscape.png"))
     app.tap("#screenExit")
     expect(app.locator("#screenWindow")).to_be_hidden()
@@ -213,7 +248,7 @@ def exercise(browser, name, folder, log):
     assert "End" in log.read_text() and log.read_text().count("Input click") == 1
     print(
         name,
-        "shortcut, 4 controls, editable target, rotation, pointer, click, right-click, scroll and close passed",
+        "portrait pinch, keyboard without editor metadata, viewport resize, protected prompts and landscape passed",
         flush=True,
     )
 

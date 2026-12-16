@@ -1,4 +1,14 @@
 // Drafts never leave memory until Send. A reconnect never replays input.
+export function keyDestination(answer) {
+  const keystrokes = typeof answer?.keyTarget === "string";
+  return {
+    target: keystrokes ? answer.keyTarget : answer?.target,
+    editable: keystrokes || answer?.editable !== false,
+    keystrokes,
+    error: (keystrokes ? answer.keyError : answer?.error) || "Check the active app on your Mac.",
+  };
+}
+
 export function composer(box, send, recovered = "") {
   const create = (tag, parent, text, cls) => {
     const el = document.createElement(tag);
@@ -65,6 +75,7 @@ export function composer(box, send, recovered = "") {
     probing = false,
     target,
     editable,
+    keystrokes = false,
     timer;
   const fieldKeys = new Set(["paste", "cut", "undo", "redo", "backspace", "return", "delete", "space"]);
   const keyButtons = [...edits, ...choices].map(([id, label, name], index) => {
@@ -103,13 +114,13 @@ export function composer(box, send, recovered = "") {
     const answer = await send("keyboardTarget");
     probing = false;
     if (!alive() || busy || !answer) return;
-    const changed = target !== answer.target || editable !== (answer.editable !== false);
-    target = answer.target;
-    editable = answer.editable !== false;
+    const next = keyDestination(answer);
+    const changed = target !== next.target || editable !== next.editable;
+    ({ target, editable, keystrokes } = next);
     const name = answer.targetName;
     const text = name ? (target && editable ? "Send to " : "Active app · ") + name : "Waiting for a Mac app";
     if (destination.textContent !== text) destination.textContent = text;
-    if (!target) message = answer.error || "Click a text field on your Mac.";
+    if (!target) message = next.error;
     else if (changed) message = draft.value ? "Check your Mac before sending." : "";
     validate();
   }
@@ -119,12 +130,12 @@ export function composer(box, send, recovered = "") {
     const inserting = payload.text !== undefined;
     if (inserting) message = "Inserting…";
     validate();
-    const answer = await send("type", { target, ...payload });
+    const answer = await send("type", { target, keystrokes, ...payload });
     busy = false;
     if (!alive()) return;
     if (answer?.ok) {
       if (inserting && draft.value === payload.text) draft.value = "";
-      message = inserting ? "Text inserted" : label + " sent";
+      message = inserting ? (keystrokes ? "Text sent" : "Text inserted") : label + " sent";
     } else {
       message = answer?.error || "Check the Mac before sending again.";
       void refresh();
