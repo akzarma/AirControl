@@ -117,7 +117,7 @@ def exercise(browser, name, folder, log):
             assert rail["x"] + rail["width"] < picture["x"], (rail, picture)
         expect(tools.locator("#screenSkydive")).to_be_hidden()
         buttons = tools.locator("button:visible")
-        expect(buttons).to_have_count(5)
+        expect(buttons).to_have_count(6)
         for button in buttons.all():
             expect(button).to_be_enabled()
             box = button.bounding_box()
@@ -179,6 +179,52 @@ def exercise(browser, name, folder, log):
     app.tap("#screenResetZoom")
     expect(app.locator("#screenResetZoom")).to_be_hidden()
 
+    # The overflow menu can rotate in place on a portrait-locked phone.
+    more = app.locator("#screenMore")
+    rotate = app.locator("#screenRotate")
+    app.tap("#screenMore")
+    expect(more).to_have_attribute("aria-expanded", "true")
+    expect(rotate).to_have_text("Rotate to Landscape")
+    app.keyboard.press("Escape")
+    expect(rotate).to_be_hidden()
+    expect(more).to_be_focused()
+    click_count = log.read_text().count("Input click")
+    app.tap("#screenMore")
+    app.touchscreen.tap(80, 350)
+    expect(rotate).to_be_hidden()
+    assert log.read_text().count("Input click") == click_count
+    app.tap("#screenMore")
+    app.tap("#screenRotate")
+    expect(app.locator("#screenWindow")).to_have_class("screenRotated")
+    assert app.evaluate("screenImage.width === 960")
+    assert log.read_text().splitlines().count("Start") == 1
+    rail, screen = (app.locator(selector).bounding_box() for selector in ("#screenTools", "#screenStage"))
+    assert rail["y"] + rail["height"] < screen["y"] and screen["y"] + screen["height"] <= app.viewport_size["height"]
+    box = pad.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    app.mouse.move(x, y)
+    app.mouse.down()
+    app.mouse.move(x, y + 23)
+    app.mouse.up()
+    for _ in range(25):
+        _, _, dx, dy = [line for line in log.read_text().splitlines() if line.startswith("Input move")][-1].split()
+        if int(dx) > 0 and int(dy) == 0:
+            break
+        app.wait_for_timeout(35)
+    else:
+        raise AssertionError(f"Expected movement to the right after rotation, got ({dx}, {dy})")
+    app.tap("#screenKeyboard")
+    expect(app.locator("#screenDraft")).to_be_focused()
+    expect(app.locator("#screenWindow")).not_to_have_class("screenRotated")
+    app.tap("#screenKeyboard")
+    expect(app.locator("#screenWindow")).to_have_class("screenRotated")
+    app.screenshot(path=root / (name + "-rotated.png"))
+    app.tap("#screenMore")
+    expect(rotate).to_have_text("Follow Phone Orientation")
+    app.tap("#screenRotate")
+    expect(app.locator("#screenWindow")).not_to_have_class("screenRotated")
+    check_tools(True)
+
     (folder / "readonly").touch()
     app.tap("#screenKeyboard")
     expect(app.locator("#screenDraft")).to_be_focused()
@@ -203,6 +249,14 @@ def exercise(browser, name, folder, log):
     app.set_viewport_size({"width": 852, "height": 393})
     app.wait_for_timeout(200)
     check_tools(False)
+    app.tap("#screenMore")
+    expect(rotate).to_have_text("Rotate 180°")
+    app.tap("#screenRotate")
+    expect(app.locator("#screenWindow")).to_have_class("screenFlipped")
+    app.tap("#screenMore")
+    app.tap("#screenRotate")
+    expect(app.locator("#screenWindow")).not_to_have_class("screenFlipped")
+    assert log.read_text().splitlines().count("Start") == 1
     app.tap("#screenDelete")
     expect(app.locator("#screenDelete")).to_be_enabled()
     assert log.read_text().count("Key backspace") == 1

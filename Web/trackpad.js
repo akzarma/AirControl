@@ -175,7 +175,7 @@ export function clickFeedback(area, enabled) {
   return { sync, reset, tick, levelStart, level, step, supported: useSwitch || vibration };
 }
 
-export function trackpad(area, link, authorize, speed, notice, feedback, pinch) {
+export function trackpad(area, link, authorize, speed, notice, feedback, pinch, rotation) {
   let points = new Map();
   let fingers = 0,
     began = 0,
@@ -216,10 +216,17 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch) 
     if (!link.send(secondary ? "secondary" : "click")) return notice("Trackpad is reconnecting. Tap again.");
     feedback.tick(secondary);
   }
+  // Invert the viewer rotation for both gestures and the touch indicator.
+  function localCoordinates(x, y, width = 0, height = 0) {
+    switch (rotation?.()) {
+      case 90: return [y, width - x];
+      case 180: return [width - x, height - y];
+      default: return [x, y];
+    }
+  }
   function locate(e) {
     const r = area.getBoundingClientRect();
-    const x = e.clientX - r.left;
-    const y = e.clientY - r.top;
+    const [x, y] = localCoordinates(e.clientX - r.left, e.clientY - r.top, r.width, r.height);
     spot.style.transform = "translate3d(" + x + "px," + y + "px,0)";
   }
   area.oncontextmenu = (e) => e.preventDefault();
@@ -265,8 +272,9 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch) 
     p.y = e.clientY;
     // Small movements are precise. A flick can cross a large external display.
     const gain = fingers === 1 ? speed() * (1.15 + Math.min(4.65, Math.hypot(x, y) * 0.19)) : 1.35;
-    dx += x * gain;
-    dy += y * gain;
+    const [localX, localY] = localCoordinates(x, y);
+    dx += localX * gain;
+    dy += localY * gain;
     last = performance.now();
     // Send immediately at ordinary touch rates. Coalesce bursts between samples.
     if (last - sentAt >= 7.5) flush();

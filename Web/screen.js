@@ -8,6 +8,9 @@ export function screenView(link, current, enabled, model, send, report, interrup
   const root = document.getElementById("screenWindow");
   const surface = document.getElementById("screenPad");
   const exit = document.getElementById("screenExit");
+  const more = document.getElementById("screenMore");
+  const options = document.getElementById("screenOptions");
+  const rotate = document.getElementById("screenRotate");
   const mic = document.getElementById("screenMic");
   const skydive = document.getElementById("screenSkydive");
   const enter = document.getElementById("screenReturn");
@@ -25,6 +28,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
   const haptics = clickFeedback(surface, () => current().haptics);
   const encoder = new TextEncoder();
   let session;
+  let orientationOverride, rotation = 0;
   let zoom = 1, offsetX = 0, offsetY = 0;
 
   function showZoom() {
@@ -47,7 +51,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
   new ResizeObserver(() => { if (session && zoom > 1) showZoom(); }).observe(surface);
 
   function pinch(point, other, event) {
-    if (!portrait.matches) return false;
+    if (!portrait.matches || rotation) return false;
     const before = Math.max(14, Math.hypot(point.x - other.x, point.y - other.y));
     const after = Math.max(14, Math.hypot(event.clientX - other.x, event.clientY - other.y));
     const next = Math.min(4, Math.max(1, zoom * after / before));
@@ -64,8 +68,10 @@ export function screenView(link, current, enabled, model, send, report, interrup
   function resize() {
     const viewport = window.visualViewport;
     if (!session || !viewport) return;
+    root.style.setProperty("--screen-width", viewport.width + "px");
     root.style.setProperty("--screen-height", viewport.height + "px");
     root.style.setProperty("--screen-top", viewport.offsetTop + "px");
+    root.style.setProperty("--screen-left", viewport.offsetLeft + "px");
   }
   window.visualViewport?.addEventListener("resize", resize);
   window.visualViewport?.addEventListener("scroll", resize);
@@ -82,13 +88,53 @@ export function screenView(link, current, enabled, model, send, report, interrup
   const reset = trackpad(
     surface,
     link,
-    () => !!session?.live && link.ready && enabled() && !document.hidden,
+    () => !!session?.live && link.ready && enabled() && !document.hidden && options.hidden,
     () => current().speed,
     (text) => hint(text, 1600),
     haptics,
     pinch,
+    () => rotation,
   );
+
+  function updateRotation() {
+    if (portrait.matches && orientationOverride === "flipped") orientationOverride = undefined;
+    // Keep the editor upright while the phone shows its system keyboard.
+    rotation = !compose.hidden ? 0
+      : orientationOverride === "landscape" && portrait.matches ? 90
+      : orientationOverride === "flipped" ? 180 : 0;
+    root.classList.toggle("screenRotated", rotation === 90);
+    root.classList.toggle("screenFlipped", rotation === 180);
+    rotate.textContent = orientationOverride ? "Follow Phone Orientation"
+      : portrait.matches ? "Rotate to Landscape" : "Rotate 180°";
+  }
+  function showOptions(open, restoreFocus = false) {
+    options.hidden = !open;
+    more.setAttribute("aria-expanded", String(open));
+    if (open) {
+      reset();
+      rotate.focus({ preventScroll: true });
+    } else if (restoreFocus) more.focus({ preventScroll: true });
+  }
+  more.onclick = () => showOptions(options.hidden, true);
+  rotate.onclick = () => {
+    // Hide the onscreen keyboard before changing the viewer's orientation.
+    if (!compose.hidden) showKeyboard(false);
+    orientationOverride = orientationOverride ? undefined : portrait.matches ? "landscape" : "flipped";
+    updateRotation();
+    reset();
+    fitDisplay();
+    showOptions(false, true);
+  };
+  root.addEventListener("pointerdown", (event) => {
+    if (options.hidden || options.contains(event.target) || more.contains(event.target)) return;
+    showOptions(false, options.contains(document.activeElement));
+    if (surface.contains(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
   portrait.addEventListener("change", () => {
+    updateRotation();
     reset();
     fitDisplay();
     resize();
@@ -145,6 +191,11 @@ export function screenView(link, current, enabled, model, send, report, interrup
   del.onclick = () => press({ special: "backspace" });
   function showKeyboard(visible) {
     compose.hidden = !visible;
+    if (orientationOverride) {
+      updateRotation();
+      reset();
+      fitDisplay();
+    }
     keyboard.setAttribute("aria-expanded", String(visible));
     keyboard.setAttribute("aria-label", visible ? "Hide keyboard" : "Show keyboard");
     if (visible) draft.focus({ preventScroll: true });
@@ -173,7 +224,10 @@ export function screenView(link, current, enabled, model, send, report, interrup
     clearTimeout(s.timeout);
     s.socket?.close();
     reset();
+    showOptions(false);
+    orientationOverride = undefined;
     showKeyboard(false);
+    updateRotation();
     draft.value = "";
     fitDisplay();
     root.hidden = true;
@@ -205,6 +259,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
     }
     main.inert = true;
     root.hidden = false;
+    updateRotation();
     resize();
     haptics.sync();
     exit.focus({ preventScroll: true });
@@ -316,7 +371,8 @@ export function screenView(link, current, enabled, model, send, report, interrup
   document.addEventListener("keydown", (e) => {
     if (session && e.key === "Escape") {
       e.preventDefault();
-      if (!compose.hidden) showKeyboard(false);
+      if (!options.hidden) showOptions(false, true);
+      else if (!compose.hidden) showKeyboard(false);
       else close();
     }
   });

@@ -433,25 +433,33 @@
           <button id="screenResetZoom" class="glass" aria-label="Reset screen zoom" hidden>1×</button>
           <div id="screenStatus" role="status">Connecting…</div>
         </div>
-        <div id="screenTools" class="glass" role="group" aria-label="Screen View controls">
-          <button id="screenExit" aria-label="Close Screen View">
-            <svg><use href="#i-x" /></svg>
-          </button>
-          <button id="screenMic" aria-label="Start dictation with Wispr Flow" disabled>
-            <svg><use href="#i-mic" /></svg>
-          </button>
-          <button id="screenSkydive" hidden aria-label="Skydive mic" aria-pressed="false">
-            <svg><use href="#i-waveform" /></svg>
-          </button>
-          <button id="screenKeyboard" aria-label="Show keyboard" aria-expanded="false" disabled>
-            <svg><use href="#i-keyboard" /></svg>
-          </button>
-          <button id="screenReturn" aria-label="Enter" disabled>
-            <svg><use href="#i-return" /></svg>
-          </button>
-          <button id="screenDelete" aria-label="Delete" disabled>
-            <svg><use href="#i-backspace" /></svg>
-          </button>
+        <div id="screenToolbar">
+          <div id="screenTools" class="glass" role="group" aria-label="Screen View controls">
+            <button id="screenExit" aria-label="Close Screen View">
+              <svg><use href="#i-x" /></svg>
+            </button>
+            <button id="screenMic" aria-label="Start dictation with Wispr Flow" disabled>
+              <svg><use href="#i-mic" /></svg>
+            </button>
+            <button id="screenSkydive" hidden aria-label="Skydive mic" aria-pressed="false">
+              <svg><use href="#i-waveform" /></svg>
+            </button>
+            <button id="screenKeyboard" aria-label="Show keyboard" aria-expanded="false" disabled>
+              <svg><use href="#i-keyboard" /></svg>
+            </button>
+            <button id="screenReturn" aria-label="Enter" disabled>
+              <svg><use href="#i-return" /></svg>
+            </button>
+            <button id="screenDelete" aria-label="Delete" disabled>
+              <svg><use href="#i-backspace" /></svg>
+            </button>
+            <button id="screenMore" aria-label="Screen View options" aria-expanded="false" aria-controls="screenOptions">
+              <svg><use href="#i-menu" /></svg>
+            </button>
+          </div>
+          <div id="screenOptions" class="glass" role="group" aria-label="Screen View options" hidden>
+            <button id="screenRotate">Rotate to Landscape</button>
+          </div>
         </div>
         <form id="screenCompose" autocomplete="off" hidden>
           <input id="screenDraft" type="text" aria-label="Text to send to your Mac"

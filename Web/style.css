@@ -1822,7 +1822,8 @@ dialog {
 #screenLandscape {
   position: absolute;
   top: var(--screen-top, 0px);
-  width: 100%;
+  left: var(--screen-left, 0px);
+  width: var(--screen-width, 100%);
   height: var(--screen-height, 100%);
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr);
@@ -1853,9 +1854,17 @@ dialog {
   box-shadow: inset 0 0 22px #fff3;
   pointer-events: none;
 }
-#screenTools {
+#screenToolbar {
   grid-area: tools;
   align-self: center;
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  max-height: 100%;
+  min-width: 0;
+  z-index: 1;
+}
+#screenTools {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1874,12 +1883,44 @@ dialog {
   height: 44px;
   flex-shrink: 0;
 }
+#screenMore[aria-expanded="true"],
 #screenTools button:active:not(:disabled) {
   background-color: #ffffff22;
 }
 #screenTools svg {
   width: 23px;
   height: 23px;
+}
+#screenOptions {
+  position: absolute;
+  inset-inline-start: calc(100% + 8px);
+  inset-block-end: 0;
+  min-width: max-content;
+  padding: 4px;
+  border-radius: 18px;
+  background: #26262af5;
+  box-shadow: 0 8px 28px #0009;
+}
+#screenRotate {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 600;
+}
+#screenRotate:active { background: #ffffff22; }
+#screenWindow.screenRotated #screenLandscape {
+  width: var(--screen-height, 100dvh);
+  height: var(--screen-width, 100vw);
+  transform-origin: 0 0;
+  transform: translateX(var(--screen-width, 100vw)) rotate(90deg);
+  padding: max(4px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
+    max(4px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-top));
+}
+#screenWindow.screenFlipped #screenLandscape {
+  transform: rotate(180deg);
+  padding: max(4px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left))
+    max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right));
 }
 #screenExit svg {
   stroke-width: 2.3;
@@ -1961,7 +2002,7 @@ dialog {
 }
 #screenSend svg { width: 22px; height: 22px; }
 @media (orientation: portrait) {
-  #screenLandscape {
+  #screenWindow:not(.screenRotated) #screenLandscape {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, min(100% - 122px, 90vw)) auto auto;
     grid-template-areas: "display" "tools" "composer";
@@ -1970,17 +2011,21 @@ dialog {
     padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
       max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   }
-  #screenStage {
+  #screenWindow:not(.screenRotated) #screenStage {
     border-radius: 18px;
     background: #141518;
   }
-  #screenTools {
-    justify-self: center;
+  #screenWindow:not(.screenRotated) #screenToolbar { justify-self: center; }
+  #screenWindow:not(.screenRotated) #screenTools {
     flex-direction: row;
     gap: clamp(2px, 1.5vw, 8px);
     max-width: 100%;
   }
-  #screenCompose { margin: 0; }
+  #screenWindow:not(.screenRotated) #screenOptions {
+    inset-inline: auto 0;
+    inset-block: auto calc(100% + 8px);
+  }
+  #screenWindow:not(.screenRotated) #screenCompose { margin: 0; }
 }
 
 .awayPanel {
