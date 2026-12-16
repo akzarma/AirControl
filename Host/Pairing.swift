@@ -81,12 +81,17 @@ struct Message: Decodable {
   var audio: String?
   var voiceMode: String?
   var screenPreview: Bool?
+  var screenAway: Bool?
   var target: String?
   var wifiStamp: String?
   var signInID: String?
   var x: Int?
   var y: Int?
   var pointer: Bool { ["move", "click", "secondary", "scroll", "probe"].contains(op) }
+}
+
+enum ScreenQuality {
+  case normal, away, voice
 }
 
 typealias Fields = [String: Any]
@@ -226,7 +231,7 @@ final class Pairing {
   var voice: (Message, UUID, String) -> Fields = { _, _, _ in ["error": "Voice is off on your Mac."]
   }
   // The screen socket returns either an authenticated JPEG or a JSON status.
-  var screenFrame: (UUID, String, Bool) -> Data = { _, _, _ in json(["error": "unavailable"]) }
+  var screenFrame: (UUID, String, ScreenQuality) -> Data = { _, _, _ in json(["error": "unavailable"]) }
   var screenEnded: (UUID) -> Void = { _ in }
   var voiceEnded: (UUID) -> Void = { _ in }
   var perform: (Message) -> String? = { _ in "Not available." }
@@ -421,7 +426,9 @@ final class Pairing {
       else {
         return (400, Data())
       }
-      let skew = stream ? 0.45 : 6.0
+      // A late screen pull can safely return a fresh image. Keep the short
+      // freshness bound for input and audio, and check nonces on every route.
+      let skew = screen ? 2.5 : stream ? 0.45 : 6.0
       guard abs(tick - msg.t) <= skew, tried[raw + nonce] == nil else { return (409, Data()) }
       tried[raw + nonce] = tick + 2 * skew + 0.1
       if let sharingID {
@@ -456,7 +463,9 @@ final class Pairing {
           phone.canViewScreen
         else { return (403, Data()) }
         lastSeen[phone.id] = tick
-        let frame = screenFrame(screenID, phone.id, msg.screenPreview == true)
+        let quality: ScreenQuality = msg.screenPreview == true ? .voice
+          : msg.screenAway == true ? .away : .normal
+        let frame = screenFrame(screenID, phone.id, quality)
         let sealed = try ChaChaPoly.seal(frame, using: keys.reply, authenticating: nonce)
         return (200, sealed.combined)
       }

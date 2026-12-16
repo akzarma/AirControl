@@ -17,7 +17,7 @@ final class ScreenView {
   private var lastRead = 0.0
   private var started = 0.0
   private var delivered = false
-  private var preview = false
+  private var quality = ScreenQuality.normal
   private var timer: Timer?
   var changed: (String?) -> Void = { _ in }
   var allowed: (String) -> Bool = { _ in false }
@@ -28,15 +28,15 @@ final class ScreenView {
     CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
   }
 
-  func read(_ id: UUID, _ device: String, preview: Bool = false) -> Data {
+  func read(_ id: UUID, _ device: String, quality: ScreenQuality = .normal) -> Data {
     guard owner == nil || (id == owner && phone == device) else { return json(["error": "busy"]) }
     guard allowed(device) else {
       end(id)
       return json(["error": "blocked"])
     }
-    if self.preview != preview {
-      self.preview = preview
-      output?.setPreview(preview)
+    if self.quality != quality {
+      self.quality = quality
+      output?.setQuality(quality)
     }
     if owner == nil {
       guard CGPreflightScreenCaptureAccess() else { return json(["error": "permission"]) }
@@ -99,7 +99,7 @@ final class ScreenView {
         config.showsCursor = true
         config.capturesAudio = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
-        let output = DisplayOutput(preview: self.preview) { [weak self] frame in
+        let output = DisplayOutput(quality: self.quality) { [weak self] frame in
           guard let self, self.generation == token else { return }
           guard let frame else { return self.fail("unavailable") }
           self.latest = frame
@@ -157,12 +157,14 @@ final class ScreenEncoder {
   private let context = CIContext(options: [.cacheIntermediates: false])
   private let space = CGColorSpace(name: CGColorSpace.sRGB)!
 
-  func jpeg(_ image: CIImage, preview: Bool = false) -> Data? {
-    let scale = preview ? min(1, 720 / max(image.extent.width, image.extent.height)) : 1
+  func jpeg(_ image: CIImage, quality: ScreenQuality = .normal) -> Data? {
+    let limit: CGFloat = quality == .voice ? 720 : quality == .away ? 960 : 1440
+    let compression = quality == .normal ? 0.72 : quality == .away ? 0.62 : 0.55
+    let scale = min(1, limit / max(image.extent.width, image.extent.height))
     let picture = scale < 1 ? image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) : image
     return context.jpegRepresentation(
       of: picture, colorSpace: space,
-      options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: preview ? 0.55 : 0.72])
+      options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: compression])
   }
 }
 
@@ -170,14 +172,14 @@ private final class DisplayOutput: NSObject, SCStreamDelegate, SCStreamOutput {
   let queue = DispatchQueue(label: "app.aircontrol.local.screen", qos: .userInitiated)
   private let encoder = ScreenEncoder()
   private let deliver: (Data?) -> Void
-  private let preview: OSAllocatedUnfairLock<Bool>
+  private let quality: OSAllocatedUnfairLock<ScreenQuality>
 
-  init(preview: Bool, deliver: @escaping (Data?) -> Void) {
-    self.preview = OSAllocatedUnfairLock(initialState: preview)
+  init(quality: ScreenQuality, deliver: @escaping (Data?) -> Void) {
+    self.quality = OSAllocatedUnfairLock(initialState: quality)
     self.deliver = deliver
   }
 
-  func setPreview(_ enabled: Bool) { preview.withLock { $0 = enabled } }
+  func setQuality(_ next: ScreenQuality) { quality.withLock { $0 = next } }
   func stream(_ stream: SCStream, didStopWithError error: Error) {
     DispatchQueue.main.async { self.deliver(nil) }
   }
@@ -194,7 +196,7 @@ private final class DisplayOutput: NSObject, SCStreamDelegate, SCStreamOutput {
       return
     }
     autoreleasepool {
-      let jpeg = encoder.jpeg(CIImage(cvPixelBuffer: pixels), preview: preview.withLock { $0 })
+      let jpeg = encoder.jpeg(CIImage(cvPixelBuffer: pixels), quality: quality.withLock { $0 })
       DispatchQueue.main.async { self.deliver(jpeg) }
     }
   }

@@ -125,10 +125,16 @@ final class SkydiveInput: MicrophoneSink {
       }
     }
   }
-  var receiving: Bool {
-    guard started, route.running(), route.current() == SkydiveRoute.uid,
-      let readers = route.listeners() else { return false }
-    return readers.skydive && readers.onPhone && !readers.other
+  var receiving: Bool { readerState == .ready }
+  var readerState: VoiceReaderState {
+    guard started, route.running(), route.current() == SkydiveRoute.uid else { return .stopped }
+    guard let readers = route.listeners() else { return .waiting }
+    if readers.other { return .stopped }
+    return readers.skydive && readers.onPhone ? .ready : .waiting
+  }
+  func discardPendingAudio() {
+    playout.cancel()
+    _ = route.send(Data())
   }
   func write(_ data: Data) -> Bool {
     started && data.count == VoicePCM.byteCount && playout.append(data)
@@ -137,8 +143,7 @@ final class SkydiveInput: MicrophoneSink {
   func stop() {
     guard started else { return }
     started = false
-    playout.cancel()
-    _ = route.send(Data())
+    discardPendingAudio()
     if let previous {
       Self.restore(previous, route: route)
       self.previous = nil

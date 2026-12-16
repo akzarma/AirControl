@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Network
+import os
 
 // A deliberately small same-port WebSocket for ordered pointer, screen or voice records.
 // The browser sends short, masked binary records. No extensions or fragmentation.
@@ -11,6 +12,9 @@ final class PointerStream {
   private var lastActivity: Double?
   private var writes = 0
   private var closing = false
+  private var reading = false
+  private let log = Logger(subsystem: "app.aircontrol.local.mac", category: "Connection")
+  private var kind: String { screenID != nil ? "screen" : voiceID != nil ? "voice" : "pointer" }
   private let voiceID: UUID?
   private let screenID: UUID?
   private let sharingID: UUID?
@@ -68,25 +72,34 @@ final class PointerStream {
     }
   }
   private func read() {
+    guard !reading, !closing else { return }
+    // Finish sending the image before pulling a second request off this socket.
+    // The phone can receive the image before Network.framework's completion runs.
+    if screenID != nil && writes != 0 { return }
+    guard consume() else {
+      connection.cancel()
+      return
+    }
+    if closing || (screenID != nil && writes != 0) { return }
+    reading = true
     connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) {
       [weak self] bytes, _, end, error in
       guard let self else { return }
+      self.reading = false
       guard !end, error == nil, let bytes, !bytes.isEmpty else {
+        if error != nil { self.log.notice("\(self.kind, privacy: .public) socket read failed") }
         self.connection.cancel()
         return
       }
       self.buffer.append(contentsOf: bytes)
-      guard self.consume() else {
-        self.connection.cancel()
-        return
-      }
-      if !self.closing { self.read() }
+      self.read()
     }
   }
   private func consume() -> Bool {
     var offset = 0
     defer { buffer.removeFirst(offset) }
     while buffer.count - offset >= 2 {
+      if screenID != nil && writes != 0 { break }
       let opcode = buffer[offset]
       guard [0x82, 0x88, 0x89, 0x8A].contains(opcode), buffer[offset + 1] & 0x80 != 0,
         writes < 48
@@ -116,10 +129,12 @@ final class PointerStream {
           guard share(body, id: sharingID) else { return false }
           continue
         }
-        // A slow receiver cannot enqueue a backlog of display frames.
-        guard screenID == nil || writes == 0 else { return false }
-        guard let result = engine.handle(body, stream: true, voiceID: voiceID, screenID: screenID),
-          result.0 == 200 else { return false }
+        guard let result = engine.handle(body, stream: true, voiceID: voiceID, screenID: screenID)
+        else { return false }
+        guard result.0 == 200 else {
+          log.notice("\(self.kind, privacy: .public) request rejected, status \(result.0, privacy: .public)")
+          return false
+        }
         lastActivity = engine.now
         send(result.1, 0x82)
       }
@@ -191,6 +206,7 @@ final class PointerStream {
       [weak self] bytes, _, end, error in
       guard let self else { return }
       guard !end, error == nil, let bytes, !bytes.isEmpty else {
+        if error != nil { self.log.notice("\(self.kind, privacy: .public) socket read failed") }
         self.connection.cancel()
         return
       }
@@ -233,7 +249,13 @@ final class PointerStream {
       completion: .contentProcessed { [weak self] err in
         guard let self else { return }
         self.writes -= 1
-        if err != nil || opcode == 0x88 { self.connection.cancel() } else { sent?() }
+        if err != nil || opcode == 0x88 {
+          if err != nil { self.log.notice("\(self.kind, privacy: .public) socket write failed") }
+          self.connection.cancel()
+        } else {
+          sent?()
+          if self.screenID != nil { self.read() }
+        }
       })
   }
 }

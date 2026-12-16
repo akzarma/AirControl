@@ -198,7 +198,7 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
     const r = run;
     // Only a session that reached Listening can be interrupted. Clear run
     // before cleanup so simultaneous track and socket errors warn only once.
-    const interrupted = !!(r?.live && !r.finishing);
+    const interrupted = !!((r?.live || r?.hadLive) && !r.finishing);
     run = undefined;
     if (r) {
       release(r, interrupted);
@@ -238,6 +238,7 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
     if (run || disposed || document.hidden || button.disabled) return;
     silenceWarning();
     const r = (run = { waiting: [], accepted: false, live: false, audioSize: 0 });
+    const origin = channel.origin, replyKey = channel.incoming;
     blockEdits(true);
     button.setAttribute("aria-label", skydive ? "Stop Skydive mic" : "Stop dictation");
     button.querySelector("use").setAttribute("href", "#i-stop");
@@ -290,97 +291,143 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
       r.node.onprocessorerror = () => {
         if (run === r) reset("Audio stopped", "Tap the mic to retry.");
       };
-      const ws = (r.socket = channel.socket("/voice"));
-      ws.binaryType = "arraybuffer";
-      const fail = () => {
-        if (run === r) reset("Voice disconnected", "Check your Mac and tap the mic again.");
-      };
-      ws.onopen = () => {
-        if (run !== r) {
-          ws.close();
-          return;
-        }
-        say(skydive ? "Connecting to Skydive…" : "Starting Wispr Flow…", "Wait for the red microphone.");
-        push(r, "voiceStart", skydive ? { voiceMode: "skydive" } : {
-          target: target.target,
-          ...(takeManual?.() ? { confirmation: "manualInput" } : {}),
-        });
-      };
-      ws.onclose = ws.onerror = fail;
-      clearTimeout(r.timeout);
-      r.timeout = setTimeout(fail, skydive ? 6500 : 4500);
-      ws.onmessage = ({ data }) => {
+      function recover() {
         if (run !== r) return;
-        const request = r.waiting.shift();
-        let reply;
+        if (!skydive || !r.hadLive || r.finishing || document.hidden ||
+            !r.track || r.track.readyState !== "live" || channel.origin !== origin || channel.incoming !== replyKey)
+          return reset("Voice disconnected", "Check your Mac and tap the mic again.");
+        const starting = !r.recoveryDeadline;
+        r.recoveryDeadline ??= performance.now() + 3600;
+        if (performance.now() >= r.recoveryDeadline)
+          return reset("Voice disconnected", "Audio connection lost. Tap to retry.");
+
+        // Preserve the foreground microphone grant, but never replay audio
+        // recorded while its route was unavailable.
+        clearTimeout(r.timeout);
+        clearInterval(r.monitor);
+        const old = r.socket;
+        r.socket = undefined;
+        old?.close();
+        r.waiting.length = r.audioSize = 0;
+        r.accepted = r.live = false;
+        button.classList.remove("listening");
+        button.classList.add("preparing");
+        say("Reconnecting Skydive mic…", "");
+        if (starting) warnInterrupted(r.context, channel.haptics, true);
+        r.timeout = setTimeout(connectVoice, starting ? 500 : 400);
+      }
+      function connectVoice() {
+        if (run !== r || r.finishing) return;
+        if (r.recoveryDeadline && (document.hidden || performance.now() >= r.recoveryDeadline ||
+            channel.origin !== origin || channel.incoming !== replyKey))
+          return reset("Voice disconnected", "Audio connection lost. Tap to retry.");
+        let ws;
         try {
-          reply = channel.unpack(data, request);
+          ws = r.socket = channel.socket("/voice");
         } catch {
-          return fail();
+          return recover();
         }
-        if (reply.error) {
-          reset(
-            "Voice stopped",
-            r.live && reply.checkInput ? "Flow stopped listening. Tap the mic to retry." : reply.error,
-          );
-          if (!r.live && needsInput && (reply.manualInput || reply.checkInput)) {
-            needsInput();
-            say(
-              "Check Wispr Flow",
-              reply.error + " You can also select AirControl Mic (Virtual) manually in Flow.",
+        ws.binaryType = "arraybuffer";
+        const currentSocket = () => run === r && r.socket === ws;
+        const fail = () => {
+          if (currentSocket()) recover();
+        };
+        ws.onopen = () => {
+          if (!currentSocket()) {
+            ws.close();
+            return;
+          }
+          say(skydive ? "Connecting to Skydive…" : "Starting Wispr Flow…", "Wait for the red microphone.");
+          push(r, "voiceStart", skydive ? { voiceMode: "skydive" } : {
+            target: target.target,
+            ...(takeManual?.() ? { confirmation: "manualInput" } : {}),
+          });
+        };
+        ws.onclose = ws.onerror = fail;
+        clearTimeout(r.timeout);
+        r.timeout = setTimeout(fail, r.recoveryDeadline
+          ? Math.max(1, r.recoveryDeadline - performance.now()) : skydive ? 6500 : 4500);
+        ws.onmessage = ({ data }) => {
+          if (!currentSocket()) return;
+          const request = r.waiting.shift();
+          let reply;
+          try {
+            reply = channel.unpack(data, request);
+            r.lastReply = performance.now();
+          } catch {
+            return fail();
+          }
+          if (reply.error) {
+            if (skydive && r.hadLive && (reply.voiceBusy || reply.voiceRetry)) return recover();
+            reset(
+              "Voice stopped",
+              r.live && reply.checkInput ? "Flow stopped listening. Tap the mic to retry." : reply.error,
             );
+            if (!r.live && needsInput && (reply.manualInput || reply.checkInput)) {
+              needsInput();
+              say(
+                "Check Wispr Flow",
+                reply.error + " You can also select AirControl Mic (Virtual) manually in Flow.",
+              );
+            }
+            return;
           }
-          return;
-        }
-        if (request.op === "voiceEnd") {
-          clearTimeout(r.timeout);
-          r.timeout = setTimeout(() => {
-            if (run === r) reset("Stopped", skydive ? "Phone mic off. Skydive may still hear your Mac." : "Tap to dictate again.");
-          }, skydive ? Math.min(500, Math.max(125, (reply.drainMs || 0) + 35)) : 125);
-          return;
-        }
-        if (r.finishing) return;
-        if (request.op === "voiceStart") {
-          if (skydive && reply.voiceMode !== "skydive") return reset("Update AirControl", "Update AirControl on your Mac.");
-          if (skydive) {
-            // An older Mac accepts one 480-byte block per packet.
-            const blocks = reply.audioBlocks === 4 ? 4 : 1;
-            r.audio = new Uint8Array(480 * blocks);
-            r.replyLimit = blocks === 4 ? 16 : 36;
+          if (request.op === "voiceEnd") {
+            clearTimeout(r.timeout);
+            r.timeout = setTimeout(() => {
+              if (run === r) reset("Stopped", skydive ? "Phone mic off. Skydive may still hear your Mac." : "Tap to dictate again.");
+            }, skydive ? Math.min(500, Math.max(125, (reply.drainMs || 0) + 35)) : 125);
+            return;
           }
-          r.accepted = true;
-          r.input.connect(r.node);
-          r.node.connect(ctx.destination);
-          r.lastAudio = performance.now();
-          r.monitor = setInterval(() => {
-            if (run !== r || r.finishing) return;
-            const now = performance.now();
-            if (r.waiting.length && now - r.waiting[0].at > 850) return fail();
-            if (r.track.readyState === "ended" || now - r.lastAudio > 850)
-              return reset("Audio stopped", "Mic interrupted. Tap the mic to retry.");
-            if (!skydive && r.live && now - r.since >= 117000)
-              reset("Time limit reached", "Time limit reached. Tap the mic to continue.");
-          }, 150);
-        }
-        if (r.live && reply.listening === false)
-          return reset("Voice stopped", skydive ? "Check Skydive on the Mac." : "Flow stopped listening. Tap the mic to retry.");
-        if (reply.listening && !r.live) {
-          clearTimeout(r.timeout);
-          r.live = true;
-          r.since = performance.now();
-          button.classList.remove("preparing");
-          button.classList.add("listening");
-          if (skydive) {
-            say("Skydive mic on", "Tap to stop");
-            navigator.wakeLock?.request("screen").then((lock) => {
-              if (run === r && !r.finishing && !document.hidden) r.awake = lock;
-              else return lock.release();
-            }).catch(() => {});
-          } else say("Listening…", "Speaking into " + target.targetName + " · Tap to stop");
-        }
-      };
+          if (r.finishing) return;
+          if (request.op === "voiceStart") {
+            if (skydive && reply.voiceMode !== "skydive") return reset("Update AirControl", "Update AirControl on your Mac.");
+            if (skydive) {
+              // An older Mac accepts one 480-byte block per packet.
+              const blocks = reply.audioBlocks === 4 ? 4 : 1;
+              r.audio = new Uint8Array(480 * blocks);
+              r.replyLimit = blocks === 4 ? 16 : 36;
+            }
+            r.accepted = true;
+            if (!r.connectedAudio) {
+              r.input.connect(r.node);
+              r.node.connect(ctx.destination);
+              r.connectedAudio = true;
+            }
+            r.lastAudio = performance.now();
+            r.monitor = setInterval(() => {
+              if (run !== r || r.finishing) return;
+              const now = performance.now();
+              if (r.waiting.length && now - r.waiting[0].at > 850) return fail();
+              if (r.track.readyState === "ended" || now - r.lastAudio > 850)
+                return reset("Audio stopped", "Mic interrupted. Tap the mic to retry.");
+              if (!skydive && r.live && now - r.since >= 117000)
+                reset("Time limit reached", "Time limit reached. Tap the mic to continue.");
+            }, 150);
+          }
+          if (r.live && reply.listening === false)
+            return reset("Voice stopped", skydive ? "Check Skydive on the Mac." : "Flow stopped listening. Tap the mic to retry.");
+          if (reply.listening && !r.live) {
+            clearTimeout(r.timeout);
+            r.live = true;
+            r.hadLive = true;
+            r.recoveryDeadline = undefined;
+            r.since = performance.now();
+            button.classList.remove("preparing");
+            button.classList.add("listening");
+            if (skydive) {
+              say("Skydive mic on", "Tap to stop");
+              if (!r.awake) navigator.wakeLock?.request("screen").then((lock) => {
+                if (run === r && !r.finishing && !document.hidden) r.awake = lock;
+                else return lock.release();
+              }).catch(() => {});
+            } else say("Listening…", "Speaking into " + target.targetName + " · Tap to stop");
+          }
+        };
+      }
       r.node.port.onmessage = ({ data }) => {
         if (run !== r || r.finishing || !r.accepted) return;
+        const ws = r.socket;
         if (document.hidden) return reset("Voice stopped", "Keep AirControl open while speaking.");
         if (r.live) button.style.setProperty("--peak", Math.min(1, data.peak * 4).toFixed(2));
         const pcm = r.live ? new Uint8Array(data.pcm) : new Uint8Array(data.pcm.byteLength);
@@ -389,13 +436,14 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
           r.audioSize += pcm.length;
           if (r.audioSize < r.audio.length) return;
           if (r.waiting.length >= r.replyLimit || ws.bufferedAmount > 32768)
-            return reset("Voice stopped", "Audio connection stalled. Tap to retry.");
+            return recover();
           r.audioSize = 0;
         } else if (r.waiting.length >= 6 || ws.bufferedAmount > 8000) return;
         // Silent PCM is valid. Watch delivery of frames, never speech level.
         if (sendAudio(r, skydive ? r.audio : pcm) && !r.track.muted && ctx.state === "running")
           r.lastAudio = performance.now();
       };
+      connectVoice();
     } catch (error) {
       if (run !== r) return;
       if (["NotAllowedError", "PermissionDeniedError", "SecurityError", "AbortError"].includes(error.name)) {
@@ -415,6 +463,7 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
   }
   return {
     active: () => !!run,
+    healthy: () => !!run?.live && performance.now() - run.lastReply < 1500,
     toggle() {
       if (run) finish();
       else void begin();

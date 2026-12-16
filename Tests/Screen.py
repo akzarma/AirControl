@@ -164,20 +164,25 @@ def exercise(browser, name, folder, log):
     moves = [s for s in log.read_text().splitlines() if s.startswith("Input move")]
     assert moves and moves[-1].split()[2] == "0" and int(moves[-1].split()[3]) > 0, moves
     assert "Input click" in log.read_text()
-    before = log.read_text().count("Input ")
-    pad.evaluate("""p => {
-      p.setPointerCapture = () => {};
-      const event = (id, type, x) => p.dispatchEvent(new PointerEvent("pointer" + type,
-        {pointerId: id, pointerType: "touch", clientX: x, clientY: 380, bubbles: true}));
-      event(1, "down", 150); event(2, "down", 220);
-      event(1, "move", 65); event(2, "move", 310);
-      event(1, "up", 65); event(2, "up", 310);
-    }""")
-    expect(app.locator("#screenResetZoom")).to_be_visible()
-    assert app.locator("#screenImage").evaluate("c => new DOMMatrix(getComputedStyle(c).transform).a") > 2
-    assert log.read_text().count("Input ") == before
-    app.tap("#screenResetZoom")
-    expect(app.locator("#screenResetZoom")).to_be_hidden()
+    def pinch_to_zoom():
+        before = log.read_text().count("Input ")
+        pad.evaluate("""p => {
+          p.setPointerCapture = () => {};
+          const r = p.getBoundingClientRect();
+          const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+          const event = (id, type, x) => p.dispatchEvent(new PointerEvent("pointer" + type,
+            {pointerId: id, pointerType: "touch", clientX: cx + x, clientY: cy, bubbles: true}));
+          event(1, "down", -35); event(2, "down", 35);
+          event(1, "move", -115); event(2, "move", 115);
+          event(1, "up", -115); event(2, "up", 115);
+        }""")
+        expect(app.locator("#screenResetZoom")).to_be_visible()
+        assert app.locator("#screenImage").evaluate("c => new DOMMatrix(getComputedStyle(c).transform).a") > 2
+        assert log.read_text().count("Input ") == before
+        app.tap("#screenResetZoom")
+        expect(app.locator("#screenResetZoom")).to_be_hidden()
+
+    pinch_to_zoom()
 
     # The overflow menu can rotate in place on a portrait-locked phone.
     more = app.locator("#screenMore")
@@ -196,6 +201,7 @@ def exercise(browser, name, folder, log):
     app.tap("#screenMore")
     app.tap("#screenRotate")
     expect(app.locator("#screenWindow")).to_have_class("screenRotated")
+    pinch_to_zoom()
     assert app.evaluate("screenImage.width === 960")
     assert log.read_text().splitlines().count("Start") == 1
     rail, screen = (app.locator(selector).bounding_box() for selector in ("#screenTools", "#screenStage"))
@@ -249,10 +255,12 @@ def exercise(browser, name, folder, log):
     app.set_viewport_size({"width": 852, "height": 393})
     app.wait_for_timeout(200)
     check_tools(False)
+    pinch_to_zoom()
     app.tap("#screenMore")
     expect(rotate).to_have_text("Rotate 180°")
     app.tap("#screenRotate")
     expect(app.locator("#screenWindow")).to_have_class("screenFlipped")
+    pinch_to_zoom()
     app.tap("#screenMore")
     app.tap("#screenRotate")
     expect(app.locator("#screenWindow")).not_to_have_class("screenFlipped")

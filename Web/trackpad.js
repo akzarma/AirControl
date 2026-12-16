@@ -176,7 +176,8 @@ export function clickFeedback(area, enabled) {
 }
 
 export function trackpad(area, link, authorize, speed, notice, feedback, pinch, rotation) {
-  let points = new Map();
+  const points = new Map();
+  let twoFingerMode;
   let fingers = 0,
     began = 0,
     moved = false,
@@ -208,6 +209,7 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     cancelAnimationFrame(frame);
     frame = null;
     points.clear();
+    twoFingerMode = undefined;
     dx = dy = fingers = 0;
     end = false;
     area.classList.remove("tracking");
@@ -250,6 +252,12 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     e.target.setPointerCapture(e.pointerId);
     points.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY });
     fingers = points.size;
+    if (fingers === 2) {
+      for (const point of points.values()) {
+        point.startX = point.x;
+        point.startY = point.y;
+      }
+    }
     dx = dy = 0;
     locate(e);
     area.classList.add("tracking");
@@ -263,10 +271,24 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     const x = e.clientX - p.x,
       y = e.clientY - p.y;
     const other = fingers === 2 && [...points.values()].find((point) => point !== p);
-    if (other && pinch?.(p, other, e)) {
-      p.x = e.clientX;
-      p.y = e.clientY;
-      return;
+    if (other && pinch && twoFingerMode !== "scroll") {
+      if (!twoFingerMode) {
+        const startX = p.startX - other.startX, startY = p.startY - other.startY;
+        const span = Math.hypot(startX, startY);
+        const otherX = other.x - other.startX, otherY = other.y - other.startY;
+        const pointX = e.clientX - p.startX, pointY = e.clientY - p.startY;
+        const spread = Math.abs((pointX - otherX) * startX + (pointY - otherY) * startY)
+          / Math.max(1, span);
+        const travel = Math.hypot(pointX + otherX, pointY + otherY) / 2;
+        if (span >= 14 && spread >= 7 && spread > travel * 1.5) twoFingerMode = "pinch";
+        else if (travel >= 7) twoFingerMode = "scroll";
+      }
+      if (twoFingerMode !== "scroll") {
+        if (twoFingerMode === "pinch") pinch(p, other, e);
+        p.x = e.clientX;
+        p.y = e.clientY;
+        return;
+      }
     }
     p.x = e.clientX;
     p.y = e.clientY;

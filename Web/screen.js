@@ -32,7 +32,8 @@ export function screenView(link, current, enabled, model, send, report, interrup
   let zoom = 1, offsetX = 0, offsetY = 0;
 
   function showZoom() {
-    const { width, height } = surface.getBoundingClientRect();
+    // These dimensions are in viewer coordinates even when it is rotated.
+    const width = surface.clientWidth, height = surface.clientHeight;
     const ratio = canvas.width / canvas.height;
     const borderX = Math.max(0, (Math.min(width, height * ratio) * zoom - width) / 2);
     const borderY = Math.max(0, (Math.min(height, width / ratio) * zoom - height) / 2);
@@ -51,18 +52,18 @@ export function screenView(link, current, enabled, model, send, report, interrup
   new ResizeObserver(() => { if (session && zoom > 1) showZoom(); }).observe(surface);
 
   function pinch(point, other, event) {
-    if (!portrait.matches || rotation) return false;
     const before = Math.max(14, Math.hypot(point.x - other.x, point.y - other.y));
     const after = Math.max(14, Math.hypot(event.clientX - other.x, event.clientY - other.y));
     const next = Math.min(4, Math.max(1, zoom * after / before));
     const { left, top, width, height } = surface.getBoundingClientRect();
-    const centerX = (point.x + other.x) / 2 - left - width / 2;
-    const centerY = (point.y + other.y) / 2 - top - height / 2;
-    offsetX += (event.clientX - point.x) / 2 + (centerX - offsetX) * (1 - next / zoom);
-    offsetY += (event.clientY - point.y) / 2 + (centerY - offsetY) * (1 - next / zoom);
+    const local = (x, y) => rotation === 90 ? [y, -x] : rotation === 180 ? [-x, -y] : [x, y];
+    const [centerX, centerY] = local(
+      (point.x + other.x) / 2 - left - width / 2, (point.y + other.y) / 2 - top - height / 2);
+    const [dx, dy] = local((event.clientX - point.x) / 2, (event.clientY - point.y) / 2);
+    offsetX += dx + (centerX - offsetX) * (1 - next / zoom);
+    offsetY += dy + (centerY - offsetY) * (1 - next / zoom);
     zoom = next;
     showZoom();
-    return true;
   }
 
   function resize() {
@@ -309,11 +310,13 @@ export function screenView(link, current, enabled, model, send, report, interrup
           arm();
           const sent = performance.now();
           const preview = sky.active();
-          const packet = channel.pack("screenFrame", preview ? { screenPreview: true } : {});
+          const quality = preview ? { screenPreview: true } : channel.usingAway ? { screenAway: true } : {};
+          const packet = channel.pack("screenFrame", quality);
           ws.onmessage = async (event) => {
             if (!currentSocket()) return;
             try {
               const bytes = channel.decrypt(event.data, packet);
+              s.lastReply = performance.now();
               if (bytes[0] === 0xff && bytes[1] === 0xd8) {
                 const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
                 try {
@@ -351,7 +354,8 @@ export function screenView(link, current, enabled, model, send, report, interrup
                 if (!s.live && performance.now() >= deadline) return recover("unavailable");
               }
               clearTimeout(s.timeout);
-              s.next = setTimeout(request, Math.max(0, (sky.active() ? 160 : 50) - (performance.now() - sent)));
+              const interval = sky.active() ? 160 : channel.usingAway ? 125 : 50;
+              s.next = setTimeout(request, Math.max(0, interval - (performance.now() - sent)));
             } catch {
               recover("unavailable");
             }
@@ -376,5 +380,8 @@ export function screenView(link, current, enabled, model, send, report, interrup
       else close();
     }
   });
-  return { open, close, reset, hint, active: () => !!session };
+  return {
+    open, close, reset, hint, active: () => !!session,
+    healthy: () => !!session?.live && performance.now() - session.lastReply < 2000,
+  };
 }

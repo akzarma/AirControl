@@ -1,6 +1,7 @@
 import AVFAudio
 import Cocoa
 import CoreAudio
+import os
 
 // The output is a standard Core Audio input. Only this thin adapter knows
 // about the dictation application or its push-to-talk shortcut.
@@ -100,8 +101,12 @@ enum VoicePCM {
   static let duration = Double(frames) / Double(sampleRate)
 }
 
+enum VoiceReaderState { case ready, waiting, stopped }
+
 protocol MicrophoneSink: AnyObject {
   var receiving: Bool { get }
+  var readerState: VoiceReaderState { get }
+  func discardPendingAudio()
   func start() throws
   func write(_ data: Data) -> Bool
   func finishDelay() -> Double
@@ -109,6 +114,8 @@ protocol MicrophoneSink: AnyObject {
 }
 
 extension MicrophoneSink {
+  var readerState: VoiceReaderState { receiving ? .ready : .stopped }
+  func discardPendingAudio() {}
   func finishDelay() -> Double { 0.09 }
 }
 
@@ -328,9 +335,11 @@ final class VoiceBridge {
   private var focusOK: (() -> Bool)?
   private var started = 0.0, last = 0.0, nextCheck = 0.0
   private var live = false, finishing = false, switching = false
+  private var readerWait: Double?
   private var timer: Timer?
   var change: ((Bool) -> Void)?
   var interruptionAlert: (() -> Void)?
+  private let log = Logger(subsystem: "app.aircontrol.local.mac", category: "Connection")
   var active: Bool { owner != nil }
   var running: Bool { provider.running }
   var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -343,7 +352,7 @@ final class VoiceBridge {
   func start(id: UUID, phone: String, manual: Bool = false, mode: String? = nil, validate: @escaping () -> Bool)
     -> Fields
   {
-    guard !active else { return ["error": "Voice is already in use."] }
+    guard !active else { return ["error": "Voice is already in use.", "voiceBusy": true] }
     if mode == "skydive" {
       guard !manual, let sink = skydiveOutput, validate() else {
         return ["error": "Allow Skydive mic for this phone in AirControl → Saved Devices."]
@@ -382,6 +391,22 @@ final class VoiceBridge {
     }
     return begin(id: id, phone: phone, validate: validate)
   }
+  private func checkSkydiveReader() -> Bool {
+    switch output.readerState {
+    case .ready:
+      readerWait = nil
+      return true
+    case .stopped:
+      return false
+    case .waiting:
+      if readerWait == nil {
+        readerWait = now
+        output.discardPendingAudio()
+      }
+      return now - (readerWait ?? now) < 0.65
+    }
+  }
+
   private func begin(id: UUID, phone: String, validate: @escaping () -> Bool) -> Fields {
     owner = id
     peer = phone
@@ -396,12 +421,17 @@ final class VoiceBridge {
       let stalled = self.now - self.last > 1.25
       // Buffered Skydive audio may still be draining between packets.
       let lostReader = self.usingSkydive && self.live && (self.finishing || self.now >= self.nextCheck)
-        && !self.output.receiving
+        && (self.finishing ? !self.output.receiving : !self.checkSkydiveReader())
       if stalled || lostReader || self.focusOK?() != true
         || (!self.usingSkydive && (self.now - self.started > 120 || !self.provider.running))
       {
         // A frozen phone may never get a chance to play its warning.
         let warn = stalled && self.live && !self.finishing
+        if self.usingSkydive {
+          let reason = stalled ? "audio packets stopped arriving" : lostReader ? "Mac lost the mic reader"
+            : "authorization changed"
+          self.log.notice("Skydive ended: \(reason, privacy: .public)")
+        }
         self.stop()
         if warn { self.interruptionAlert?() }
       }
@@ -467,9 +497,10 @@ final class VoiceBridge {
     }
     if last >= nextCheck {
       nextCheck = last + (usingSkydive ? 0.12 : 0.08)
-      let listening = output.receiving
+      let listening = usingSkydive && live ? checkSkydiveReader() : output.receiving
       if !listening && (live || last - started > (usingSkydive ? 3.5 : 2)) {
         if usingSkydive {
+          log.notice("Skydive Mac input reader not ready")
           let issue = live ? "Skydive stopped listening or the Mac input changed." :
             "Skydive hasn’t picked up the phone. Check Voice on your Mac."
           stop()
@@ -483,13 +514,15 @@ final class VoiceBridge {
       }
       live = listening
     }
-    if live {
+    if live && readerWait == nil {
       for offset in stride(from: 0, to: bytes.count, by: blockSize) {
         let block = bytes.count == blockSize ? bytes : bytes.subdata(in: offset..<(offset + blockSize))
         guard output.write(block) else {
-          let issue = usingSkydive ? "Skydive audio stalled. Tap to retry." : "Audio output changed. Tap to try again."
+          let retry = usingSkydive
+          if retry { log.notice("Skydive audio playout queue could not accept a packet") }
+          let issue = retry ? "Skydive audio stalled. Tap to retry." : "Audio output changed. Tap to try again."
           stop()
-          return ["error": issue]
+          return ["error": issue, "voiceRetry": retry]
         }
       }
     }
@@ -505,6 +538,7 @@ final class VoiceBridge {
     output = flowOutput
     usingSkydive = false
     focusOK = nil
+    readerWait = nil
     owner = nil
     peer = nil
     live = false

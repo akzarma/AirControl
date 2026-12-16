@@ -49,7 +49,16 @@ window.WebSocket = new Proxy(WebSocket, { construct(cls, args) {
     }
   }
   if (args[0].endsWith("/pointer")) window.pointer = ws;
-  if (args[0].endsWith("/screen")) window.screenSocket = ws;
+  if (args[0].endsWith("/screen")) {
+    window.screenSocket = ws;
+    const send = ws.send.bind(ws);
+    ws.send = bytes => {
+      if (!window.delayScreen) return send(bytes);
+      const delay = window.delayScreen;
+      window.delayScreen = 0;
+      setTimeout(() => { if (ws.readyState === cls.OPEN) send(bytes); }, delay);
+    };
+  }
   return ws;
 }});
 window.AudioWorkletNode = new Proxy(AudioWorkletNode, { construct(cls, args) {
@@ -385,7 +394,25 @@ def skydive(page, folder, engine, log):
     assert page.evaluate("socket === liveVoice && track.readyState === 'live'")
     expect(page.locator("#screenReturn")).to_be_enabled()
     print(engine, f"Skydive batched {made} frames with 480 ms delayed replies. Screen and pointer recovered independently.")
-    page.evaluate("window.replyDelay = 0")
+    # A late read-only screen pull can get a fresh image on the same socket.
+    page.evaluate("window.stableScreen = screenSocket; window.delayScreen = 900")
+    page.wait_for_timeout(1350)
+    assert page.evaluate("screenSocket === stableScreen && screenSocket.readyState === WebSocket.OPEN")
+    # A dropped voice socket can recover without reopening the screen or mic.
+    page.evaluate("""() => {
+      window.replyDelay = 0;
+      window.trackBeforeDrop = track;
+      window.voiceBeforeDrop = socket;
+      socket.close();
+    }""")
+    expect(page.locator("#screenStatus")).to_contain_text("Reconnecting Skydive")
+    expect(page.locator("#screenSkydive.listening")).to_be_visible()
+    assert page.evaluate("socket !== voiceBeforeDrop && track === trackBeforeDrop && screenSocket === stableScreen")
+    (folder / "disconnected").touch()
+    page.wait_for_timeout(240)
+    (folder / "disconnected").unlink()
+    expect(page.locator("#screenSkydive.listening")).to_be_visible()
+    assert page.evaluate("track === trackBeforeDrop && socket.readyState === WebSocket.OPEN")
     (folder / "disconnected").touch()
     expect(page.locator("#screenStatus")).to_contain_text("Skydive mic stopped")
     expect(page.locator("#screenWindow")).to_be_visible()

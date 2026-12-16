@@ -69,6 +69,7 @@ export function skydiveMic(getChannel, model, guidance, report) {
       blockEdits: sync,
       say(title, note, interrupted) {
         sync();
+        if (title === "Reconnecting Skydive mic…") return report(title);
         if (home.classList.contains("preparing")) return;
         if (home.classList.contains("listening") && !home.disabled)
           return report("Skydive mic on · Tap to stop");
@@ -78,5 +79,5 @@ export function skydiveMic(getChannel, model, guidance, report) {
     mic.toggle();
   }
   home.onclick = screen.onclick = stop.onclick = toggle;
-  return { active, refresh, disconnect, setup, toggle };
+  return { active, healthy: () => !!mic?.healthy(), refresh, disconnect, setup, toggle };
 }

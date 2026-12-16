@@ -660,10 +660,12 @@ async function send(op, extra = {}, retryState = true) {
     }
     // One lost status response shouldn't tear down a healthy, visible remote.
     // Only retry a read on this exact connection. Never replay user input.
+    const timedOut = e instanceof TypeError || e.name === "TimeoutError" || e.name === "AbortError";
+    if (op === "state" && timedOut && (viewer.healthy() || sky.healthy())) return;
     if (retryState && op === "state" &&
         (viewer.active() || (extra.signInID && loginView.inControl() &&
           extra.signInID === loginView.pollFields().signInID)) &&
-        (e instanceof TypeError || e.name === "TimeoutError" || e.name === "AbortError"))
+        timedOut)
       return send("state", extra, false);
     channel.failedWiFi();
     if (channel.trusted && channel.wifiRoute && !document.hidden) {

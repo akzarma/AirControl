@@ -504,8 +504,8 @@ final class AppModel: ObservableObject {
       self?.sharingWith = device
       self?.didChange?()
     }
-    session.screenFrame = { [weak self] id, device, preview in
-      self?.screen.read(id, device, preview: preview) ?? json(["error": "unavailable"])
+    session.screenFrame = { [weak self] id, device, quality in
+      self?.screen.read(id, device, quality: quality) ?? json(["error": "unavailable"])
     }
     session.screenEnded = { [weak self] id in self?.screen.end(id) }
     session.voice = { [weak self] message, stream, phone in
