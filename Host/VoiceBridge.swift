@@ -179,13 +179,49 @@ final class PhoneMicrophone: MicrophoneSink {
         [kAudioSubTapUIDKey: description.uuid.uuidString, kAudioSubTapDriftCompensationKey: true]
       ],
     ]
-    guard AudioHardwareCreateAggregateDevice(settings as CFDictionary, &device) == noErr else {
+    func createDevice() -> Bool {
+      var created: AudioObjectID = 0
+      guard AudioHardwareCreateAggregateDevice(settings as CFDictionary, &created) == noErr
+      else { return false }
+      device = created
+      return true
+    }
+    guard createDevice() || (Self.removeStaleDevice(uid: uid) && createDevice()) else {
       invalidate()
       throw Failure.unavailable
     }
     observer = NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
     ) { [weak self] _ in self?.onFailure?() }
+  }
+  static func removeStaleDevice(uid: String) -> Bool {
+    // Core Audio can retain an aggregate after a process exits unexpectedly.
+    // Check its complete identity and leave any input currently in use alone.
+    if let bundle = Bundle.main.bundleIdentifier,
+      NSRunningApplication.runningApplications(withBundleIdentifier: bundle)
+        .contains(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) {
+      return false
+    }
+    guard let stale = try? AudioHardwareSystem.shared.device(forUID: uid) else { return false }
+    var composition = AudioObjectPropertyAddress(
+      mSelector: kAudioAggregateDevicePropertyComposition, mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: 0)
+    var value: Unmanaged<CFDictionary>?
+    var size = UInt32(MemoryLayout.size(ofValue: value))
+    guard AudioObjectGetPropertyData(stale.id, &composition, 0, nil, &size, &value) == noErr,
+      let fields = value?.takeRetainedValue() as? [String: Any],
+      fields[kAudioAggregateDeviceNameKey] as? String == name,
+      fields[kAudioAggregateDeviceUIDKey] as? String == uid,
+      (fields[kAudioAggregateDeviceTapListKey] as? [Any])?.count == 1
+    else { return false }
+    var activity = AudioObjectPropertyAddress(
+      mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere, mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: 0)
+    var running: UInt32 = 0
+    size = UInt32(MemoryLayout.size(ofValue: running))
+    guard AudioObjectGetPropertyData(stale.id, &activity, 0, nil, &size, &running) == noErr,
+      running == 0 else { return false }
+    return AudioHardwareDestroyAggregateDevice(stale.id) == noErr
   }
   var receiving: Bool { hasInputReader(device) }
   func start() throws {
@@ -242,6 +278,36 @@ final class PhoneMicrophone: MicrophoneSink {
     }
   }
   deinit { invalidate() }
+}
+
+@available(macOS 15.0, *)
+final class RecoverableFlowMic: MicrophoneSink {
+  private var mic: PhoneMicrophone?
+  var onFailure: (() -> Void)?
+  var receiving: Bool { mic?.receiving == true }
+
+  @discardableResult
+  func prepare() throws -> PhoneMicrophone {
+    if let mic { return mic }
+    let device = try PhoneMicrophone()
+    device.onFailure = { [weak self] in self?.onFailure?() }
+    mic = device
+    return device
+  }
+
+  func start() throws {
+    if let existing = mic {
+      do { try existing.start(); return }
+      catch {
+        existing.invalidate()
+        mic = nil
+      }
+    }
+    try prepare().start()
+  }
+
+  func write(_ data: Data) -> Bool { mic?.write(data) == true }
+  func stop() { mic?.stop() }
 }
 
 // Both modes share a single owner and the approved phone's TLS socket.

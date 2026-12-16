@@ -170,17 +170,15 @@ final class AppModel: ObservableObject {
       voiceStatus = "Voice needs macOS 15 and an active Tailscale connection."
       return
     }
-    do {
-      try ensureBridge()
-      UserDefaults.standard.set(true, forKey: "privateVoiceEnabled")
-      voiceStatus = ""
-      voicePair()
-    } catch { voiceStatus = error.localizedDescription }
+    ensureBridge()
+    UserDefaults.standard.set(true, forKey: "privateVoiceEnabled")
+    voiceStatus = ""
+    voicePair()
   }
   @available(macOS 15.0, *)
-  private func ensureBridge() throws {
+  private func ensureBridge() {
     guard voiceBridge == nil else { return }
-    let mic = try PhoneMicrophone()
+    let mic = RecoverableFlowMic()
     let bridge = VoiceBridge(mic, provider: WisprFlow(), skydive: SkydiveInput(SkydiveAudio.route))
     mic.onFailure = { [weak bridge] in
       if bridge?.usingSkydive == false { bridge?.stop() }
@@ -188,6 +186,9 @@ final class AppModel: ObservableObject {
     bridge.change = { [weak self] value in self?.speaking = value }
     bridge.interruptionAlert = { AudioServicesPlayAlertSound(kSystemSoundID_UserPreferredAlert) }
     voiceBridge = bridge
+    // Make the input available in the Flow menu when possible. A Flow
+    // device error leaves the transport and Skydive usable.
+    _ = try? mic.prepare()
   }
 
   // Opting in applies to future private LAN addresses on this Mac. The
@@ -284,7 +285,7 @@ final class AppModel: ObservableObject {
             self.automaticCheck = Date().addingTimeInterval(60)
             return
           }
-          try self.ensureBridge()
+          self.ensureBridge()
           let endpoint = try LocalServer(
             lan: lan, port: AutomaticHTTPS.port, web: self.web,
             engine: self.session, identity: cert.identity, automaticHost: cert.host,
@@ -344,7 +345,7 @@ final class AppModel: ObservableObject {
           let endpoint = try LocalServer(
             lan: lan, port: 8428, web: self.web, engine: self.session, identity: cert.identity)
           endpoint.roamingOrigins = { [weak self] in self?.trustedOrigins ?? [] }
-          try self.ensureBridge()
+          self.ensureBridge()
           self.voiceServer = endpoint
           self.publicCertificate = cert.certificate
           self.fingerprint = cert.fingerprint
@@ -677,7 +678,7 @@ final class AppModel: ObservableObject {
       if #available(macOS 15.0, *), awayInstallURL != nil, voiceBridge == nil, privateVoiceWanted {
         // Tailscale provides its own HTTPS. Reuse existing Voice consent
         // without waiting for a LAN address or issuing a certificate.
-        do { try ensureBridge() } catch { voiceStatus = error.localizedDescription }
+        ensureBridge()
       }
       if opened && session.invite == nil && (setupOpen ? voiceReady : picture) { session.begin() }
     }
