@@ -49,7 +49,11 @@ import Foundation
     }
     print("PASS · Sign-in lifetime, foreground expiry, relock, local unlock and account switch")
     var disabled = fresh
+    precondition(!disabled.canUseSkydive)
+    disabled.skydiveMic = true
+    precondition(disabled.canUseSkydive)
     disabled.pointer = false
+    precondition(!disabled.canUseSkydive)
     precondition(!disabled.canViewScreen)
     disabled.pointer = true
     for value in [false, nil] as [Bool?] {

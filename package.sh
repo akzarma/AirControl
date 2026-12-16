@@ -21,6 +21,8 @@ codesign --verify --strict --deep --all-architectures "$stage/disk/AirControl.ap
 # Every installer must carry the helper and license files, never the
 # build machine's account, certificates, registrations or pairing data.
 contents="$stage/disk/AirControl.app/Contents"
+test -s "$contents/Resources/AirControlMic.pkg"
+test -s "$contents/Resources/PhoneMic-Licenses.txt"
 test -x "$contents/Helpers/AirControlAway"
 test -s "$contents/Resources/Tailscale-Licenses.txt"
 for arch in $AIR_ARCHS; do xcrun lipo "$contents/Helpers/AirControlAway" -verify_arch "$arch"; done

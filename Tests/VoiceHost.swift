@@ -8,7 +8,7 @@ import Foundation
 // Synthetic audio only. This fixture never opens a physical mic, sends a
 // hotkey, or interacts with the user's real pairings or dictation app.
 private final class FakePush: DictationProvider {
-  let running = true
+  var running = true
   func prepareInput() -> FlowInput.State { .switching }
   func inputReady() -> Bool { true }
   func press() -> Bool {
@@ -44,7 +44,37 @@ private final class FakePush: DictationProvider {
       let mic = try PhoneMicrophone()
     #endif
     let provider = FakePush()
-    let bridge = VoiceBridge(mic, provider: provider)
+    @Sendable func flag(_ name: String) -> Bool {
+      FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path)
+    }
+    var sky: MicrophoneSink?
+    #if MEMORY_MIC
+      var selection = "Laptop"
+      var nonzero = 0
+      sky = SkydiveInput(SkydiveRoute(
+        installed: { !flag("missingDriver") },
+        current: { flag("userChanged") ? "Headset" : selection },
+        select: { next in
+          selection = next
+          print("Input:", next)
+          fflush(stdout)
+        },
+        running: { !flag("skyClosed") },
+        listeners: {
+          .init(skydive: !flag("muted"),
+            onPhone: selection == SkydiveRoute.uid && !flag("disconnected"), other: flag("busyMic"))
+        },
+        send: { block in
+          if block.isEmpty { nonzero = 0 }
+          else if block.contains(where: { $0 != 0 }) {
+            nonzero += 1
+            if nonzero == 3 { print("Received phone samples"); fflush(stdout) }
+          }
+          return true
+        },
+        remember: { _ in }))
+    #endif
+    let bridge = VoiceBridge(mic, provider: provider, skydive: sky)
     bridge.interruptionAlert = {
       print("Mac alert")
       fflush(stdout)
@@ -111,9 +141,17 @@ private final class FakePush: DictationProvider {
           result["awayState"] = "ready"
         }
       #endif
+      if flag("skydive") {
+        result["skydive"] = flag("missingDriver") ? "install" : flag("skyClosed") ? "open" : "ready"
+        provider.running = false
+        result["flowRunning"] = false
+      }
       return result
     }
-    session.keyboardTarget = { ["target": "test", "targetName": "Notes", "editable": true] }
+    session.keyboardTarget = {
+      if flag("skydive") { print("Field requested"); fflush(stdout); return ["editable": false] }
+      return ["target": "test", "targetName": "Notes", "editable": true]
+    }
     #if MEMORY_MIC
       let card = CIImage(color: CIColor(red: 0.18, green: 0.2, blue: 0.24)).cropped(
         to: CGRect(x: 0, y: 0, width: 960, height: 540))
@@ -123,7 +161,12 @@ private final class FakePush: DictationProvider {
     #endif
     session.voice = { msg, id, phone in
       if msg.op == "voiceStart" {
-        return bridge.start(id: id, phone: phone) { msg.target == "test" }
+        if msg.voiceMode == "skydive" {
+          return bridge.start(id: id, phone: phone, mode: msg.voiceMode) {
+            !locked() && session.phones.contains(where: { $0.owns(phone) && $0.canUseSkydive })
+          }
+        }
+        return bridge.start(id: id, phone: phone, mode: msg.voiceMode) { msg.target == "test" }
       }
       return bridge.handle(msg, id: id, phone: phone)
     }
@@ -181,6 +224,12 @@ private final class FakePush: DictationProvider {
             away.select(.off)
           }
         #endif
+        for action in ["enableSky", "disableSky"] {
+          if flag(action), let phone = session.phones.first {
+            try! session.allowSkydive(phone, action == "enableSky")
+            try! FileManager.default.removeItem(at: folder.appendingPathComponent(action))
+          }
+        }
         for action in ["enableLogin", "disableLogin"] {
           let flag = folder.appendingPathComponent(action)
           if FileManager.default.fileExists(atPath: flag.path), let phone = session.phones.first {

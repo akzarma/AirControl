@@ -3,11 +3,12 @@ import { canDictate, dictation } from "./voice.js";
 
 // Keep the pointer on its own low-latency socket. Only request another
 // picture once the previous one is displayed. No backlog after a Wi-Fi stall.
-export function screenView(link, current, enabled, model, send, report, interrupted) {
+export function screenView(link, current, enabled, model, send, report, interrupted, sky) {
   const root = document.getElementById("screenWindow");
   const surface = document.getElementById("screenPad");
   const exit = document.getElementById("screenExit");
   const mic = document.getElementById("screenMic");
+  const skydive = document.getElementById("screenSkydive");
   const enter = document.getElementById("screenReturn");
   const del = document.getElementById("screenDelete");
   const status = document.getElementById("screenStatus");
@@ -42,6 +43,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
   function syncTools(s) {
     if (s !== session) return;
     const speaking = s.speech.active();
+    skydive.disabled = speaking || (!sky.active() && (!s.live || s.editing));
     enter.disabled = del.disabled = !s.live || s.editing || speaking;
     // Keep Stop available through display changes. Only the voice controller
     // disables it while the Mac is finishing a dictation.
@@ -49,7 +51,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
   }
   mic.onclick = () => {
     const s = session;
-    if (!s || s.editing || document.hidden) return;
+    if (!s || s.editing || document.hidden || sky.active()) return;
     if (!s.speech.active()) {
       if (!s.live || !enabled()) return;
       const state = model();
@@ -84,6 +86,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
     const s = session;
     if (!s) return;
     session = null;
+    sky.disconnect(forced);
     const stopped = s.speech.dispose(forced);
     mic.disabled = enter.disabled = del.disabled = true;
     clearTimeout(s.tip);
@@ -226,5 +229,5 @@ export function screenView(link, current, enabled, model, send, report, interrup
       close();
     }
   });
-  return { open, close, reset, active: () => !!session };
+  return { open, close, reset, hint, active: () => !!session };
 }

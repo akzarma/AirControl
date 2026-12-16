@@ -1,6 +1,7 @@
 import { sharing } from "./sharing.js";
 import { screenView } from "./screen.js";
 import { microphone, canDictate } from "./voice.js";
+import { skydiveMic } from "./skydive.js";
 import { voiceSetup } from "./voice-setup.js";
 import {
   isInstalled,
@@ -107,6 +108,7 @@ const tour = installGuide(
   () =>
     !isInstalled() &&
     view === "remote" &&
+    !sky.active() &&
     !viewer.active() &&
     !dialog.open &&
     !model.locked &&
@@ -147,6 +149,17 @@ function canViewScreen() {
   return view === "remote" && !model.locked && model.permission && model.pointer && model.screenView;
 }
 let screenIssue = "";
+const sky = skydiveMic(() => channel, () => model, () => {
+  if (viewer.active()) viewer.hint(sky.setup() || "Check Mac permissions.", 4500);
+  else show("skydive");
+}, (text, warning) => {
+  const display = () => {
+    if (viewer.active()) viewer.hint(text, warning ? 5500 : 3000, warning);
+    else notice(text, warning ? 5500 : 3100);
+  };
+  if (document.hidden) document.addEventListener("visibilitychange", display, { once: true });
+  else display();
+});
 const viewer = screenView(
   link,
   () => channel,
@@ -159,6 +172,7 @@ const viewer = screenView(
     void send("state");
   },
   reportVoiceStopped,
+  sky,
 );
 const loginView = sharing(() => channel, poll, notice, (active) => {
   $("sharingActive").hidden = !active;
@@ -214,6 +228,7 @@ function setMode() {
   const quick = !arrows && canDictate(model);
   $("voiceCorner").hidden = !quick;
   $("mic").hidden = !!directID || quick;
+  sky.refresh(!!directID || model.locked || model.skydive === undefined);
   if (directID) $("screenMic").hidden = true;
   document.querySelector(".wheelArea").hidden = !arrows;
   $("switch")
@@ -246,6 +261,7 @@ const page = (id) => {
     $("notice").hidden = true;
   }
   if (id !== "remote") {
+    sky.disconnect(true);
     loginView.close();
     light.cancel();
     sound.cancel();
@@ -354,7 +370,7 @@ function preferWiFi(state) {
   const idle = () =>
     current === channel && generation === epoch && model.homeHost === state.homeHost &&
     model.bonjourHost === state.bonjourHost &&
-    view === "remote" && !document.hidden && !viewer.active() && !loginView.active() && !dialog.open &&
+    view === "remote" && !document.hidden && !viewer.active() && !loginView.active() && !sky.active() && !dialog.open &&
     !heldKey && !link.pending.length && !document.querySelector(":active");
   void current.preferWiFi(state, idle).then((changed) => {
     if (!changed || generation !== epoch || current !== channel) return;
@@ -364,7 +380,7 @@ function preferWiFi(state) {
 }
 const updater = updates(
   () => channel,
-  () => view === "remote" && !connecting && !interruptedDraft && !viewer.active() && !loginView.active() &&
+  () => view === "remote" && !connecting && !interruptedDraft && !viewer.active() && !loginView.active() && !sky.active() &&
     (!dialog.open || sheet === "settings") && !heldKey && !link.pending.length &&
     !document.querySelector(":active, .scrubbing"),
 );
@@ -731,7 +747,7 @@ function show(which, direct = false) {
     which = "screenSetup";
   }
   viewer.close(true);
-  if (which === "keyboard" || which === "voice" || which === "screenSetup") {
+  if (which === "keyboard" || which === "voice" || which === "skydive" || which === "screenSetup") {
     if (model.locked) return show("locked");
     if (!model.permission) return show("permission");
     if (!model.pointer) return show("pointer");
@@ -797,6 +813,7 @@ function show(which, direct = false) {
     pointer: "Enable mouse and keyboard",
     keyboard: "Keyboard",
     voice: "Voice typing",
+    skydive: "Skydive mic",
     tune: "Trackpad settings",
     awake: "Brightness",
     sound: "Volume",
@@ -812,7 +829,24 @@ function show(which, direct = false) {
   $("sheetTitle").textContent = titles[which];
   if (voiceInterrupted) p("Dictation stopped.");
   switch (which) {
+    case "skydive": {
+      if (location.protocol === "http:" && model.voiceEnabled && model.voiceHost) {
+        stopVoice = voiceSetup(box, model.voiceHost, null, null, channel.host, "Skydive mic");
+        break;
+      }
+      append("p", "").id = "skydiveHelp";
+      const start = primary("Start Skydive mic", {});
+      start.id = "startSkydive";
+      start.onclick = () => { dialog.close(); sky.toggle(); };
+      sky.refresh(!!directID || model.locked || model.skydive === undefined);
+      break;
+    }
     case "voice":
+      if (sky.active()) {
+        p("Stop the Skydive mic before starting Wispr Flow.");
+        primary("Stop Skydive mic", {}).onclick = () => { sky.disconnect(); show("voice"); };
+        break;
+      }
       stopVoice = microphone(box, model, channel, send, direct);
       break;
     case "keyboard":
@@ -860,6 +894,9 @@ function show(which, direct = false) {
         row("Nearby Macs", "device", "mac"),
         ...(!directID ? [row("Away from Home", "away", "away")] : []),
         ...(!directID && !model.locked ? [row("Voice typing", "voice", "mic")] : []),
+        ...(!directID && !model.locked ? [sky.active()
+          ? button("Stop Skydive mic", { stopSkydive: "yes" }, "stop", false, true)
+          : row("Skydive mic", "skydive", "waveform")] : []),
         row("Trackpad settings", "tune", "tune"),
         ...(canNavigate() ? [button("Send Space bar", { op: "space" }, "play")] : []),
       );
@@ -1094,7 +1131,7 @@ dialog.addEventListener("close", () => {
   dialog.classList.remove("keyboardSheet");
   stopVoice?.();
   stopVoice = undefined;
-  if (sheet === "keyboard" || sheet === "voice") $("sheetBody").replaceChildren();
+  if (["keyboard", "voice", "skydive"].includes(sheet)) $("sheetBody").replaceChildren();
   visibleKeyboard();
   if (["sound", "awake", "install"].includes(sheet)) $("sheetBody").replaceChildren();
   tour.schedule();
@@ -1141,6 +1178,10 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (d.special || b.id === "sendText") return;
+  if (d.stopSkydive) {
+    dialog.close();
+    return sky.disconnect();
+  }
   if (d.mouse) {
     dialog.close();
     if (arrows) {
@@ -1204,6 +1245,7 @@ function reportVoiceStopped() {
   else report();
 }
 function pause() {
+  sky.disconnect(true);
   loginView.close();
   viewer.close(true);
   interruptVoice();

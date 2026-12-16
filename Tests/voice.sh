@@ -9,8 +9,8 @@ flags=(-D AIRCONTROL_TEST)
 case "${1:-}" in
   --interruptions|--connections) flags+=(-D MEMORY_MIC) ;;
 esac
-xcrun swiftc -swift-version 5 -target "$target" "${flags[@]}" Host/{LAN,PointerStream,Pairing,FlowInput,VoiceBridge,VoiceIdentity}.swift Tests/VoiceHost.swift -o "$stage/Voice"
+xcrun swiftc -swift-version 5 -target "$target" "${flags[@]}" Host/{LAN,PointerStream,Pairing,FlowInput,VoiceBridge,VoiceIdentity,SkydiveInput}.swift Tests/VoiceHost.swift -o "$stage/Voice"
 if [ "${1:-}" = "--connections" ]; then exec python3 Tests/Connections.py "$stage"; fi
 if [ "${1:-}" = "--interruptions" ]; then exec python3 Tests/Interruptions.py "$stage"; fi
-xcrun swiftc -swift-version 5 -target "$target" -parse-as-library Tests/Receiver.swift -o "$stage/Receiver"
+xcrun swiftc -swift-version 5 -target "$target" -parse-as-library Host/{Pairing,VoiceBridge,FlowInput}.swift Tests/Receiver.swift -o "$stage/Receiver"
 python3 Tests/Voice.py "$stage"

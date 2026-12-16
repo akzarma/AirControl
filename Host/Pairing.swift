@@ -7,6 +7,10 @@ struct Peer: Codable, Equatable, Identifiable {
   let added: Date
   var alias: String?
   var pointer: Bool?
+  // Nearby devices can join automatically. Sending instructions to an
+  // active agent requires a separate grant for this phone.
+  var skydiveMic: Bool?
+  var canUseSkydive: Bool { pointer == true && skydiveMic == true }
   // Only new enrollments receive the default. Codable keeps a missing
   // value on an older device off, including earlier Stop Sharing choices.
   var screenView: Bool? = true
@@ -74,6 +78,7 @@ struct Message: Decodable {
   var text: String?
   var special: String?
   var audio: String?
+  var voiceMode: String?
   var target: String?
   var wifiStamp: String?
   var signInID: String?
@@ -183,6 +188,14 @@ final class Pairing {
   }
   func allowUnlock(_ phone: Peer, _ enabled: Bool) throws {
     try setSignIn([phone], enabled)
+  }
+  func allowSkydive(_ phone: Peer, _ enabled: Bool) throws {
+    var list = phones
+    guard let i = list.firstIndex(where: { $0.id == phone.id && $0.added == phone.added }),
+      !enabled || list[i].pointer == true else { return }
+    list[i].skydiveMic = enabled
+    try commit(list)
+    change()
   }
   func setSignIn(_ selection: [Peer], _ enabled: Bool) throws {
     // An owner can enable a snapshot of existing devices with one local
@@ -300,7 +313,11 @@ final class Pairing {
     clears[id] = nil
     if let key = list[i].homeKey { clears[key] = nil }
     list[i].pointer = pointer
-    if !pointer { list[i].screenView = false; list[i].setSignIn(false) }
+    if !pointer {
+      list[i].screenView = false
+      list[i].skydiveMic = false
+      list[i].setSignIn(false)
+    }
     try commit(list)
     change()
   }
@@ -651,6 +668,7 @@ final class Pairing {
       }
     }
     result["pointer"] = phone.pointer == true
+    result["skydiveAllowed"] = phone.canUseSkydive
     result["screenView"] = phone.canViewScreen
     result["unlock"] = phone.permitsSignIn(id)
     result["deviceTag"] = phone.deviceTag

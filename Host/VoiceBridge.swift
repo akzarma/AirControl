@@ -107,6 +107,18 @@ protocol MicrophoneSink: AnyObject {
   func stop()
 }
 
+// The Swift process.devices list can be empty for a live virtual input.
+// Core Audio also exposes a separate, device-scoped reader signal.
+func hasInputReader(_ device: AudioObjectID) -> Bool {
+  var address = AudioObjectPropertyAddress(
+    mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+    mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+  var size: UInt32 = 4, active: UInt32 = 0
+  return device != 0
+    && AudioObjectGetPropertyData(device, &address, 0, nil, &size, &active) == noErr
+    && active != 0
+}
+
 @available(macOS 15.0, *)
 final class PhoneMicrophone: MicrophoneSink {
   #if AIRCONTROL_TEST
@@ -175,16 +187,7 @@ final class PhoneMicrophone: MicrophoneSink {
       forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
     ) { [weak self] _ in self?.onFailure?() }
   }
-  var receiving: Bool {
-    var address = AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
-      mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
-    var size: UInt32 = 4
-    var active: UInt32 = 0
-    return device != 0
-      && AudioObjectGetPropertyData(device, &address, 0, nil, &size, &active) == noErr
-      && active != 0
-  }
+  var receiving: Bool { hasInputReader(device) }
   func start() throws {
     guard device != 0, tap != 0 else { throw Failure.unavailable }
     engine.prepare()
@@ -241,10 +244,13 @@ final class PhoneMicrophone: MicrophoneSink {
   deinit { invalidate() }
 }
 
-// Access is tied to the approved phone, its TLS socket, and the field that
-// was focused at Start. No audio file, transcript or automatic retry.
+// Both modes share a single owner and the approved phone's TLS socket.
+// Only Flow requires a focused field, a shortcut and a dictation deadline.
 final class VoiceBridge {
-  private let output: MicrophoneSink
+  private let flowOutput: MicrophoneSink
+  private let skydiveOutput: MicrophoneSink?
+  private var output: MicrophoneSink
+  private(set) var usingSkydive = false
   private let provider: DictationProvider
   private var owner: UUID?
   private var peer: String?
@@ -257,14 +263,31 @@ final class VoiceBridge {
   var active: Bool { owner != nil }
   var running: Bool { provider.running }
   var now: Double { ProcessInfo.processInfo.systemUptime }
-  init(_ output: MicrophoneSink, provider: DictationProvider) {
+  init(_ output: MicrophoneSink, provider: DictationProvider, skydive: MicrophoneSink? = nil) {
+    self.flowOutput = output
+    self.skydiveOutput = skydive
     self.output = output
     self.provider = provider
   }
-  func start(id: UUID, phone: String, manual: Bool = false, validate: @escaping () -> Bool)
+  func start(id: UUID, phone: String, manual: Bool = false, mode: String? = nil, validate: @escaping () -> Bool)
     -> Fields
   {
     guard !active else { return ["error": "Voice is already in use."] }
+    if mode == "skydive" {
+      guard !manual, let sink = skydiveOutput, validate() else {
+        return ["error": "Allow Skydive mic for this phone in AirControl → Saved Devices."]
+      }
+      do { try sink.start() } catch {
+        sink.stop()
+        return ["error": error.localizedDescription]
+      }
+      output = sink
+      usingSkydive = true
+      switching = false
+      return begin(id: id, phone: phone, validate: validate)
+    }
+    guard mode == nil || mode == "wispr" else { return ["error": "Unknown microphone mode."] }
+    output = flowOutput
     guard provider.running else { return ["error": "Open Wispr Flow on your Mac first."] }
     guard validate() else { return ["error": "Select a text field on your Mac and try again."] }
     do { try output.start() } catch {
@@ -286,6 +309,9 @@ final class VoiceBridge {
       output.stop()
       return ["error": "Open Wispr Flow and check its Fn shortcut."]
     }
+    return begin(id: id, phone: phone, validate: validate)
+  }
+  private func begin(id: UUID, phone: String, validate: @escaping () -> Bool) -> Fields {
     owner = id
     peer = phone
     focusOK = validate
@@ -297,8 +323,8 @@ final class VoiceBridge {
     timer = Timer.scheduledTimer(withTimeInterval: 0.20, repeats: true) { [weak self] _ in
       guard let self else { return }
       let stalled = self.now - self.last > 1.25
-      if stalled || self.now - self.started > 120 || self.focusOK?() != true
-        || !self.provider.running
+      if stalled || self.focusOK?() != true
+        || (!self.usingSkydive && (self.now - self.started > 120 || !self.provider.running))
       {
         // A frozen phone may never get a chance to play its warning.
         let warn = stalled && self.live && !self.finishing
@@ -307,11 +333,11 @@ final class VoiceBridge {
       }
     }
     change?(true)
-    return ["ok": true]
+    return ["ok": true, "voiceMode": usingSkydive ? "skydive" : "wispr"]
   }
   func handle(_ msg: Message, id: UUID, phone: String) -> Fields {
     guard id == owner, phone == peer, !finishing else {
-      return ["error": "Voice stopped. Check the text field on your Mac."]
+      return ["error": "Voice stopped. Check your Mac."]
     }
     if msg.op == "voiceEnd" {
       if live && msg.confirmation == "interrupted" {
@@ -355,9 +381,15 @@ final class VoiceBridge {
       return ["ok": true, "listening": false]
     }
     if last >= nextCheck {
-      nextCheck = last + 0.08
+      nextCheck = last + (usingSkydive ? 0.12 : 0.08)
       let listening = output.receiving
-      if !listening && (live || last - started > 2) {
+      if !listening && (live || last - started > (usingSkydive ? 3.5 : 2)) {
+        if usingSkydive {
+          let issue = live ? "Skydive stopped listening or the Mac input changed." :
+            "Skydive hasn’t picked up the phone. Check Voice on your Mac."
+          stop()
+          return ["error": issue]
+        }
         stop()
         return [
           "error": "In Wispr Flow, choose AirControl Mic (Virtual) and set Push to talk to Fn.",
@@ -377,8 +409,10 @@ final class VoiceBridge {
     timer?.invalidate()
     timer = nil
     guard active else { return }
-    provider.release()
+    if !usingSkydive { provider.release() }
     output.stop()
+    output = flowOutput
+    usingSkydive = false
     focusOK = nil
     owner = nil
     peer = nil

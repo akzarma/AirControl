@@ -162,11 +162,13 @@ export function microphone(box, model, channel, send, direct = false) {
 
 // The voice sheet and Screen View use the same mic lifecycle. Each instance
 // owns its audio tracks and socket, including a pending permission request.
-export function dictation(button, channel, send, { say, blockEdits, needsInput, takeManual }) {
+export function dictation(button, channel, send, { say, blockEdits, needsInput, takeManual, skydive = false }) {
   let run,
     disposed = false;
   const startLabel = button.getAttribute("aria-label");
+  const startIcon = button.querySelector("use").getAttribute("href");
   function release(r, interrupted = false) {
+    r.awake?.release().catch(() => {});
     clearTimeout(r.timeout);
     clearInterval(r.monitor);
     if (r.node) {
@@ -204,10 +206,10 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
     }
     button.classList.remove("listening", "preparing");
     button.setAttribute("aria-label", startLabel);
-    button.querySelector("use").setAttribute("href", "#i-mic");
+    button.querySelector("use").setAttribute("href", startIcon);
     button.disabled = false;
     blockEdits(false);
-    if (!disposed) say(interrupted ? "Dictation stopped" : title, note, interrupted);
+    if (!disposed) say(interrupted ? (skydive ? "Skydive mic stopped" : "Dictation stopped") : title, note, interrupted);
   }
   function push(r, op, extra) {
     if (r.socket?.readyState !== WebSocket.OPEN) return false;
@@ -221,7 +223,7 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
     if (!r || r.finishing) return;
     r.finishing = true;
     release(r);
-    if (!r.accepted || !push(r, "voiceEnd")) return reset();
+    if (!r.accepted || !push(r, "voiceEnd")) return skydive ? reset("Mic off", "") : reset();
     button.disabled = true;
     say("Finishing…", "Waiting for the Mac.");
     r.timeout = setTimeout(() => {
@@ -233,7 +235,7 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
     silenceWarning();
     const r = (run = { waiting: [], accepted: false, live: false });
     blockEdits(true);
-    button.setAttribute("aria-label", "Stop dictation");
+    button.setAttribute("aria-label", skydive ? "Stop Skydive mic" : "Stop dictation");
     button.querySelector("use").setAttribute("href", "#i-stop");
     button.classList.add("preparing");
     say("Connecting…", "Allow the microphone if asked.");
@@ -261,13 +263,13 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
         if (run === r) reset("Still waiting for the mic", "Allow microphone access, then tap to try again.");
       }, 30000);
       const [target] = await Promise.all([
-        send("keyboardTarget"),
+        skydive ? null : send("keyboardTarget"),
         mic,
         ctx.resume(),
         ctx.audioWorklet.addModule("/mic-worklet.js?v=" + version),
       ]);
       if (run !== r) return;
-      if (!target?.target || target.editable === false)
+      if (!skydive && (!target?.target || target.editable === false))
         return reset(
           "Choose a text field",
           target?.error || "Click a regular text field on the Mac and tap the mic again.",
@@ -294,15 +296,15 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
           ws.close();
           return;
         }
-        say("Starting Wispr Flow…", "Wait for the red microphone.");
-        push(r, "voiceStart", {
+        say(skydive ? "Connecting to Skydive…" : "Starting Wispr Flow…", "Wait for the red microphone.");
+        push(r, "voiceStart", skydive ? { voiceMode: "skydive" } : {
           target: target.target,
           ...(takeManual?.() ? { confirmation: "manualInput" } : {}),
         });
       };
       ws.onclose = ws.onerror = fail;
       clearTimeout(r.timeout);
-      r.timeout = setTimeout(fail, 4500);
+      r.timeout = setTimeout(fail, skydive ? 6500 : 4500);
       ws.onmessage = ({ data }) => {
         if (run !== r) return;
         const request = r.waiting.shift();
@@ -329,12 +331,13 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
         if (request.op === "voiceEnd") {
           clearTimeout(r.timeout);
           r.timeout = setTimeout(() => {
-            if (run === r) reset("Stopped", "Tap to dictate again.");
+            if (run === r) reset("Stopped", skydive ? "Phone mic off. Skydive may still hear your Mac." : "Tap to dictate again.");
           }, 125);
           return;
         }
         if (r.finishing) return;
         if (request.op === "voiceStart") {
+          if (skydive && reply.voiceMode !== "skydive") return reset("Update AirControl", "Update AirControl on your Mac.");
           r.accepted = true;
           r.input.connect(r.node);
           r.node.connect(ctx.destination);
@@ -345,19 +348,25 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
             if (r.waiting.length && now - r.waiting[0].at > 850) return fail();
             if (r.track.readyState === "ended" || now - r.lastAudio > 850)
               return reset("Audio stopped", "Mic interrupted. Tap the mic to retry.");
-            if (r.live && now - r.since >= 117000)
+            if (!skydive && r.live && now - r.since >= 117000)
               reset("Time limit reached", "Time limit reached. Tap the mic to continue.");
           }, 150);
         }
         if (r.live && reply.listening === false)
-          return reset("Voice stopped", "Flow stopped listening. Tap the mic to retry.");
+          return reset("Voice stopped", skydive ? "Check Skydive on the Mac." : "Flow stopped listening. Tap the mic to retry.");
         if (reply.listening && !r.live) {
           clearTimeout(r.timeout);
           r.live = true;
           r.since = performance.now();
           button.classList.remove("preparing");
           button.classList.add("listening");
-          say("Listening…", "Speaking into " + target.targetName + " · Tap to stop");
+          if (skydive) {
+            say("Skydive mic on", "Tap to stop");
+            navigator.wakeLock?.request("screen").then((lock) => {
+              if (run === r && !r.finishing && !document.hidden) r.awake = lock;
+              else return lock.release();
+            }).catch(() => {});
+          } else say("Listening…", "Speaking into " + target.targetName + " · Tap to stop");
         }
       };
       r.node.port.onmessage = ({ data }) => {

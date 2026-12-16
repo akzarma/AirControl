@@ -476,6 +476,15 @@ struct AirWindow: View {
               )) { Text("Unlock Mac").frame(maxWidth: .infinity, alignment: .leading) }
               .disabled(!phone.canViewScreen)
               .help("Request sign-in with the Mac password. Enable Screen Sharing for your account in System Settings → General → Sharing.")
+              Toggle(isOn: Binding(
+                get: { phone.canUseSkydive },
+                set: { enabled in
+                  do { try model.session.allowSkydive(phone, enabled) }
+                  catch { model.failure = true }
+                }
+              )) { Text("Skydive mic").frame(maxWidth: .infinity, alignment: .leading) }
+              .disabled(phone.pointer != true)
+              .help("Allow this phone to speak to ChatGPT Skydive when it’s listening on your Mac.")
             }.toggleStyle(.switch).controlSize(.small).font(.callout)
             Divider()
           }

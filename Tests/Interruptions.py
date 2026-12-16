@@ -24,7 +24,7 @@ window.mockMic = MediaDevices.prototype.getUserMedia = async () => {
   if (window.denied) throw new DOMException("Test denial", "NotAllowedError");
   const ctx = new AudioContext();
   const source = ctx.createConstantSource(), out = ctx.createMediaStreamDestination();
-  source.offset.value = 0;
+  source.offset.value = window.testPhoneAudio ? 0.13 : 0;
   source.connect(out);
   source.start();
   await ctx.resume();
@@ -271,7 +271,79 @@ def check(browser, engine, folder, cfg):
     assert not errors, errors
     lines = log.read_text().splitlines()
     assert lines.count("Pressed") == lines.count("Released"), lines
+    skydive(page, folder, engine, log)
+    assert not errors, errors
     page.close()
+
+
+def skydive(page, folder, engine, log):
+    previous = log.read_text().count("Pressed")
+    (folder / "skydive").touch()
+    page.set_viewport_size({"width": 393, "height": 793})
+    home = page.locator("#skydiveMic")
+    expect(home).to_be_visible()
+    expect(home).to_have_text("Skydive mic")
+    expect(page.locator("#padMic")).to_be_hidden()
+    page.evaluate("window.testPhoneAudio=true; notes.length = buzz.length = 0")
+    home.tap()
+    expect(page.locator("#skydiveHelp")).to_contain_text("Saved Devices")
+    assert page.evaluate("track.readyState === 'ended'")
+    (folder / "enableSky").touch()
+    expect(page.locator("#startSkydive")).to_be_visible()
+    page.tap("#close")
+    page.screenshot(path=folder / "skydive.png", animations="disabled")
+    (folder / "busyMic").touch()
+    home.tap()
+    expect(page.locator("#notice")).to_contain_text("Another app")
+    (folder / "busyMic").unlink()
+    expect(home).to_have_attribute("aria-pressed", "false")
+
+    def listen():
+        home.tap()
+        expect(page.locator("#skydiveMic.listening")).to_have_count(1)
+        expect(home).to_have_text("Stop mic")
+        assert page.evaluate("track.readyState === 'live'")
+
+    listen()
+    page.wait_for_timeout(450)
+    assert "Received phone samples" in log.read_text()
+    if os.environ.get("SKYDIVE_LONG") and engine == "webkit":
+        page.wait_for_timeout(123000)
+        expect(page.locator("#skydiveMic.listening")).to_have_count(1)
+        print("Skydive stayed live across the Flow time limit")
+    page.screenshot(path=folder / "skydive-live.png", animations="disabled")
+    page.tap("#screenShortcut")
+    expect(page.locator("#screenSkydive.listening")).to_be_visible()
+    expect(page.locator("#screenMic")).to_have_attribute("inert", "")
+    page.tap("#screenSkydive")
+    expect(home).to_have_attribute("aria-pressed", "false")
+    assert page.evaluate("track.readyState === 'ended' && !notes.length")
+    assert "Input: Laptop" in log.read_text()
+    page.tap("#screenSkydive")
+    expect(page.locator("#screenSkydive.listening")).to_be_visible()
+    (folder / "disconnected").touch()
+    expect(page.locator("#screenStatus")).to_contain_text("Skydive mic stopped")
+    (folder / "disconnected").unlink()
+    page.tap("#screenExit")
+    listen()
+    restored = log.read_text().count("Input: Laptop")
+    (folder / "userChanged").touch()
+    expect(home).to_have_attribute("aria-pressed", "false")
+    assert log.read_text().count("Input: Laptop") == restored
+    (folder / "userChanged").unlink()
+    listen()
+    page.evaluate("background(true)")
+    assert page.evaluate("track.readyState === 'ended'")
+    page.evaluate("background(false)")
+    expect(page.locator("#remote")).to_be_visible()
+    expect(home).to_have_attribute("aria-pressed", "false")
+    listen()
+    (folder / "disableSky").touch()
+    expect(home).to_have_attribute("aria-pressed", "false")
+    assert page.evaluate("track.readyState === 'ended'")
+    assert "Field requested" not in log.read_text()
+    assert log.read_text().count("Pressed") == previous
+    print(engine, "Skydive PCM, no Fn or field, consent, other reader, restore, screen, manual input, background and revoke passed")
 
 
 with sync_playwright() as pw:

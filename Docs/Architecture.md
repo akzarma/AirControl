@@ -149,6 +149,16 @@ Safari and Home Screen apps have separate local storage. On HTTPS, `prepareInsta
 
 In local profile mode the initial certificate is public and delivered over HTTP. Check all 32 fingerprint bytes on the iPhone against the Mac before installing or trusting it. Enabling trust affects the iPhone system-wide. [Apple describes this step](https://support.apple.com/en-us/102390). A certificate warning, mismatch or unexpected profile is a reason to stop. The server certificate lasts 364 days. A changed hostname or expired certificate needs a new setup. Remove the old iPhone profile manually. The phone pairs the secure address separately.
 
+### Skydive mic
+
+[Skydive](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) uses live microphone input across apps. The [phone control](../Web/skydive.js) shares one recording session with the Screen View waveform. It requests a screen wake lock during live audio and releases it when the stream stops. The secure Voice socket carries a distinct `voiceMode` of `skydive` on Start. The client requires a matching acknowledgement. No target lookup, Fn shortcut, text injection or dictation timeout runs in this mode.
+
+Only a phone with the per-device Skydive grant and mouse permission may send audio to an unlocked Mac. The [Mac input adapter](../Host/SkydiveInput.swift) checks Core Audio input clients before switching the default, rejects competing recorders and remembers the prior device UID for recovery. It waits for a Skydive reader on the virtual device. Until then the client sends silence. On stop it flushes queued samples and restores the prior input only if the virtual device is still selected. There is no automatic restart. Mute or stop Skydive itself on the Mac to end its own listening session.
+
+The optional [input-only HAL driver](../Tools/PhoneMic/PhoneMic.cpp) receives ten-millisecond blocks through a Core Audio property. Its bounded buffer holds at most 80 ms. The callback emits silence on underrun and discards stale packets. It has no network or recording functionality. Like other system inputs it can be selected by local microphone clients. The installer is bundled in the app and installed separately with local administrator approval. The build pins [libASPL](https://github.com/gavv/libASPL/tree/47f688ed6bb637ab8b7f4b36864734b2b1f69b6b) by commit and archive digest, and includes its licenses. Distribution builds can set `INSTALLER_IDENTITY` to a Developer ID Installer identity.
+
+Run `bash Tests/phonemic.sh` to unpack and exercise the signed driver without installing it. Run `SKYDIVE_LONG=1 bash Tests/voice.sh --interruptions` to drive the phone UI against synthetic audio and a simulated Skydive reader past the dictation time limit. These checks cannot confirm that a particular ChatGPT release selects the device. For that check, use an approved phone and observe Skydive’s voice meter, then confirm the input in Mac Sound settings after stopping.
+
 ### Dictation
 
 1. The trackpad shortcut or a tap in the [mic sheet](../Web/voice.js) starts microphone permission, an interactive Web Audio context and a check of the selected field. The [AudioWorklet](../Web/mic-worklet.js) averages input into 24 kHz mono, 16-bit PCM. Each 10 ms frame carries 240 samples. It never plays the input through the phone speaker.

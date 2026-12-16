@@ -34,6 +34,7 @@
 | Adjust brightness | Swipe **Brightness** left or right, or tap for the full 0–100% slider. The MacBook display takes priority when connected to a TV. Other monitors may need their own controls. |
 | Type or paste | Click a regular text field on the Mac. Open the keyboard next to Screen View, type or paste, check the destination and tap the up arrow to send. Expand **Special keys** for Copy, Paste, Cut, Select All, Undo, Redo and navigation. These act immediately. |
 | Dictate into a Mac field | Set up [Voice with Wispr Flow](#voice-with-wispr-flow), then tap the mic in the trackpad corner. |
+| Talk to ChatGPT across Mac apps | Tap [Skydive mic](#skydive-mic) beside the keyboard or the waveform in Screen View. |
 | Adjust feedback | Open **… → Trackpad settings → Haptic feedback**. Direct taps can tick on supported phones. iOS controls the strength. |
 | Navigate a player | Select **Arrows** to reveal the directional pad and Return. Hold an arrow to repeat. Back sends Escape. |
 | Screen View | Tap the display icon beside **Keyboard** to see your Mac in landscape. Swipe to move the pointer. |
@@ -100,11 +101,26 @@ Turn the phone sideways. If portrait lock is on, hold the top of the phone to yo
 
 - **×** closes Screen View and stops the microphone.
 - **Mic** starts Wispr Flow in the focused Mac text field. Use the secure [Voice setup](#voice-with-wispr-flow). Speak when the button turns red, then tap it again to stop.
+- **Waveform** starts or stops the [Skydive mic](#skydive-mic). You can also start it before entering Screen View.
 - **Return** presses Enter. **Delete** removes selected text or the character before the cursor. Both work in editable fields once dictation stops.
 
 Switching apps, locking the Mac or disconnecting also ends the stream. Use **×** on the phone to leave Screen View and return to the remote. **Revoke Screen View** on the Mac removes screen access for that device. Revoking it or turning off mouse control also ends that device’s Apple Screen Sharing connection, which can lock the Mac again.
 
 Joining never starts capture. Capture starts when the device opens Screen View. Only one device can view at once. AirControl keeps frames in memory and sends no display audio. Use this only on trusted networks. The secure Voice icon also supports Screen View. Protected video may appear black.
+
+## Skydive mic
+
+Use your iPhone as the microphone for [Skydive in ChatGPT for Mac](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac). You can talk continuously while watching the Mac in Screen View. Skydive must be available on your account. Complete its setup on your Mac first.
+
+1. Open **AirControl → Voice** on the Mac. Enable Voice if needed. Choose **Install Skydive Mic** and approve the bundled installer once. If the input doesn’t appear in Sound settings, restart your Mac.
+2. In **Saved Devices**, enable **Skydive mic** for your iPhone. Check the device tag if several phones have the same name. Nearby enrollment alone never grants this permission.
+3. Open **Skydive** in ChatGPT on the Mac and switch to Voice. In the secure AirControl web app, tap **Skydive mic**. Allow microphone access. Speak when the button turns red.
+
+The phone stays awake where supported. Keep AirControl in the foreground. Tap the red Stop button to return to your usual Mac input. A manual input change takes priority. AirControl stops forwarding if the phone goes into the background, the Mac locks, the receiver disappears or the connection breaks.
+
+**Stopping the phone mic leaves Skydive running.** It may hear your Mac’s usual microphone again. Mute Skydive on the Mac to end listening. Background listening counts toward ChatGPT usage, and Skydive can act while you speak. Keep the Mac screen in view.
+
+The virtual input temporarily becomes the Mac’s default. Close other apps using the microphone first. The phone sends audio to the Mac over AirControl’s secure connection. ChatGPT handles what it receives according to your settings. AirControl saves no audio or transcript. This mode is experimental.
 
 ## Voice with Wispr Flow
 
@@ -194,12 +210,14 @@ Run `./package.sh` to build a universal disk image with an Applications shortcut
 python3 -m pip install playwright
 python3 -m playwright install webkit chromium
 bash Tests/run.sh
+bash Tests/phonemic.sh
 ```
 
 Tests cover the native timeline and text checks, plus a loopback simulator for pairing, saved settings, gestures, explicit Send, playback, the walkthrough, lock confirmation and reconnection. The remote tests use simulated actions. Screen View tests use synthetic images to check both orientations, the sidebar, editing, gestures, access changes and cleanup. The interruption suite runs the screen and dictation together with a simulated microphone. To check the audio path on macOS 15+, run the following with AirControl and Flow idle.
 
 ```sh
 bash Tests/voice.sh --interruptions
+SKYDIVE_LONG=1 bash Tests/voice.sh --interruptions
 bash Tests/voice.sh --connections
 VOICE_WEBKIT=1 bash Tests/voice.sh
 bash Tests/voice.sh

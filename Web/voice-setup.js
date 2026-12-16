@@ -1,11 +1,11 @@
 // Keep the single-use QR invite in memory. Hand it off only after this
 // browser has confirmed that it trusts the secure address.
-export function voiceSetup(container, host, invite, skip, expectedKey) {
+export function voiceSetup(container, host, invite, skip, expectedKey, title = "Voice with Wispr Flow") {
   const group = document.createElement("div");
   group.className = "voiceSetup";
   group.innerHTML =
     '<div class="logo glass"><svg><use href="#i-mic"/></svg></div>' +
-    "<h1>Voice with Wispr Flow</h1>" +
+    "<h1></h1>" +
     '<p role="status">Checking this Mac…</p>' +
     '<div class="trustSteps" hidden>' +
     '<a class="primary" href="/aircontrol.cer">Download certificate</a>' +
@@ -14,6 +14,7 @@ export function voiceSetup(container, host, invite, skip, expectedKey) {
     '<button class="tip">Already trusted? Open remote</button>' +
     '<a class="tip" hidden>Open secure address</a></div>';
   container.append(group);
+  group.querySelector("h1").textContent = title;
   const note = group.querySelector("p");
   const steps = group.querySelector(".trustSteps");
   const [download, direct] = group.querySelectorAll("a");

@@ -46,6 +46,7 @@ fi
 codesign --force --sign "$identity" --options runtime "$timestamp" "$app/Contents/Helpers/lancert"
 codesign --force --sign "$identity" --options runtime "$timestamp" "$app/Contents/Helpers/AirControlAway"
 codesign --force --sign "$identity" --options runtime "$timestamp" "$app/Contents/Helpers/AirControlWiFi"
+bash Tools/PhoneMic/build.sh "$resources" "$scratch/PhoneMic" "$identity" "$timestamp" $archs
 codesign --force --sign "$identity" --options runtime "$timestamp" "$app"
 codesign --verify --all-architectures --strict --deep "$app"
 

@@ -139,7 +139,7 @@ with log.open("w") as out:
                     "aria-label", "Retry microphone access"
                 )
                 expect(page.locator("#voiceDescription")).to_contain_text(
-                    "Website Settings"
+                    "AirControl in iPhone Settings"
                 )
                 assert page.evaluate("window.micCalls") == i
                 assert "Pressed" not in log.read_text()

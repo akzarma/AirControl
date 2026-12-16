@@ -39,6 +39,19 @@ import Foundation
     defer { AudioDeviceDestroyIOProcID(device, proc) }
     guard AudioDeviceStart(device, proc) == 0 else { exit(1) }
     defer { AudioDeviceStop(device, proc) }
+    // Exercise the same live process-to-input check as SkydiveInput using
+    // only this disposable receiver. Do not inspect other apps' audio.
+    var recognized = false
+    for _ in 0..<25 {
+      if let reader = try? AudioHardwareSystem.shared.process(for: getpid()),
+        (try? reader.isRunningInput) == true,
+        hasInputReader(device) {
+        recognized = true
+        break
+      }
+      usleep(40_000)
+    }
+    guard recognized else { print("Could not verify the process and input device"); exit(1) }
     print("Receiver ready")
     fflush(stdout)
     let deadline = Date().addingTimeInterval(35)

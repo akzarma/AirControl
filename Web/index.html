@@ -115,6 +115,9 @@
             stroke="none"
           />
         </symbol>
+        <symbol id="i-waveform" viewBox="0 0 24 24">
+          <path d="M2.5 10v4M7.25 6v12M12 2v20M16.75 7v10M21.5 10v4" stroke-width="2.55" stroke-linecap="round"/>
+        </symbol>
         <symbol id="i-mic" viewBox="0 0 24 24">
           <rect x="8" y="1.5" width="8" height="13" rx="4" fill="currentColor" stroke="none" />
           <path d="M4.8 10.5a7.2 7.2 0 0 0 14.4 0M12 18v4.2m-3.8 0h7.6" stroke-width="1.75" />
@@ -352,6 +355,9 @@
             <button class="round" id="mic" data-show="voice" aria-label="Voice typing">
               <svg><use href="#i-mic" /></svg>
             </button>
+            <button id="skydiveMic" hidden aria-label="Skydive mic" aria-pressed="false">
+              <svg aria-hidden="true"><use href="#i-waveform" /></svg><span>Skydive mic</span>
+            </button>
             <button class="round" id="keyboard" data-show="keyboard" aria-label="Keyboard">
               <svg><use href="#i-keyboard" /></svg>
             </button>
@@ -430,6 +436,9 @@
           <button id="screenMic" aria-label="Start dictation with Wispr Flow" disabled>
             <svg><use href="#i-mic" /></svg>
           </button>
+          <button id="screenSkydive" hidden aria-label="Skydive mic" aria-pressed="false">
+            <svg><use href="#i-waveform" /></svg>
+          </button>
           <button id="screenReturn" aria-label="Enter" disabled>
             <svg><use href="#i-return" /></svg>
           </button>
@@ -470,6 +479,9 @@
     <dialog id="sheet" aria-labelledby="sheetTitle">
       <div class="sheetHead">
         <h2 id="sheetTitle" tabindex="-1" autofocus></h2>
+        <button id="stopSkydive" class="round" aria-label="Stop Skydive mic" hidden>
+          <svg><use href="#i-stop" /></svg>
+        </button>
         <button class="round glass" id="close" aria-label="Close">
           <svg><use href="#i-x" /></svg>
         </button>

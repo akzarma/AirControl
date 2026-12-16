@@ -1,0 +1,141 @@
+import AppKit
+import CoreAudio
+
+// Skydive listens across apps. There is no focused field or keystroke to
+// track. Wait for the actual input client before forwarding any phone PCM.
+struct SkydiveRoute {
+  static let uid = "app.aircontrol.skydive.input.v1"
+  struct Listeners {
+    var skydive = false
+    var onPhone = false
+    var other = false
+  }
+  let installed: () -> Bool
+  let current: () -> String?
+  let select: (String) throws -> Void
+  let running: () -> Bool
+  let listeners: () -> Listeners?
+  let send: (Data) -> Bool
+  let remember: (String?) -> Void
+}
+
+final class SkydiveInput: MicrophoneSink {
+  struct Issue: LocalizedError {
+    let errorDescription: String?
+    init(_ reason: String) { errorDescription = reason }
+  }
+  private let route: SkydiveRoute
+  private var previous: String?
+  private var started = false
+  init(_ route: SkydiveRoute) { self.route = route }
+
+  func start() throws {
+    guard route.installed() else { throw Issue("On your Mac, open AirControl → Voice → Install Skydive Mic.") }
+    guard route.running(), let readers = route.listeners(), readers.skydive else {
+      throw Issue("Open Skydive in ChatGPT and switch to Voice on your Mac.")
+    }
+    guard !readers.other else { throw Issue("Another app is using the Mac microphone. Close it and try again.") }
+    guard let prior = route.current() else { throw Issue("Check Sound → Input on your Mac.") }
+    guard route.send(Data()) else { throw Issue("Check the Skydive mic installation on your Mac.") }
+    started = true
+    if prior != SkydiveRoute.uid {
+      previous = prior
+      route.remember(prior)
+      do { try route.select(SkydiveRoute.uid) }
+      catch {
+        stop()
+        throw Issue("Couldn’t switch the Mac input to AirControl Skydive Mic.")
+      }
+    }
+  }
+  var receiving: Bool {
+    guard started, route.running(), route.current() == SkydiveRoute.uid,
+      let readers = route.listeners() else { return false }
+    return readers.skydive && readers.onPhone && !readers.other
+  }
+  func write(_ data: Data) -> Bool {
+    started && data.count == VoicePCM.byteCount && route.send(data)
+  }
+  func stop() {
+    guard started else { return }
+    started = false
+    _ = route.send(Data())
+    if let previous {
+      Self.restore(previous, route: route)
+      self.previous = nil
+    }
+  }
+  // A physical device or user selection made mid-stream takes priority.
+  static func restore(_ previous: String, route: SkydiveRoute) {
+    guard let selected = route.current() else { return }
+    if selected == SkydiveRoute.uid {
+      do { try route.select(previous) } catch { return }
+    }
+    route.remember(nil)
+  }
+  deinit { stop() }
+}
+
+@available(macOS 15.0, *)
+enum SkydiveAudio {
+  private static let app = "com.openai.sky.dive"
+  private static let helper = "com.openai.sky.dive.agent"
+  private static let key = "skydivePreviousInput"
+  private static let system = AudioHardwareSystem.shared
+  private static var input: AudioHardwareDevice? { try? system.device(forUID: SkydiveRoute.uid) }
+  private static var feed: AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: 0x61637631, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0) // acv1
+  }
+  static var installed: Bool {
+    var property = feed
+    guard let device = input, (try? device.canBeDefaultInputDevice) == true else { return false }
+    return AudioObjectHasProperty(device.id, &property)
+  }
+  static var running: Bool {
+    !NSRunningApplication.runningApplications(withBundleIdentifier: app).isEmpty
+  }
+  private static func listeners() -> SkydiveRoute.Listeners? {
+    guard let clients = try? system.processes, let id = input?.id else { return nil }
+    var result = SkydiveRoute.Listeners()
+    for process in clients where (try? process.isRunningInput) == true {
+      guard let pid = try? process.pid,
+        let name = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? (try? process.bundleID),
+        name == app || name == helper
+      else {
+        result.other = true
+        continue
+      }
+      result.skydive = true
+    }
+    // The driver is input-only. Check for a real reader as well as the
+    // active Skydive process and reject any competing input client.
+    result.onPhone = result.skydive && !result.other && hasInputReader(id)
+    return result
+  }
+  static var route: SkydiveRoute {
+    SkydiveRoute(
+      installed: { installed }, current: { try? system.defaultInputDevice?.uid },
+      select: { uid in
+        guard let device = try system.device(forUID: uid), try device.canBeDefaultInputDevice else {
+          throw SkydiveInput.Issue("Microphone unavailable.")
+        }
+        try system.setDefaultInputDevice(device)
+      },
+      running: { running }, listeners: listeners,
+      send: { data in
+        guard let device = input else { return false }
+        var address = feed
+        let packet: CFPropertyList = data as CFData
+        return withUnsafePointer(to: packet) {
+          AudioObjectSetPropertyData(device.id, &address, 0, nil,
+            UInt32(MemoryLayout<CFPropertyList>.size), $0) == noErr
+        }
+      },
+      remember: { UserDefaults.standard.set($0, forKey: key) })
+  }
+  static func recoverInput() {
+    if let prior = UserDefaults.standard.string(forKey: key) {
+      SkydiveInput.restore(prior, route: route)
+    }
+  }
+}

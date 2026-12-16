@@ -113,7 +113,10 @@ def exercise(browser, name, folder, log):
         assert rail["y"] + rail["height"] <= app.viewport_size["height"]
         axis, length = ("y", "height") if rotated else ("x", "width")
         assert rail[axis] + rail[length] < picture[axis], (rail, picture)
-        buttons = tools.locator("button")
+        # This fixture advertises no Skydive support. Older hosts retain
+        # their four controls and never expose an unavailable input.
+        expect(tools.locator("#screenSkydive")).to_be_hidden()
+        buttons = tools.locator("button:visible")
         expect(buttons).to_have_count(4)
         for button in buttons.all():
             expect(button).to_be_enabled()

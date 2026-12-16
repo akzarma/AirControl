@@ -181,8 +181,10 @@ final class AppModel: ObservableObject {
   private func ensureBridge() throws {
     guard voiceBridge == nil else { return }
     let mic = try PhoneMicrophone()
-    let bridge = VoiceBridge(mic, provider: WisprFlow())
-    mic.onFailure = { [weak bridge] in bridge?.stop() }
+    let bridge = VoiceBridge(mic, provider: WisprFlow(), skydive: SkydiveInput(SkydiveAudio.route))
+    mic.onFailure = { [weak bridge] in
+      if bridge?.usingSkydive == false { bridge?.stop() }
+    }
     bridge.change = { [weak self] value in self?.speaking = value }
     bridge.interruptionAlert = { AudioServicesPlayAlertSound(kSystemSoundID_UserPreferredAlert) }
     voiceBridge = bridge
@@ -407,10 +409,21 @@ final class AppModel: ObservableObject {
       return ["error": "Enable Voice on the Mac first."]
     }
     if message.op == "voiceStart" {
+      if message.voiceMode == "skydive" {
+        guard message.target == nil, message.confirmation == nil else {
+          return ["error": "Invalid Skydive mic request."]
+        }
+        return bridge.start(id: stream, phone: phone, mode: "skydive") { [weak self] in
+          guard let self, self.running, self.voiceReady, self.controls.permission,
+            !self.controls.locked else { return false }
+          return self.session.phones.contains { $0.owns(phone) && $0.canUseSkydive }
+        }
+      }
       guard let check = controls.voiceFocus(message.target) else {
         return ["error": "Click a normal text field on your Mac, then tap the mic again."]
       }
-      return bridge.start(id: stream, phone: phone, manual: message.confirmation == "manualInput") {
+      return bridge.start(id: stream, phone: phone, manual: message.confirmation == "manualInput",
+        mode: message.voiceMode) {
         [weak self] in
         guard let self,
           self.session.phones.contains(where: { $0.owns(phone) && $0.pointer == true })
@@ -431,6 +444,9 @@ final class AppModel: ObservableObject {
     try self.init(support: root.appendingPathComponent("AirControl", isDirectory: true), web: website)
   }
   init(support: URL, web: URL) throws {
+    #if !AIRCONTROL_TEST
+      if #available(macOS 15, *) { SkydiveAudio.recoverInput() }
+    #endif
     self.support = support
     self.web = web
     session = try Pairing(folder: support)
@@ -469,6 +485,9 @@ final class AppModel: ObservableObject {
       result["voiceEnabled"] = self.voiceReady
       if self.voiceReady, let bridge = self.voiceBridge {
         result["flowRunning"] = bridge.running
+        if #available(macOS 15, *) {
+          result["skydive"] = !SkydiveAudio.installed ? "install" : SkydiveAudio.running ? "ready" : "open"
+        }
         if self.lanVoiceReady { result["voiceHost"] = self.automaticHost ?? self.local?.host }
       }
       return result

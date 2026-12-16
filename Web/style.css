@@ -2068,3 +2068,43 @@ dialog {
   #sharing .sheetHead { padding-block: 12px; }
   #sharingLogin { gap: 8px; }
 }
+
+/* Keep the named mic button on the same row as Keyboard and Screen View. */
+.context:has(#skydiveMic:not([hidden])) {
+  gap: clamp(6px, 2.5vw, 14px);
+  container-type: inline-size;
+}
+#skydiveMic {
+  height: 44px;
+  min-width: 0;
+  padding: 0 15px;
+  gap: 8px;
+  border-radius: 24px;
+  font-size: 15px;
+  font-weight: 580;
+  letter-spacing: -0.24px;
+  white-space: nowrap;
+}
+#skydiveMic svg, #screenSkydive svg { color: #93ceff; flex-shrink: 0; }
+#screenSkydive { background: #79baff20; }
+#stopSkydive { position: absolute; left: 0; width: 40px; height: 40px; }
+#stopSkydive svg { width: 18px; }
+#skydiveMic.preparing, #screenSkydive.preparing { background: #ffb24b; color: #161617; }
+#stopSkydive, #skydiveMic.listening, #screenSkydive.listening {
+  background: #e3363d;
+  color: white;
+  box-shadow: 0 0 0 calc(2px + 4px * var(--peak, 0)) #ff453a44;
+}
+:is(#skydiveMic, #screenSkydive):is(.preparing, .listening) svg { color: inherit; }
+#screenMic[inert], #padMic:disabled { opacity: 0.44; }
+@container (width < 343px) {
+  #skydiveMic { padding-inline: 11px; font-size: 14px; gap: 6px; }
+  .context:has(.mainKey:not([hidden])) #skydiveMic svg { display: none; }
+}
+@container (width < 306px) {
+  #skydiveMic { padding-inline: 10px; font-size: 13px; }
+  #skydiveMic svg { display: none; }
+}
+@container (height < 263px) {
+  #screenTools:has(#screenSkydive:not([hidden])) { gap: 2px; padding-block: 3px; max-height: 100%; overflow-y: auto; }
+}
