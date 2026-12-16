@@ -142,7 +142,9 @@ private final class FakePush: DictationProvider {
         }
       #endif
       if flag("skydive") {
-        result["skydive"] = flag("missingDriver") ? "install" : flag("skyClosed") ? "open" : "ready"
+        if flag("missingDriver") { result["skydive"] = "install" }
+        else if flag("restartDriver") { result["skydive"] = "restart" }
+        else { result["skydive"] = flag("skyClosed") ? "open" : "ready" }
         provider.running = false
         result["flowRunning"] = false
       }

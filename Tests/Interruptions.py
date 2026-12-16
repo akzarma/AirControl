@@ -278,6 +278,7 @@ def check(browser, engine, folder, cfg):
 
 def skydive(page, folder, engine, log):
     previous = log.read_text().count("Pressed")
+    (folder / "restartDriver").touch()
     (folder / "skydive").touch()
     page.set_viewport_size({"width": 393, "height": 793})
     home = page.locator("#skydiveMic")
@@ -286,6 +287,9 @@ def skydive(page, folder, engine, log):
     expect(page.locator("#padMic")).to_be_hidden()
     page.evaluate("window.testPhoneAudio=true; notes.length = buzz.length = 0")
     home.tap()
+    expect(page.locator("#skydiveHelp")).to_contain_text("Skydive mic is installed. Restart your Mac")
+    expect(page.locator("#startSkydive")).to_be_hidden()
+    (folder / "restartDriver").unlink()
     expect(page.locator("#skydiveHelp")).to_contain_text("Saved Devices")
     assert page.evaluate("track.readyState === 'ended'")
     (folder / "enableSky").touch()

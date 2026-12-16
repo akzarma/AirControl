@@ -17,6 +17,8 @@ export function skydiveMic(getChannel, model, guidance, report) {
       return "Open AirControl in Safari and allow microphone access.";
     if (!m.skydive) return "Update AirControl on your Mac.";
     if (m.skydive === "install") return "On your Mac, open AirControl → Voice → Install Skydive Mic.";
+    if (m.skydive === "restart") return "Skydive mic is installed. Restart your Mac to load it.";
+    if (m.skydive === "unavailable") return "Check AirControl → Voice on your Mac. The Skydive mic is unavailable.";
     if (!m.skydiveAllowed)
       return "On your Mac, open AirControl → Saved Devices and enable Skydive mic for this phone" +
         (m.deviceTag ? " (" + m.deviceTag + ")" : "") + ".";

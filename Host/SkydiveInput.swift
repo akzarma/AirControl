@@ -30,7 +30,7 @@ final class SkydiveInput: MicrophoneSink {
   init(_ route: SkydiveRoute) { self.route = route }
 
   func start() throws {
-    guard route.installed() else { throw Issue("On your Mac, open AirControl → Voice → Install Skydive Mic.") }
+    guard route.installed() else { throw Issue("Check Skydive mic in AirControl → Voice on your Mac.") }
     guard route.running(), let readers = route.listeners(), readers.skydive else {
       throw Issue("Open Skydive in ChatGPT and switch to Voice on your Mac.")
     }
@@ -78,6 +78,19 @@ final class SkydiveInput: MicrophoneSink {
 
 @available(macOS 15.0, *)
 enum SkydiveAudio {
+  enum DriverState {
+    case missing, restart, unavailable, ready
+
+    var instructions: String {
+      switch self {
+      case .missing: return "Install the virtual microphone once."
+      case .restart: return "Microphone installed. Restart your Mac to load it."
+      case .unavailable: return "macOS loaded the microphone, but it isn’t available for Skydive."
+      case .ready: return "Enable Skydive mic for your phone in Saved Devices. Open Skydive in ChatGPT and choose Voice."
+      }
+    }
+  }
+
   private static let app = "com.openai.sky.dive"
   private static let helper = "com.openai.sky.dive.agent"
   private static let key = "skydivePreviousInput"
@@ -86,10 +99,25 @@ enum SkydiveAudio {
   private static var feed: AudioObjectPropertyAddress {
     AudioObjectPropertyAddress(mSelector: 0x61637631, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0) // acv1
   }
-  static var installed: Bool {
+  static var driverState: DriverState {
+    guard let device = input else {
+      // Installer can finish while Core Audio still has its old device list.
+      // Check the payload rather than the receipt, which survives removal.
+      let executable = "/Library/Audio/Plug-Ins/HAL/AirControlMic.driver/Contents/MacOS/AirControlMic"
+      return FileManager.default.isExecutableFile(atPath: executable) ? .restart : .missing
+    }
     var property = feed
-    guard let device = input, (try? device.canBeDefaultInputDevice) == true else { return false }
-    return AudioObjectHasProperty(device.id, &property)
+    guard (try? device.canBeDefaultInputDevice) == true,
+      AudioObjectHasProperty(device.id, &property) else { return .unavailable }
+    return .ready
+  }
+  static var remoteState: String {
+    switch driverState {
+    case .missing: return "install"
+    case .restart: return "restart"
+    case .unavailable: return "unavailable"
+    case .ready: return running ? "ready" : "open"
+    }
   }
   static var running: Bool {
     !NSRunningApplication.runningApplications(withBundleIdentifier: app).isEmpty
@@ -114,7 +142,7 @@ enum SkydiveAudio {
   }
   static var route: SkydiveRoute {
     SkydiveRoute(
-      installed: { installed }, current: { try? system.defaultInputDevice?.uid },
+      installed: { driverState == .ready }, current: { try? system.defaultInputDevice?.uid },
       select: { uid in
         guard let device = try system.device(forUID: uid), try device.canBeDefaultInputDevice else {
           throw SkydiveInput.Issue("Microphone unavailable.")

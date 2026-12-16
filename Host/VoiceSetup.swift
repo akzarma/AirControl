@@ -19,6 +19,32 @@ struct VoiceSetup: View {
   @State private var paired = false
   @State private var openedInstaller = false
 
+  @available(macOS 15.0, *)
+  private func skydiveSetup(_ driver: SkydiveAudio.DriverState) -> some View {
+    HStack(alignment: .top, spacing: 14) {
+      Image(systemName: driver == .ready ? "checkmark.circle.fill" : "waveform")
+        .foregroundStyle(driver == .ready ? Color.green : Color.blue)
+      VStack(alignment: .leading, spacing: 4) {
+        Text("Skydive mic").font(.headline)
+        Text(driver == .missing && openedInstaller
+          ? "Finish the microphone installation in Installer."
+          : driver.instructions)
+          .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+      Spacer()
+      if driver == .missing {
+        Button("Install Skydive Mic") {
+          guard let package = Bundle.main.url(forResource: "AirControlMic", withExtension: "pkg"),
+            NSWorkspace.shared.open(package) else {
+              model.voiceStatus = "Couldn’t open the microphone installer."
+              return
+            }
+          openedInstaller = true
+        }.disabled(model.speaking)
+      }
+    }
+  }
+
   private var travelSetting: some View {
     VStack(alignment: .leading, spacing: 4) {
       Toggle("Follow Wi-Fi changes automatically", isOn: Binding(
@@ -138,29 +164,8 @@ struct VoiceSetup: View {
         if model.automatic?.approved == true { travelSetting }
         if #available(macOS 15.0, *) {
           Divider()
-          HStack(alignment: .top, spacing: 14) {
-            Image(systemName: "waveform").foregroundStyle(.blue)
-            VStack(alignment: .leading, spacing: 4) {
-              Text("Skydive mic").font(.headline)
-              Text(SkydiveAudio.installed
-                ? "Enable Skydive mic in Saved Devices for your phone. Open Skydive in ChatGPT and choose Voice."
-                : openedInstaller ? "Finish installing on this Mac. If the input doesn’t appear, restart your Mac."
-                : "Install the virtual input once. Your usual mic returns when the phone stops streaming.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-            if !SkydiveAudio.installed {
-              Button("Install Skydive Mic") {
-                guard let package = Bundle.main.url(forResource: "AirControlMic", withExtension: "pkg"),
-                  NSWorkspace.shared.open(package) else {
-                    model.voiceStatus = "Couldn’t open the microphone installer."
-                    return
-                }
-                openedInstaller = true
-              }.disabled(model.speaking)
-            } else {
-              Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-            }
+          TimelineView(.periodic(from: .now, by: 1)) { _ in
+            skydiveSetup(SkydiveAudio.driverState)
           }
         }
         HStack {

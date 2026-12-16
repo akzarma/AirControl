@@ -113,7 +113,7 @@ Joining never starts capture. Capture starts when the device opens Screen View. 
 
 Use your iPhone as the microphone for [Skydive in ChatGPT for Mac](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac). You can talk continuously while watching the Mac in Screen View. Skydive must be available on your account. Complete its setup on your Mac first.
 
-1. Open **AirControl → Voice** on the Mac. Enable Voice if needed. Choose **Install Skydive Mic** and approve the bundled installer once. If the input doesn’t appear in Sound settings, restart your Mac.
+1. Open **AirControl → Voice** on the Mac. Enable Voice if needed. Choose **Install Skydive Mic** and approve the bundled installer once. If AirControl shows **Microphone installed. Restart your Mac to load it**, restart the Mac once.
 2. In **Saved Devices**, enable **Skydive mic** for your iPhone. Check the device tag if several phones have the same name. Nearby enrollment alone never grants this permission.
 3. Open **Skydive** in ChatGPT on the Mac and switch to Voice. In the secure AirControl web app, tap **Skydive mic**. Allow microphone access. Speak when the button turns red.
 

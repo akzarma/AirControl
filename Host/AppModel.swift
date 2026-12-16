@@ -486,7 +486,7 @@ final class AppModel: ObservableObject {
       if self.voiceReady, let bridge = self.voiceBridge {
         result["flowRunning"] = bridge.running
         if #available(macOS 15, *) {
-          result["skydive"] = !SkydiveAudio.installed ? "install" : SkydiveAudio.running ? "ready" : "open"
+          result["skydive"] = SkydiveAudio.remoteState
         }
         if self.lanVoiceReady { result["voiceHost"] = self.automaticHost ?? self.local?.host }
       }
