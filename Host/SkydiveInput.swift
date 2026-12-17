@@ -11,6 +11,8 @@ struct SkydiveRoute {
     var onPhone = false
     var other = false
     var checkingVoice = false
+    var tracksDefault = false
+    var isDefault: Bool?
   }
   let installed: () -> Bool
   let current: () -> String?
@@ -27,59 +29,76 @@ struct SkydiveRoute {
 // runs independently of the UI, screen encoder and listener checks.
 private final class SkydivePlayout {
   private let clock = DispatchQueue(label: "app.aircontrol.skydive.playout", qos: .userInteractive)
+  private let lock = NSLock()
   private let send: (Data) -> Bool
   private let driverLead = 5
+  // Only hold the lock for queue bookkeeping. A Core Audio property write can
+  // block, especially while ReplayKit changes streams.
   private var blocks = [Data]()
-  private var timer: DispatchSourceTimer?
-  private var due = 0
+  private var generation = 0
+  private var priming = false
   private var failed = false
   private var overflowed = false
+  // Playback timer state belongs to the driver queue.
+  private var timer: DispatchSourceTimer?
+  private var due = 0
 
   init(send: @escaping (Data) -> Bool) { self.send = send }
 
   func append(_ block: Data) -> Bool {
-    clock.sync {
+    lock.withLock {
       guard !failed else { return false }
-      // Keep the newest speech when a delayed network burst fills the queue.
-      // Restarting the input would lose much more than these stale frames.
       if blocks.count >= 30 {
         blocks.removeFirst(blocks.count - 20)
         overflowed = true
       }
       blocks.append(block)
-      if timer != nil { deliver() } else if blocks.count >= 14 { prime() }
-      return !failed
+      if blocks.count >= 14 { schedulePrime() }
+      return true
     }
   }
 
-  // Refill any slots that came due during a late packet. Without this,
-  // one delayed burst permanently consumes the driver's safety margin.
-  private func deliver() {
-    while due > 0 && !blocks.isEmpty {
-      guard send(blocks.removeFirst()) else { failed = true; return }
+  // Called with the lock held. The host never waits for the driver queue.
+  private func schedulePrime() {
+    guard !priming, !blocks.isEmpty, !failed else { return }
+    priming = true
+    let token = generation
+    clock.async { [weak self] in self?.prime(token) }
+  }
+
+  private func deliver(_ token: Int) {
+    while due > 0 {
+      let next = lock.withLock { () -> Data? in
+        guard token == generation, !failed, !blocks.isEmpty else { return nil }
+        return blocks.removeFirst()
+      }
+      guard let next else { return }
+      guard send(next) else {
+        lock.withLock { if token == generation { failed = true } }
+        return
+      }
       due -= 1
     }
   }
 
-  private func prime() {
-    guard timer == nil, !blocks.isEmpty, !failed else { return }
+  private func prime(_ token: Int) {
+    guard lock.withLock({ token == generation && !failed }) else { return }
     due = driverLead
-    deliver()
-    guard !failed else { return }
+    deliver(token)
     let source = DispatchSource.makeTimerSource(flags: .strict, queue: clock)
     source.schedule(deadline: .now() + VoicePCM.duration, repeating: VoicePCM.duration,
       leeway: .milliseconds(1))
     source.setEventHandler { [weak self] in
-      guard let self, let timer = self.timer, !self.failed else { return }
+      guard let self, let timer = self.timer else { return }
       self.due = min(self.driverLead, self.due + Int(timer.data))
-      self.deliver()
+      self.deliver(token)
     }
     timer = source
     source.resume()
   }
 
   func takeOverflow() -> Bool {
-    clock.sync {
+    lock.withLock {
       let skipped = overflowed
       overflowed = false
       return skipped
@@ -87,20 +106,27 @@ private final class SkydivePlayout {
   }
 
   func finishDelay() -> Double {
-    clock.sync {
-      prime() // Also play short utterances that hadn't reached the prefill.
+    lock.withLock {
+      schedulePrime()
       return Double(blocks.count) * VoicePCM.duration + 0.09
     }
   }
 
   func cancel() {
-    clock.sync {
-      timer?.cancel()
-      timer = nil
-      due = 0
+    lock.withLock {
+      generation += 1
+      priming = false
       blocks.removeAll()
       failed = false
       overflowed = false
+      // Serialize the flush after any in-progress write and before the next
+      // session's first write. Late callbacks cannot dequeue newer audio.
+      clock.async { [self] in
+        timer?.cancel()
+        timer = nil
+        due = 0
+        _ = send(Data())
+      }
     }
   }
 }
@@ -141,7 +167,6 @@ final class SkydiveInput: MicrophoneSink {
   }
   private func selectPhoneInput() throws {
     guard let prior = route.current() else { throw Issue("Check Sound → Input on your Mac.") }
-    guard route.send(Data()) else { throw Issue("Check the Skydive mic installation on your Mac.") }
     if prior != SkydiveRoute.uid {
       previous = prior
       route.remember(prior)
@@ -157,12 +182,13 @@ final class SkydiveInput: MicrophoneSink {
   var receiving: Bool { readerState == .ready }
   var readerState: VoiceReaderState {
     guard started, route.running() else { return .stopped }
-    if selected {
-      guard let current = route.current() else { return .waiting }
-      guard current == SkydiveRoute.uid else { return .stopped }
-    }
     guard let readers = route.listeners() else { return .waiting }
     if readers.other { return .stopped }
+    if selected {
+      let onDefault = readers.tracksDefault ? readers.isDefault : route.current().map { $0 == SkydiveRoute.uid }
+      guard let onDefault else { return .waiting }
+      guard onDefault else { return .stopped }
+    }
     if !selected && readers.skydive {
       do { try selectPhoneInput() }
       catch { return .stopped }
@@ -172,7 +198,6 @@ final class SkydiveInput: MicrophoneSink {
   }
   func discardPendingAudio() {
     playout.cancel()
-    _ = route.send(Data())
   }
   func write(_ data: Data) -> Bool {
     started && data.count == VoicePCM.byteCount && playout.append(data)
@@ -224,6 +249,16 @@ enum SkydiveAudio {
   // Query them off the host queue and distinguish an explicit stop from a
   // failed query. Main-thread callers continue to check the actual HAL reader.
   private static let menuQueue = DispatchQueue(label: "app.aircontrol.skydive.menu")
+  private static let readerQueue = DispatchQueue(label: "app.aircontrol.skydive.readers")
+  private struct ReaderSnapshot {
+    let sampled: TimeInterval
+    let names: [String]
+    let onPhone: Bool
+    let onDefault: Bool?
+  }
+  private static var readerSnapshot: ReaderSnapshot?
+  private static var readerPending = false
+  private static var readerAttempt = -Double.infinity
   private static var menuPending = false
   private static var menuAttempt: (pid: pid_t, time: TimeInterval)?
   private static var menuConfirmation: (pid: pid_t, time: TimeInterval, enabled: Bool)?
@@ -315,12 +350,36 @@ enum SkydiveAudio {
     return result
   }
   private static func listeners() -> SkydiveRoute.Listeners? {
+    let now = ProcessInfo.processInfo.systemUptime
+    if !readerPending && now - readerAttempt >= 0.10 {
+      readerPending = true
+      readerAttempt = now
+      readerQueue.async {
+        let snapshot = readInputs()
+        DispatchQueue.main.async {
+          readerPending = false
+          readerSnapshot = snapshot
+        }
+      }
+    }
+    guard let snapshot = readerSnapshot, now - snapshot.sampled <= 0.40 else {
+      return .init(checkingVoice: true, tracksDefault: true)
+    }
+    var readers = inputListeners(snapshot.names, voiceActive: voiceMenuActive, reading: { snapshot.onPhone })
+    readers.tracksDefault = true
+    readers.isDefault = snapshot.onDefault
+    return readers
+  }
+
+  private static func readInputs() -> ReaderSnapshot? {
+    let sampled = ProcessInfo.processInfo.systemUptime
     guard let clients = try? system.processes, let id = input?.id else { return nil }
     let names = clients.filter { (try? $0.isRunningInput) == true }.map { process in
       let running = (try? process.pid).flatMap { NSRunningApplication(processIdentifier: $0) }
       return running?.bundleIdentifier ?? (try? process.bundleID) ?? ""
     }
-    return inputListeners(names, voiceActive: voiceMenuActive, reading: { hasInputReader(id) })
+    return ReaderSnapshot(sampled: sampled, names: names, onPhone: hasInputReader(id),
+      onDefault: (try? system.defaultInputDevice?.uid).map { $0 == SkydiveRoute.uid })
   }
   static var route: SkydiveRoute {
     SkydiveRoute(

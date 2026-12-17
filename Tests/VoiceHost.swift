@@ -39,31 +39,59 @@ private final class FakePush: DictationProvider {
 // rejects excess writes, so check pacing as well as byte-for-byte delivery.
 private func checkSkydivePlayout() throws {
   var writes = [(Double, Data)]()
+  let writeLock = NSLock()
   let sink = SkydiveInput(SkydiveRoute(
     installed: { true }, current: { SkydiveRoute.uid }, select: { _ in preconditionFailure() },
     running: { true }, listeners: { .init(skydive: true, onPhone: true) },
     send: { block in
-      if !block.isEmpty { writes.append((ProcessInfo.processInfo.systemUptime, block)) }
+      if !block.isEmpty {
+        writeLock.withLock { writes.append((ProcessInfo.processInfo.systemUptime, block)) }
+      }
       return true
     }, remember: { _ in }))
   let batch = (1...24).map { Data(repeating: UInt8($0), count: VoicePCM.byteCount) }
   try sink.start()
   for block in batch { precondition(sink.write(block)) }
   Thread.sleep(forTimeInterval: sink.finishDelay())
-  sink.stop() // synchronizes with the delivery queue
-  precondition(writes.map { $0.1 } == batch)
-  precondition(writes.last!.0 - writes.first!.0 >= 0.18)
-  writes.removeAll()
+  sink.stop()
+  writeLock.withLock {
+    precondition(writes.map { $0.1 } == batch)
+    precondition(writes.last!.0 - writes.first!.0 >= 0.18)
+    writes.removeAll()
+  }
   try sink.start()
   for block in batch.prefix(6) { precondition(sink.write(block)) }
   sink.stop() // interrupted before prefill
-  precondition(writes.isEmpty)
+  writeLock.withLock { precondition(writes.isEmpty) }
   try sink.start()
   for block in batch.suffix(4) { precondition(sink.write(block)) }
   Thread.sleep(forTimeInterval: sink.finishDelay())
   sink.stop()
-  precondition(writes.map { $0.1 } == Array(batch.suffix(4)))
-  print("PASS · paced Skydive burst, cancellation, short utterance and final samples")
+  writeLock.withLock { precondition(writes.map { $0.1 } == Array(batch.suffix(4))) }
+  let inDriver = DispatchSemaphore(value: 0)
+  let releaseDriver = DispatchSemaphore(value: 0)
+  var held = false
+  let slow = SkydiveInput(SkydiveRoute(
+    installed: { true }, current: { SkydiveRoute.uid }, select: { _ in preconditionFailure() },
+    running: { true }, listeners: { .init(skydive: true, onPhone: true) },
+    send: { block in
+      if !held && !block.isEmpty {
+        held = true
+        inDriver.signal()
+        _ = releaseDriver.wait(timeout: .now() + 1.5)
+      }
+      return true
+    }, remember: { _ in }))
+  try slow.start()
+  for block in batch.prefix(14) { precondition(slow.write(block)) }
+  precondition(inDriver.wait(timeout: .now() + 1) == .success)
+  let entered = ProcessInfo.processInfo.systemUptime
+  precondition(slow.write(batch[14]))
+  slow.stop()
+  let elapsed = ProcessInfo.processInfo.systemUptime - entered
+  releaseDriver.signal()
+  precondition(elapsed < 0.25, "The host waited on a blocked driver")
+  print("PASS · paced Skydive burst, cancellation, final samples and stalled driver isolation")
 }
 
 @main struct VoiceTest {
