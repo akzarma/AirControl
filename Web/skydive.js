@@ -69,7 +69,7 @@ export function skydiveMic(getChannel, model, guidance, report) {
       blockEdits: sync,
       say(title, note, interrupted) {
         sync();
-        if (title === "Reconnecting Skydive mic…") return report(title);
+        if (title === "Reconnecting Skydive mic…" || title === "Skydive audio interrupted briefly") return report(title);
         if (home.classList.contains("preparing")) return;
         if (home.classList.contains("listening") && !home.disabled)
           return report("Skydive mic on · Tap to stop");

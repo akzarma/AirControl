@@ -106,6 +106,7 @@ enum VoiceReaderState { case ready, waiting, stopped }
 protocol MicrophoneSink: AnyObject {
   var receiving: Bool { get }
   var readerState: VoiceReaderState { get }
+  func takeAudioGap() -> Bool
   func discardPendingAudio()
   func start() throws
   func write(_ data: Data) -> Bool
@@ -115,6 +116,7 @@ protocol MicrophoneSink: AnyObject {
 
 extension MicrophoneSink {
   var readerState: VoiceReaderState { receiving ? .ready : .stopped }
+  func takeAudioGap() -> Bool { false }
   func discardPendingAudio() {}
   func finishDelay() -> Double { 0.09 }
 }
@@ -403,7 +405,7 @@ final class VoiceBridge {
         readerWait = now
         output.discardPendingAudio()
       }
-      return now - (readerWait ?? now) < 0.65
+      return now - (readerWait ?? now) < 1.25
     }
   }
 
@@ -473,7 +475,8 @@ final class VoiceBridge {
       stop()
       return ["error": "Voice stream interrupted."]
     }
-    last = now
+    let late = abs(now - msg.t) > 0.45
+    if !late { last = now }
     if switching {
       if last - started > 1.5 {
         stop()
@@ -514,7 +517,7 @@ final class VoiceBridge {
       }
       live = listening
     }
-    if live && readerWait == nil {
+    if live && !late && readerWait == nil {
       for offset in stride(from: 0, to: bytes.count, by: blockSize) {
         let block = bytes.count == blockSize ? bytes : bytes.subdata(in: offset..<(offset + blockSize))
         guard output.write(block) else {
@@ -526,7 +529,11 @@ final class VoiceBridge {
         }
       }
     }
-    return ["ok": true, "listening": live]
+    var reply: Fields = ["ok": true, "listening": live]
+    if usingSkydive && live && (output.takeAudioGap() || late || readerWait != nil) {
+      reply["audioGap"] = true
+    }
+    return reply
   }
   func disconnect(_ id: UUID) { if owner == id { stop() } }
   func stop() {

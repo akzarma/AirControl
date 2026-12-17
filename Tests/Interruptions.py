@@ -47,6 +47,20 @@ window.WebSocket = new Proxy(WebSocket, { construct(cls, args) {
       const send = ws.send.bind(ws);
       ws.send = bytes => { window.voiceWrites++; send(bytes); };
     }
+    const sendVoice = ws.send.bind(ws);
+    let held;
+    ws.send = bytes => {
+      if (held) { held.push(bytes); return; }
+      if (!window.holdVoice) return sendVoice(bytes);
+      const ms = window.holdVoice;
+      window.holdVoice = 0;
+      held = [bytes];
+      setTimeout(() => {
+        const burst = held;
+        held = undefined;
+        if (ws.readyState === cls.OPEN) for (const data of burst) sendVoice(data);
+      }, ms);
+    };
   }
   if (args[0].endsWith("/pointer")) window.pointer = ws;
   if (args[0].endsWith("/screen")) {
@@ -408,6 +422,14 @@ def skydive(page, folder, engine, log):
     expect(page.locator("#screenStatus")).to_contain_text("Reconnecting Skydive")
     expect(page.locator("#screenSkydive.listening")).to_be_visible()
     assert page.evaluate("socket !== voiceBeforeDrop && track === trackBeforeDrop && screenSocket === stableScreen")
+    page.evaluate("window.stableVoice = socket; window.holdVoice = 540")
+    expect(page.locator("#screenStatus")).to_contain_text("audio interrupted briefly")
+    assert page.evaluate("socket === stableVoice && track === trackBeforeDrop && screenSocket === stableScreen")
+    (folder / "menuBusy").touch()
+    page.wait_for_timeout(750)
+    expect(page.locator("#screenSkydive.listening")).to_be_visible()
+    assert page.evaluate("socket === stableVoice && track === trackBeforeDrop")
+    (folder / "menuBusy").unlink()
     (folder / "disconnected").touch()
     page.wait_for_timeout(240)
     (folder / "disconnected").unlink()

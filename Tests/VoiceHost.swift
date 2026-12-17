@@ -95,7 +95,7 @@ private func checkSkydivePlayout() throws {
         listeners: {
           var readers = ["com.apple.replayd"]
           if flag("busyMic") { readers.append("test.other-app") }
-          return SkydiveAudio.inputListeners(readers, voiceActive: { !flag("muted") },
+          return SkydiveAudio.inputListeners(readers, voiceActive: { flag("menuBusy") ? nil : !flag("muted") },
             reading: { selection == SkydiveRoute.uid && !flag("disconnected") })
         },
         send: { block in

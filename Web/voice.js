@@ -405,6 +405,10 @@ export function dictation(button, channel, send, { say, blockEdits, needsInput, 
                 reset("Time limit reached", "Time limit reached. Tap the mic to continue.");
             }, 150);
           }
+          if (skydive && r.live && reply.audioGap && performance.now() >= (r.nextGapNotice || 0)) {
+            r.nextGapNotice = performance.now() + 2000;
+            say("Skydive audio interrupted briefly", "");
+          }
           if (r.live && reply.listening === false)
             return reset("Voice stopped", skydive ? "Check Skydive on the Mac." : "Flow stopped listening. Tap the mic to retry.");
           if (reply.listening && !r.live) {

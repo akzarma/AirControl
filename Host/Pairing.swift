@@ -426,9 +426,9 @@ final class Pairing {
       else {
         return (400, Data())
       }
-      // A late screen pull can safely return a fresh image. Keep the short
-      // freshness bound for input and audio, and check nonces on every route.
-      let skew = screen ? 2.5 : stream ? 0.45 : 6.0
+      // The owning voice session can acknowledge a late audio frame without
+      // playing it. Input commands still expire at 450 ms.
+      let skew = screen ? 2.5 : audio ? 1.5 : stream ? 0.45 : 6.0
       guard abs(tick - msg.t) <= skew, tried[raw + nonce] == nil else { return (409, Data()) }
       tried[raw + nonce] = tick + 2 * skew + 0.1
       if let sharingID {
