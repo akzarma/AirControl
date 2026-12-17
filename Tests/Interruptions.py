@@ -430,6 +430,15 @@ def skydive(page, folder, engine, log):
     expect(page.locator("#screenSkydive.listening")).to_be_visible()
     assert page.evaluate("socket === stableVoice && track === trackBeforeDrop")
     (folder / "menuBusy").unlink()
+    # Replies can take longer than the bounded outbound queue can hold.
+    # While acknowledgments still arrive, keep the same recovered socket.
+    page.evaluate("window.replyDelay = 720; socket.close()")
+    expect(page.locator("#screenStatus")).to_contain_text("Reconnecting Skydive")
+    expect(page.locator("#screenSkydive.listening")).to_be_visible()
+    page.evaluate("window.stableVoice = socket; window.replyDelay = 0")
+    page.wait_for_timeout(1500)
+    expect(page.locator("#screenSkydive.listening")).to_be_visible()
+    assert page.evaluate("socket === stableVoice && track === trackBeforeDrop")
     (folder / "disconnected").touch()
     page.wait_for_timeout(240)
     (folder / "disconnected").unlink()
