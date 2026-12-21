@@ -271,8 +271,8 @@ const page = (id) => {
     light.cancel();
     sound.cancel();
     playhead.clear();
-    link.close();
     resetPad();
+    link.close();
     arrows = false;
   }
   view = id;
@@ -379,6 +379,7 @@ function preferWiFi(state) {
     !heldKey && !link.pending.length && !document.querySelector(":active");
   void current.preferWiFi(state, idle).then((changed) => {
     if (!changed || generation !== epoch || current !== channel) return;
+    resetPad();
     link.close();
     if (model.pointer && model.permission && !model.locked) link.open(current);
   });
@@ -422,8 +423,8 @@ function paint(s, seq) {
   playhead.update(s);
   if (s.pointer && s.permission && !s.locked && !document.hidden) link.open(channel);
   else {
-    link.close();
     resetPad();
+    link.close();
   }
   const [computer, suffix] = splitName(s.name);
   $("name").textContent = computer;
@@ -500,8 +501,8 @@ async function connect(ticket, expectedKey, action) {
   if (switching) $("remote").setAttribute("aria-busy", "true");
   $("retry").textContent = "Connecting…";
   try {
-    link.close();
     resetPad();
+    link.close();
     let verified;
     try {
       verified = await channel.open(expectedKey, !ticket && !action);
@@ -997,7 +998,7 @@ function show(which, direct = false) {
       };
       if (!feedback.supported) p("This browser can show a press but can’t provide physical feedback.");
       p(
-        "Tap to click. Tap twice to double-click. Use two fingers to scroll or tap with both to right-click.",
+        "Tap to click. Tap twice and hold the second tap to drag. Use two fingers to scroll or tap with both to right-click.",
       );
       list(
         button("Click", { mouse: "click" }, "pointer"),
@@ -1260,8 +1261,8 @@ function pause() {
   light.cancel();
   sound.cancel();
   playhead.clear();
-  link.close();
   resetPad();
+  link.close();
   cancelHold();
   if (dialog.open && ["lock", "forget"].includes(sheet)) dialog.close();
 }

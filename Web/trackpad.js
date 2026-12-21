@@ -50,7 +50,7 @@ export class PointerLink {
         return;
       }
       this.screenReply?.(reply, packet, this.pending);
-      if (packet.op === "click" || packet.op === "secondary") this.used();
+      if (["click", "secondary", "dragStart"].includes(packet.op)) this.used();
       this.ready = true;
     };
     ws.onclose = () => {
@@ -75,16 +75,19 @@ export class PointerLink {
     ws?.close();
   }
   send(op, extra) {
-    if (
-      this.socket?.readyState !== WebSocket.OPEN ||
-      this.socket.bufferedAmount > 2048 ||
-      this.pending.length >= 10
-    )
-      return false;
+    const ws = this.socket;
+    if (ws?.readyState !== WebSocket.OPEN) return false;
+    // A release goes behind any queued motion, even at the normal queue limit.
+    if (op !== "dragEnd" && (ws.bufferedAmount > 2048 || this.pending.length >= 10)) return false;
     this.last = performance.now();
     const packet = this.channel.pack(op, extra);
+    try {
+      ws.send(encode.encode(packet.body));
+    } catch {
+      this.fail();
+      return false;
+    }
     this.pending.push({ ...packet, op, input: extra, at: this.last });
-    this.socket.send(encode.encode(packet.body));
     return true;
   }
 }
@@ -183,6 +186,7 @@ export function clickFeedback(area, enabled) {
 export function trackpad(area, link, authorize, speed, notice, feedback, pinch, rotation, moveCursor) {
   const points = new Map();
   let twoFingerMode;
+  let lastTap, dragCandidate, dragDelay, dragSocket, dragHeartbeat;
   let fingers = 0,
     began = 0,
     moved = false,
@@ -194,6 +198,35 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     sentAt = 0;
   const spot = area.querySelector(".touch");
   const limit = (v) => Math.max(-512, Math.min(512, Math.round(v)));
+  function sendPointer(op, extra) {
+    return link.send(op, moveCursor ? { ...extra, screenCursor: true } : extra);
+  }
+  function releaseDrag() {
+    clearTimeout(dragDelay);
+    clearInterval(dragHeartbeat);
+    dragCandidate = undefined;
+    const socket = dragSocket;
+    dragSocket = undefined;
+    if (socket && socket === link.socket && !sendPointer("dragEnd") && link.socket === socket) {
+      link.close();
+    }
+  }
+  function startDrag() {
+    clearTimeout(dragDelay);
+    const socket = dragCandidate;
+    dragCandidate = undefined;
+    if (!link.ready || link.socket !== socket || !sendPointer("dragStart")) {
+      clear();
+      return false;
+    }
+    dragSocket = socket;
+    feedback.tick();
+    dragHeartbeat = setInterval(() => {
+      if (dragSocket !== link.socket) clear();
+      else sendPointer("dragMove", { x: 0, y: 0 });
+    }, 700);
+    return true;
+  }
   function flush() {
     cancelAnimationFrame(frame);
     frame = null;
@@ -204,26 +237,33 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     const x = limit(dx),
       y = limit(dy);
     if (!x && !y) return;
-    const op = fingers === 1 ? "move" : "scroll";
-    if (link.send(op, moveCursor ? { x, y, screenCursor: true } : { x, y })) {
-      if (op === "move") moveCursor?.(x, y);
+    if (dragSocket && dragSocket !== link.socket) return clear();
+    const op = dragSocket ? "dragMove" : fingers === 1 ? "move" : "scroll";
+    if (sendPointer(op, { x, y })) {
+      if (op !== "scroll") moveCursor?.(x, y);
       sentAt = performance.now();
       dx -= Math.round(dx);
       dy -= Math.round(dy);
     } else if (points.size) frame = requestAnimationFrame(flush);
   }
   function clear() {
+    releaseDrag();
     cancelAnimationFrame(frame);
     frame = null;
     points.clear();
     twoFingerMode = undefined;
+    lastTap = undefined;
     dx = dy = fingers = 0;
     end = false;
     area.classList.remove("tracking");
   }
   function click(secondary) {
-    if (!link.send(secondary ? "secondary" : "click", moveCursor ? { screenCursor: true } : undefined)) return notice("Trackpad is reconnecting. Tap again.");
+    if (!sendPointer(secondary ? "secondary" : "click")) {
+      notice("Trackpad is reconnecting. Tap again.");
+      return false;
+    }
     feedback.tick(secondary);
+    return true;
   }
   // Invert the viewer rotation for both gestures and the touch indicator.
   function localCoordinates(x, y, width = 0, height = 0) {
@@ -248,9 +288,15 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     }
     if (e.target === area) e.preventDefault();
     if (!points.size) {
+      const tap = lastTap;
       clear();
       moved = false;
       began = performance.now();
+      if (e.pointerType === "touch" && tap && tap.socket === link.socket &&
+          began - tap.at < 340 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 28) {
+        dragCandidate = tap.socket;
+        dragDelay = setTimeout(startDrag, 155);
+      }
     }
     if (end || points.size >= 2) {
       clear();
@@ -260,6 +306,8 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     points.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY });
     fingers = points.size;
     if (fingers === 2) {
+      if (dragSocket) moved = true;
+      releaseDrag();
       for (const point of points.values()) {
         point.startX = point.x;
         point.startY = point.y;
@@ -272,7 +320,8 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
   area.onpointermove = (e) => {
     const p = points.get(e.pointerId);
     if (!p || end) return;
-    if (!moved && Math.hypot(e.clientX - p.startX, e.clientY - p.startY) < 2.5) return;
+    if (!moved && Math.hypot(e.clientX - p.startX, e.clientY - p.startY) < (dragCandidate ? 5 : 2.5)) return;
+    if (dragCandidate && !startDrag()) return;
     moved = true;
     if (e.cancelable) e.preventDefault();
     const x = e.clientX - p.x,
@@ -315,8 +364,10 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     if (!end) flush();
     end = true;
     if (points.size) return;
-    if (!moved && performance.now() - began < 375) click(fingers === 2);
+    const recordTap = !dragSocket && !dragCandidate && fingers === 1 && e.pointerType === "touch";
+    const clicked = !dragSocket && !moved && performance.now() - began < 375 && click(fingers === 2);
     clear();
+    if (recordTap && clicked) lastTap = { x: e.clientX, y: e.clientY, at: performance.now(), socket: link.socket };
   };
   area.onpointercancel = clear;
   area.onlostpointercapture = (e) => {

@@ -48,6 +48,11 @@ def exercise(browser, name, folder, log):
           paintCount++
           return draw.apply(this, args)
         }
+        const send = WebSocket.prototype.send
+        WebSocket.prototype.send = function(body) {
+          if (this.url.endsWith("/pointer")) window.pointerSocket = this
+          return send.call(this, body)
+        }
     """)
     requested = []
     app.on("request", lambda req: requested.append(req.url))
@@ -381,7 +386,62 @@ def exercise(browser, name, folder, log):
     expect(app.locator("#openScreen")).to_be_enabled(timeout=6000)
     app.tap("#openScreen")
     wait("screenImage.width === 960")
+
+    def touch(pad_id, *actions):
+        app.locator(pad_id).evaluate("""(pad, actions) => {
+          pad.setPointerCapture = () => {};
+          const rect = pad.getBoundingClientRect();
+          for (const [type, offset] of actions) {
+            pad.dispatchEvent(new PointerEvent("pointer" + type, {
+              pointerId: 1, pointerType: "touch", bubbles: true,
+              clientX: rect.left + rect.width / 2 + offset,
+              clientY: rect.top + rect.height / 2,
+            }));
+          }
+        }""", actions)
+
+    def inputs_after(offset, until):
+        for _ in range(75):
+            inputs = [line.split()[1] for line in log.read_text()[offset:].splitlines()
+                      if line.startswith("Input ")]
+            if until in inputs:
+                return inputs
+            app.wait_for_timeout(45)
+        raise AssertionError(log.read_text()[offset:])
+
+    # Screen View should still send two quick clicks, including double-clicks.
+    before = len(log.read_text())
+    touch("#screenPad", ("down", 0), ("up", 0), ("down", 0), ("up", 0))
+    inputs_after(before, "click")
+    for _ in range(75):
+        if log.read_text()[before:].count("Input click") == 2:
+            break
+        app.wait_for_timeout(45)
+    else:
+        raise AssertionError(log.read_text()[before:])
+    assert "Input dragStart" not in log.read_text()[before:]
+
+    # A fast second-tap swipe starts the drag before the hold timer fires.
+    before = len(log.read_text())
+    touch("#screenPad", ("down", 0), ("up", 0), ("down", 0), ("move", -40), ("up", -40))
+    assert inputs_after(before, "dragEnd") == ["click", "dragStart", "dragMove", "dragEnd"]
     app.tap("#screenExit")
+
+    # The main trackpad can hold still before moving and release on cancellation.
+    before = len(log.read_text())
+    touch("#pad", ("down", 0), ("up", 0), ("down", 0))
+    assert inputs_after(before, "dragStart") == ["click", "dragStart"]
+    inputs_after(before, "dragMove")  # Stationary heartbeat keeps the hold alive.
+    touch("#pad", ("move", 28), ("cancel", 28))
+    assert inputs_after(before, "dragEnd") == ["click", "dragStart", "dragMove", "dragMove", "dragEnd"]
+
+    # Closing the pointer socket releases the mouse even if pointerup never arrives.
+    before = len(log.read_text())
+    touch("#pad", ("down", 0), ("up", 0), ("down", 0), ("move", 40))
+    assert inputs_after(before, "dragMove") == ["click", "dragStart", "dragMove"]
+    app.evaluate("window.pointerSocket.close()")
+    assert inputs_after(before, "dragEnd")[-1] == "dragEnd"
+    print(name, "double-click, hold-and-drag, cancellation and disconnect release passed", flush=True)
     app.close()
     print(
         name,

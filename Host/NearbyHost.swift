@@ -77,6 +77,7 @@ private final class NearbyPeer {
   private let connection: NWConnection
   private let engine: Pairing
   private let ended: () -> Void
+  private let pointer = UUID()
   private var screen = UUID()
   private var deadline = Date().addingTimeInterval(8)
   private var closed = false
@@ -103,6 +104,7 @@ private final class NearbyPeer {
     closed = true
     connection.cancel()
     engine.screenEnded(screen)
+    engine.endDrag(pointer)
     ended()
   }
   private func timeout() {
@@ -129,7 +131,8 @@ private final class NearbyPeer {
       case .control, .pointer, .screen:
         guard self.helloSent, !bytes.isEmpty else { return self.close() }
         let result = self.engine.handle(bytes, stream: kind != .control,
-          screenID: kind == .screen ? self.screen : nil, direct: true,
+          screenID: kind == .screen ? self.screen : nil,
+          pointerID: kind == .pointer ? self.pointer : nil, direct: true,
           deferred: { [weak self] status, data in self?.send(id, status, data) })
         if let (status, data) = result {
           guard status == 200 else { return self.close() }

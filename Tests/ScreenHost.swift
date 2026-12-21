@@ -68,6 +68,13 @@ import Foundation
       fflush(stdout)
       finish(nil)
     }
+    var dragging = false
+    engine.releaseMouse = {
+      precondition(dragging)
+      dragging = false
+      print("Input dragEnd")
+      fflush(stdout)
+    }
     engine.perform = { m in
       if m.op == "screenKey" {
         if flag("protected") { return "This Mac prompt requires local keyboard input." }
@@ -76,7 +83,12 @@ import Foundation
         fflush(stdout)
         return nil
       }
-      if m.op == "move" {
+      if m.op == "dragStart" {
+        precondition(!dragging)
+        dragging = true
+      }
+      if m.op == "dragMove" { precondition(dragging) }
+      if m.op == "move" || m.op == "dragMove" {
         cursorX = max(0, min(959, cursorX + (m.x ?? 0)))
         cursorY = max(0, min(539, cursorY + (m.y ?? 0)))
       }

@@ -18,6 +18,7 @@ final class PointerStream {
   private let voiceID: UUID?
   private let screenID: UUID?
   private let sharingID: UUID?
+  private let pointerID: UUID?
   private var display: NWConnection?
   private var displayWrites = 0
   private var negotiation = 0
@@ -27,12 +28,14 @@ final class PointerStream {
     if let sharingID { engine.endSharing(sharingID) }
     if let voiceID { engine.voiceEnded(voiceID) }
     if let screenID { engine.screenEnded(screenID) }
+    if let pointerID { engine.endDrag(pointerID) }
   }
   init(_ connection: NWConnection, _ engine: Pairing, voice: Bool = false, screen: Bool = false,
     sharing: Bool = false) {
     sharingID = sharing ? UUID() : nil
     screenID = screen ? UUID() : nil
     voiceID = voice ? UUID() : nil
+    pointerID = voice || screen || sharing ? nil : UUID()
     self.connection = connection
     self.engine = engine
   }
@@ -129,7 +132,8 @@ final class PointerStream {
           guard share(body, id: sharingID) else { return false }
           continue
         }
-        guard let result = engine.handle(body, stream: true, voiceID: voiceID, screenID: screenID)
+        guard let result = engine.handle(
+          body, stream: true, voiceID: voiceID, screenID: screenID, pointerID: pointerID)
         else { return false }
         guard result.0 == 200 else {
           log.notice("\(self.kind, privacy: .public) request rejected, status \(result.0, privacy: .public)")

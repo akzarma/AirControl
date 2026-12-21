@@ -523,6 +523,7 @@ final class AppModel: ObservableObject {
       self.controls.insertText(message, granted: granted, finish: finish)
     }
     session.perform = { [weak self] m in self?.controls.run(m) }
+    session.releaseMouse = { [weak self] in self?.controls.releaseMouse() }
     session.change = { [weak self] in self?.refresh() }
     phones = session.phones
     permission = controls.permission

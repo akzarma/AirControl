@@ -93,7 +93,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
     s.cursor = { ...cursor };
     if (!fromFrame) {
       for (const { op, input } of link.pending) {
-        if (op === "move" && input?.screenCursor) cursorDelta(s.cursor, input.x, input.y);
+        if ((op === "move" || op === "dragMove") && input?.screenCursor) cursorDelta(s.cursor, input.x, input.y);
       }
     }
     showZoom(true);

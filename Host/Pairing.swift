@@ -90,7 +90,8 @@ struct Message: Decodable {
   var signInID: String?
   var x: Int?
   var y: Int?
-  var pointer: Bool { ["move", "click", "secondary", "scroll", "probe", "screenKey"].contains(op) }
+  var drag: Bool { ["dragStart", "dragMove", "dragEnd"].contains(op) }
+  var pointer: Bool { drag || ["move", "click", "secondary", "scroll", "probe", "screenKey"].contains(op) }
 }
 
 enum ScreenQuality {
@@ -226,7 +227,9 @@ final class Pairing {
   var change: () -> Void = {}
   var openAway: () -> Void = {}
   private var lastAwayRequest = -Double.infinity
-  var available = true
+  var available = true {
+    didSet { if !available { endDrag() } }
+  }
   var state: () -> Fields = { [:] }
   var wifiRoute: Fields?
   var keyboardTarget: () -> Fields = { [:] }
@@ -240,6 +243,9 @@ final class Pairing {
   var screenEnded: (UUID) -> Void = { _ in }
   var voiceEnded: (UUID) -> Void = { _ in }
   var perform: (Message) -> String? = { _ in "Not available." }
+  var releaseMouse: () -> Void = {}
+  private var drag: (stream: UUID, device: String, screen: Bool, expires: Double)?
+  private var dragTimer: Timer?
   var now: Double { ProcessInfo.processInfo.systemUptime }
   var publicKey: String { identity.publicKey.rawRepresentation.base64EncodedString() }
   var advertisedKey: String {
@@ -355,12 +361,57 @@ final class Pairing {
     change()
   }
   func resetConnection() {
+    endDrag()
     sharing = nil
     clears.removeAll()
     locks.removeAll()
     lastSeen.removeAll()
     request = nil
     close()
+  }
+  func endDrag(_ stream: UUID? = nil) {
+    guard let drag, stream == nil || drag.stream == stream else { return }
+    self.drag = nil
+    dragTimer?.invalidate()
+    dragTimer = nil
+    releaseMouse()
+  }
+  private func dragInput(_ m: Message, _ stream: UUID?, _ phone: Peer) -> String? {
+    guard let stream else { return "Trackpad is reconnecting." }
+    if m.op == "dragEnd" {
+      if drag?.device == phone.id { endDrag(stream) }
+      return nil
+    }
+    if m.op == "dragStart" {
+      guard drag == nil else { return "A drag is already in progress." }
+      let screen = m.screenCursor == true
+      guard !screen || (phone.canViewScreen && screenInputAllowed(phone.id))
+      else { return "Open Screen View to drag." }
+      if let issue = perform(m) { return issue }
+      drag = (stream, phone.id, screen, now + 2.5)
+      let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] timer in
+        guard let self, let drag = self.drag else { timer.invalidate(); return }
+        if self.now >= drag.expires || self.consoleLock() == true ||
+          !self.phones.contains(where: { $0.id == drag.device && $0.pointer == true }) ||
+          (drag.screen && !self.screenInputAllowed(drag.device)) {
+          self.endDrag()
+        }
+      }
+      dragTimer = timer
+      RunLoop.main.add(timer, forMode: .common)
+      return nil
+    }
+    guard let drag, drag.stream == stream, drag.device == phone.id else { return "The drag ended. Tap twice to try again." }
+    guard now < drag.expires, !drag.screen || (phone.canViewScreen && screenInputAllowed(phone.id)) else {
+      endDrag(stream)
+      return "The drag ended. Tap twice to try again."
+    }
+    if let issue = perform(m) {
+      endDrag(stream)
+      return issue
+    }
+    self.drag?.expires = now + 2.5
+    return nil
   }
   func hello(ui: String, includeLAN: Bool = true) -> Data {
     json([
@@ -372,7 +423,7 @@ final class Pairing {
   // Every command and response has its own direction key, fresh nonce and
   // authenticated request nonce. A fresh salt at each launch separates epochs.
   func handle(
-    _ input: Data, stream: Bool = false, voiceID: UUID? = nil, screenID: UUID? = nil,
+    _ input: Data, stream: Bool = false, voiceID: UUID? = nil, screenID: UUID? = nil, pointerID: UUID? = nil,
     address: String = "", home: String? = nil, install: ((String) -> Void)? = nil, roaming: Bool = false,
     sharingID: UUID? = nil, ui: String? = nil, download: (() -> Data)? = nil, direct: Bool = false,
     deferred: ((Int, Data) -> Void)? = nil
@@ -495,7 +546,8 @@ final class Pairing {
           }
         }
         guard var result = route(
-          msg, wire.key, address: address, home: home, install: install, direct: direct, finishText: finishText)
+          msg, wire.key, address: address, home: home, install: install, direct: direct,
+          pointerID: pointerID, finishText: finishText)
         else { return nil }
         if result["name"] != nil, let ui { result["ui"] = ui }
         if direct {
@@ -510,7 +562,7 @@ final class Pairing {
   }
   private func route(
     _ m: Message, _ id: String, address: String, home: String?,
-    install: ((String) -> Void)?, direct: Bool, finishText: ((String?) -> Void)?
+    install: ((String) -> Void)?, direct: Bool, pointerID: UUID?, finishText: ((String?) -> Void)?
   ) -> Fields? {
     let address = direct ? "Nearby · " + SHA256.hash(data: Data((publicKey + id).utf8))
       .prefix(3).map { String(format: "%02X", $0) }.joined() : address
@@ -660,7 +712,12 @@ final class Pairing {
       if m.op == "screenKey", !phone.canViewScreen || !screenInputAllowed(phone.id) {
         return ["error": "Open Screen View to send keys."]
       }
-      if m.op != "probe", let error = perform(m) { return ["error": error] }
+      if m.drag {
+        if let error = dragInput(m, pointerID, phone) { return ["error": error] }
+      } else if m.op != "probe" {
+        if drag != nil && m.op != "screenKey" { return ["error": "A drag is already in progress."] }
+        if let error = perform(m) { return ["error": error] }
+      }
       var reply: Fields = ["ok": true]
       if m.screenCursor == true, phone.canViewScreen, screenInputAllowed(phone.id) {
         reply["cursor"] = screenCursor(m)

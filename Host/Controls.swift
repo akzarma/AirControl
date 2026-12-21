@@ -357,13 +357,35 @@ final class Controls {
     }
   }
   private var lastClick: (time: Double, point: CGPoint)?
+  private var drag: (source: CGEventSource, point: CGPoint)?
   private var cachedDisplays = [CGRect]()
   private var refreshDisplaysAt = 0.0
+  func releaseMouse() {
+    guard let drag else { return }
+    self.drag = nil
+    let up = CGEvent(mouseEventSource: drag.source, mouseType: .leftMouseUp,
+      mouseCursorPosition: drag.point, mouseButton: .left)
+    up?.flags = []
+    up?.setIntegerValueField(.mouseEventClickState, value: 1)
+    up?.post(tap: .cghidEventTap)
+  }
   private func pointer(_ msg: Message) -> String? {
     let unavailable = "Pointer unavailable."
-    guard let current = CGEvent(source: nil)?.location else { return unavailable }
+    let dragging = msg.op == "dragMove"
+    if dragging, drag == nil { return unavailable }
+    guard let current = dragging ? drag?.point : CGEvent(source: nil)?.location else { return unavailable }
     let now = ProcessInfo.processInfo.systemUptime
-    let source = CGEventSource(stateID: .privateState)
+    let source = dragging ? drag?.source : CGEventSource(stateID: .privateState)
+    if msg.op == "dragStart" {
+      guard let source, let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
+        mouseCursorPosition: current, mouseButton: .left) else { return unavailable }
+      lastClick = nil
+      drag = (source, current)
+      down.flags = []
+      down.setIntegerValueField(.mouseEventClickState, value: 1)
+      down.post(tap: .cghidEventTap)
+      return nil
+    }
     if msg.op == "click" || msg.op == "secondary" {
       let right = msg.op == "secondary"
       let double =
@@ -402,7 +424,8 @@ final class Controls {
       scroll.post(tap: .cghidEventTap)
       return nil
     }
-    guard msg.op == "move" else { return unavailable }
+    guard msg.op == "move" || dragging else { return unavailable }
+    if dragging && x == 0 && y == 0 { return nil }
     if now >= refreshDisplaysAt {
       var ids = [CGDirectDisplayID](repeating: 0, count: 32)
       var count: UInt32 = 0
@@ -419,18 +442,23 @@ final class Controls {
           x: min(max(target.x, r.minX), r.maxX - 1), y: min(max(target.y, r.minY), r.maxY - 1))
       }).min(by: { distance($0) < distance($1) }),
       let move = CGEvent(
-        mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: dest,
+        mouseEventSource: source, mouseType: dragging ? .leftMouseDragged : .mouseMoved, mouseCursorPosition: dest,
         mouseButton: .left)
     else { return unavailable }
     move.setIntegerValueField(.mouseEventDeltaX, value: Int64(dest.x - current.x))
     move.setIntegerValueField(.mouseEventDeltaY, value: Int64(dest.y - current.y))
     move.flags = []
+    if dragging {
+      move.setIntegerValueField(.mouseEventClickState, value: 1)
+      drag?.point = dest
+    }
     move.post(tap: .cghidEventTap)
     lastPointerDestination = dest
     return nil
   }
   private var lastPointerDestination: CGPoint?
   func cursorPosition(after message: Message) -> CGPoint? {
+    if message.op == "dragMove" { return drag?.point }
     if message.op == "move" { return lastPointerDestination }
     return CGEvent(source: nil)?.location
   }
