@@ -51,7 +51,7 @@ import dnssd
     }
     session.perform = { [self] message in if message.op == "click" { clicks += 1 }; return nil }
     session.voice = { _,_,_ in ["ok":true] }
-    session.screenFrame = { _, _, _ in Data([255,216,255,217]) }
+    session.screenFrame = { _, _, _, _ in Data([255,216,255,217]) }
     let identity = try VoiceIdentity(host: hostname, folder: folder)
     root = SecCertificateCreateWithData(nil, identity.certificate as CFData)
     fixture = try LocalServer(lan: address, port: 8428, web: web, engine: session, identity: identity.identity)

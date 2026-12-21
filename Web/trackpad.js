@@ -41,10 +41,15 @@ export class PointerLink {
         return;
       }
       if (reply.error) {
+        if (packet.op === "screenKey" && reply.error !== "pointer") {
+          this.screenReply?.(reply, packet, this.pending);
+          return;
+        }
         this.close();
         this.error(reply.error);
         return;
       }
+      this.screenReply?.(reply, packet, this.pending);
       if (packet.op === "click" || packet.op === "secondary") this.used();
       this.ready = true;
     };
@@ -78,7 +83,7 @@ export class PointerLink {
       return false;
     this.last = performance.now();
     const packet = this.channel.pack(op, extra);
-    this.pending.push({ ...packet, op, at: this.last });
+    this.pending.push({ ...packet, op, input: extra, at: this.last });
     this.socket.send(encode.encode(packet.body));
     return true;
   }
@@ -175,7 +180,7 @@ export function clickFeedback(area, enabled) {
   return { sync, reset, tick, levelStart, level, step, supported: useSwitch || vibration };
 }
 
-export function trackpad(area, link, authorize, speed, notice, feedback, pinch, rotation) {
+export function trackpad(area, link, authorize, speed, notice, feedback, pinch, rotation, moveCursor) {
   const points = new Map();
   let twoFingerMode;
   let fingers = 0,
@@ -199,7 +204,9 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     const x = limit(dx),
       y = limit(dy);
     if (!x && !y) return;
-    if (link.send(fingers === 1 ? "move" : "scroll", { x, y })) {
+    const op = fingers === 1 ? "move" : "scroll";
+    if (link.send(op, moveCursor ? { x, y, screenCursor: true } : { x, y })) {
+      if (op === "move") moveCursor?.(x, y);
       sentAt = performance.now();
       dx -= Math.round(dx);
       dy -= Math.round(dy);
@@ -215,7 +222,7 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     area.classList.remove("tracking");
   }
   function click(secondary) {
-    if (!link.send(secondary ? "secondary" : "click")) return notice("Trackpad is reconnecting. Tap again.");
+    if (!link.send(secondary ? "secondary" : "click", moveCursor ? { screenCursor: true } : undefined)) return notice("Trackpad is reconnecting. Tap again.");
     feedback.tick(secondary);
   }
   // Invert the viewer rotation for both gestures and the touch indicator.

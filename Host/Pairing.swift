@@ -82,12 +82,15 @@ struct Message: Decodable {
   var voiceMode: String?
   var screenPreview: Bool?
   var screenAway: Bool?
+  var screenCursor: Bool?
+  var keyCode: Int?
+  var keyModifiers: Int?
   var target: String?
   var wifiStamp: String?
   var signInID: String?
   var x: Int?
   var y: Int?
-  var pointer: Bool { ["move", "click", "secondary", "scroll", "probe"].contains(op) }
+  var pointer: Bool { ["move", "click", "secondary", "scroll", "probe", "screenKey"].contains(op) }
 }
 
 enum ScreenQuality {
@@ -231,7 +234,9 @@ final class Pairing {
   var voice: (Message, UUID, String) -> Fields = { _, _, _ in ["error": "Voice is off on your Mac."]
   }
   // The screen socket returns either an authenticated JPEG or a JSON status.
-  var screenFrame: (UUID, String, ScreenQuality) -> Data = { _, _, _ in json(["error": "unavailable"]) }
+  var screenFrame: (UUID, String, ScreenQuality, Bool) -> Data = { _, _, _, _ in json(["error": "unavailable"]) }
+  var screenInputAllowed: (String) -> Bool = { _ in false }
+  var screenCursor: (Message) -> Fields? = { _ in nil }
   var screenEnded: (UUID) -> Void = { _ in }
   var voiceEnded: (UUID) -> Void = { _ in }
   var perform: (Message) -> String? = { _ in "Not available." }
@@ -465,7 +470,7 @@ final class Pairing {
         lastSeen[phone.id] = tick
         let quality: ScreenQuality = msg.screenPreview == true ? .voice
           : msg.screenAway == true ? .away : .normal
-        let frame = screenFrame(screenID, phone.id, quality)
+        let frame = screenFrame(screenID, phone.id, quality, msg.screenCursor == true)
         let sealed = try ChaChaPoly.seal(frame, using: keys.reply, authenticating: nonce)
         return (200, sealed.combined)
       }
@@ -480,7 +485,7 @@ final class Pairing {
         // The editor processes text events asynchronously. Hold only this HTTP
         // response while it catches up, leaving the main queue free for input.
         var finishText: ((String?) -> Void)?
-        if msg.op == "type", msg.text != nil, let deferred {
+        if ["type", "screenText"].contains(msg.op), msg.text != nil, let deferred {
           finishText = { issue in
             let fields: Fields = issue.map { ["error": $0] } ?? ["ok": true]
             do {
@@ -605,6 +610,16 @@ final class Pairing {
       }
       return ["ok": true]
     }
+    if m.op == "screenText" {
+      guard phone.canViewScreen, screenInputAllowed(phone.id), m.text != nil, m.special == nil,
+        let insertText, let finishText
+      else { return ["error": "Open Screen View to send text."] }
+      insertText(m, { [weak self] in
+        guard let self, self.available, self.screenInputAllowed(phone.id) else { return false }
+        return self.phones.contains { $0.owns(id) && $0.canViewScreen }
+      }, finishText)
+      return nil
+    }
     if m.op == "keyboardTarget" || m.op == "type" {
       guard phone.pointer == true else {
         return ["error": "Enable mouse and keyboard for this iPhone on your Mac."]
@@ -642,8 +657,15 @@ final class Pairing {
     }
     if m.pointer {
       guard phone.pointer == true else { return ["error": "pointer"] }
+      if m.op == "screenKey", !phone.canViewScreen || !screenInputAllowed(phone.id) {
+        return ["error": "Open Screen View to send keys."]
+      }
       if m.op != "probe", let error = perform(m) { return ["error": error] }
-      return ["ok": true]
+      var reply: Fields = ["ok": true]
+      if m.screenCursor == true, phone.canViewScreen, screenInputAllowed(phone.id) {
+        reply["cursor"] = screenCursor(m)
+      }
+      return reply
     }
     if m.op == "forget" {
       do {

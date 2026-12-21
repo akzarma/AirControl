@@ -1,12 +1,28 @@
 import { trackpad, clickFeedback } from "./trackpad.js";
 import { canDictate, dictation } from "./voice.js";
-import { keyDestination } from "./keyboard.js";
+// Browser physical key codes map to macOS virtual key codes. Composed text
+// still uses the phone's own keyboard, including its IME and paste menu.
+const macKeys = {
+  KeyA: 0, KeyS: 1, KeyD: 2, KeyF: 3, KeyH: 4, KeyG: 5, KeyZ: 6, KeyX: 7, KeyC: 8,
+  KeyV: 9, IntlBackslash: 10, KeyB: 11, KeyQ: 12, KeyW: 13, KeyE: 14, KeyR: 15,
+  KeyY: 16, KeyT: 17, Digit1: 18, Digit2: 19, Digit3: 20, Digit4: 21, Digit6: 22,
+  Digit5: 23, Equal: 24, Digit9: 25, Digit7: 26, Minus: 27, Digit8: 28, Digit0: 29,
+  BracketRight: 30, KeyO: 31, KeyU: 32, BracketLeft: 33, KeyI: 34, KeyP: 35, Enter: 36,
+  KeyL: 37, KeyJ: 38, Quote: 39, KeyK: 40, Semicolon: 41, Backslash: 42, Comma: 43,
+  Slash: 44, KeyN: 45, KeyM: 46, Period: 47, Tab: 48, Space: 49, Backquote: 50,
+  Backspace: 51, Escape: 53, NumpadEnter: 76, Home: 115, PageUp: 116, Delete: 117,
+  End: 119, PageDown: 121, ArrowLeft: 123, ArrowRight: 124, ArrowDown: 125, ArrowUp: 126,
+  F1: 122, F2: 120, F3: 99, F4: 118, F5: 96, F6: 97, F7: 98, F8: 100,
+  F9: 101, F10: 109, F11: 103, F12: 111,
+};
 
 // Keep the pointer on its own low-latency socket. Only request another
 // picture once the previous one is displayed. No backlog after a Wi-Fi stall.
 export function screenView(link, current, enabled, model, send, report, interrupted, sky) {
   const root = document.getElementById("screenWindow");
   const surface = document.getElementById("screenPad");
+  const stage = document.getElementById("screenStage");
+  const proxy = document.getElementById("screenCursor");
   const exit = document.getElementById("screenExit");
   const more = document.getElementById("screenMore");
   const options = document.getElementById("screenOptions");
@@ -31,31 +47,76 @@ export function screenView(link, current, enabled, model, send, report, interrup
   let orientationOverride, rotation = 0;
   let zoom = 1, offsetX = 0, offsetY = 0;
 
-  function showZoom() {
+  function cursorDelta(cursor, x, y) {
+    if (cursor?.x == null || cursor?.y == null) return;
+    cursor.x = Math.max(0, Math.min(cursor.width - 1, cursor.x + x));
+    cursor.y = Math.max(0, Math.min(cursor.height - 1, cursor.y + y));
+  }
+
+  function showZoom(followCursor = false) {
     // These dimensions are in viewer coordinates even when it is rotated.
-    const width = surface.clientWidth, height = surface.clientHeight;
+    const width = stage.clientWidth, height = stage.clientHeight;
     const ratio = canvas.width / canvas.height;
-    const borderX = Math.max(0, (Math.min(width, height * ratio) * zoom - width) / 2);
-    const borderY = Math.max(0, (Math.min(height, width / ratio) * zoom - height) / 2);
+    const imageWidth = Math.min(width, height * ratio) * zoom;
+    const imageHeight = Math.min(height, width / ratio) * zoom;
+    const borderX = Math.max(0, (imageWidth - width) / 2);
+    const borderY = Math.max(0, (imageHeight - height) / 2);
     const bound = (value, limit) => Math.min(limit, Math.max(-limit, value));
-    offsetX = bound(offsetX, borderX);
-    offsetY = bound(offsetY, borderY);
+    const cursor = session?.cursor;
+    const showCursor = cursor?.x != null && cursor?.y != null;
+    proxy.toggleAttribute("hidden", !showCursor);
+    if (showCursor) {
+      const x = width / 2 + (cursor.x / cursor.width - 0.5) * imageWidth;
+      const y = height / 2 + (cursor.y / cursor.height - 0.5) * imageHeight;
+      const margin = 24;
+      const follow = (p, size) => Math.max(margin, Math.min(size - margin, p)) - p;
+      if (zoom > 1 && followCursor) {
+        offsetX += follow(x + offsetX, width);
+        offsetY += follow(y + offsetY, height);
+      }
+      offsetX = bound(offsetX, borderX);
+      offsetY = bound(offsetY, borderY);
+      proxy.style.transform = `translate(${x + offsetX - 2}px, ${y + offsetY - 1}px)`;
+    } else {
+      offsetX = bound(offsetX, borderX);
+      offsetY = bound(offsetY, borderY);
+    }
     canvas.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${zoom})`;
     resetZoom.hidden = zoom === 1;
   }
+
+  function syncCursor(s, cursor, fromFrame) {
+    if (!cursor || !Number.isFinite(cursor.width) || !Number.isFinite(cursor.height) ||
+        cursor.width < 1 || cursor.height < 1) return;
+    if (!fromFrame && s.cursor?.display !== cursor.display) return;
+    if (fromFrame && s.cursor?.display === cursor.display && performance.now() - (s.lastMove ?? 0) < 300) return;
+    s.cursor = { ...cursor };
+    if (!fromFrame) {
+      for (const { op, input } of link.pending) {
+        if (op === "move" && input?.screenCursor) cursorDelta(s.cursor, input.x, input.y);
+      }
+    }
+    showZoom(true);
+  }
+  link.screenReply = (reply, request) => {
+    const s = session;
+    if (!s) return;
+    if (request.op === "screenKey" && reply.error) return hint(reply.error, 3600, true);
+    syncCursor(s, reply.cursor, false);
+  };
   function fitDisplay() {
     zoom = 1;
     offsetX = offsetY = 0;
     showZoom();
   }
   resetZoom.onclick = fitDisplay;
-  new ResizeObserver(() => { if (session && zoom > 1) showZoom(); }).observe(surface);
+  new ResizeObserver(() => { if (session) showZoom(true); }).observe(stage);
 
   function pinch(point, other, event) {
     const before = Math.max(14, Math.hypot(point.x - other.x, point.y - other.y));
     const after = Math.max(14, Math.hypot(event.clientX - other.x, event.clientY - other.y));
     const next = Math.min(4, Math.max(1, zoom * after / before));
-    const { left, top, width, height } = surface.getBoundingClientRect();
+    const { left, top, width, height } = stage.getBoundingClientRect();
     const local = (x, y) => rotation === 90 ? [y, -x] : rotation === 180 ? [-x, -y] : [x, y];
     const [centerX, centerY] = local(
       (point.x + other.x) / 2 - left - width / 2, (point.y + other.y) / 2 - top - height / 2);
@@ -95,6 +156,12 @@ export function screenView(link, current, enabled, model, send, report, interrup
     haptics,
     pinch,
     () => rotation,
+    (x, y) => {
+      if (!session) return;
+      session.lastMove = performance.now();
+      cursorDelta(session.cursor, x, y);
+      showZoom(true);
+    },
   );
 
   function updateRotation() {
@@ -166,30 +233,42 @@ export function screenView(link, current, enabled, model, send, report, interrup
     }
     s.speech.toggle();
   };
-  async function press(payload) {
+  function pressKey(payload) {
+    if (!session?.live || session.editing || session.speech.active() || document.hidden || !enabled()) return;
+    if (!link.send("screenKey", payload)) hint("Keyboard is reconnecting.", 1700, true);
+  }
+  enter.onclick = () => pressKey({ special: "return" });
+  del.onclick = () => pressKey({ special: "backspace" });
+  surface.onkeydown = (event) => {
+    if (event.isComposing || !options.hidden) return;
+    const keyCode = macKeys[event.code];
+    if (keyCode === undefined || event.key === "Tab" && !compose.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const keyModifiers = Number(event.shiftKey) | Number(event.ctrlKey) << 1 |
+      Number(event.altKey) << 2 | Number(event.metaKey) << 3;
+    pressKey({ keyCode, keyModifiers });
+  };
+  surface.addEventListener("pointerdown", () => {
+    if (compose.hidden && options.hidden) surface.focus({ preventScroll: true });
+  });
+  async function sendDraft() {
     const s = session;
-    if (!s?.live || s.editing || s.speech.active() || document.hidden || !enabled()) return;
+    if (!s?.live || s.editing || document.hidden || !enabled()) return;
+    const text = draft.value;
     s.editing = true;
     syncTools(s);
     try {
-      const dest = keyDestination(await send("keyboardTarget"));
-      if (session !== s || !s.live || document.hidden || !enabled()) return;
-      if (!dest?.target || !dest.editable)
-        return hint(dest.error, 3600, true);
-      const result = await send("type", { target: dest.target, keystrokes: dest.keystrokes, ...payload });
+      const result = await send("screenText", { text });
       if (s !== session) return;
-      if (!result?.ok) return hint(result?.error || "Couldn’t confirm the keystroke.", 3600, true);
-      if (payload.text !== undefined && draft.value === payload.text) {
-        draft.value = "";
-        hint("Text sent", 1200);
-      }
+      if (!result?.ok) return hint(result?.error || "Text could not be sent.", 3600, true);
+      if (draft.value === text) draft.value = "";
+      hint("Text sent", 1200);
     } finally {
       s.editing = false;
       syncTools(s);
     }
   }
-  enter.onclick = () => press({ special: "return" });
-  del.onclick = () => press({ special: "backspace" });
   function showKeyboard(visible) {
     compose.hidden = !visible;
     if (orientationOverride) {
@@ -210,7 +289,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
   };
   compose.onsubmit = (event) => {
     event.preventDefault();
-    if (!submit.disabled) void press({ text: draft.value });
+    if (!submit.disabled) void sendDraft();
   };
 
   function close(forced = false) {
@@ -230,6 +309,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
     showKeyboard(false);
     updateRotation();
     draft.value = "";
+    proxy.setAttribute("hidden", "");
     fitDisplay();
     root.hidden = true;
     main.inert = false;
@@ -311,11 +391,18 @@ export function screenView(link, current, enabled, model, send, report, interrup
           const sent = performance.now();
           const preview = sky.active();
           const quality = preview ? { screenPreview: true } : channel.usingAway ? { screenAway: true } : {};
-          const packet = channel.pack("screenFrame", quality);
+          const packet = channel.pack("screenFrame", { ...quality, screenCursor: true });
           ws.onmessage = async (event) => {
             if (!currentSocket()) return;
             try {
-              const bytes = channel.decrypt(event.data, packet);
+              let bytes = channel.decrypt(event.data, packet);
+              let cursor;
+              if (bytes[0] === 0 && bytes[1] === 67) {
+                const end = 4 + (bytes[2] << 8 | bytes[3]);
+                if (end >= bytes.length) return recover("unavailable");
+                cursor = JSON.parse(new TextDecoder().decode(bytes.subarray(4, end)));
+                bytes = bytes.subarray(end);
+              }
               s.lastReply = performance.now();
               if (bytes[0] === 0xff && bytes[1] === 0xd8) {
                 const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
@@ -327,6 +414,8 @@ export function screenView(link, current, enabled, model, send, report, interrup
                     if (zoom > 1) showZoom();
                   }
                   context.drawImage(bitmap, 0, 0);
+                  syncCursor(s, cursor, true);
+                  showZoom(true);
                 } finally {
                   bitmap.close();
                 }
@@ -343,6 +432,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
               } else {
                 const state = JSON.parse(new TextDecoder().decode(bytes));
                 if (state.error) return recover(state.error);
+                syncCursor(s, state.cursor, true);
                 if (state.waiting && s.live) {
                   s.live = false;
                   s.switchingAt = performance.now();

@@ -419,17 +419,14 @@
     </main>
     <section id="screenWindow" role="dialog" aria-label="Screen View" aria-modal="true" hidden>
       <div id="screenLandscape">
+        <div id="screenPad" role="region" tabindex="0"
+          aria-label="Mac trackpad. Swipe anywhere to move, tap to click, or pinch to zoom.">
+          <input type="checkbox" switch tabindex="-1" aria-hidden="true" hidden />
+          <div class="touch"></div>
+        </div>
         <div id="screenStage">
-          <div
-            id="screenPad"
-            role="button"
-            tabindex="0"
-            aria-label="Mac display and trackpad. Swipe to move or tap to click. Pinch to zoom."
-          >
-            <canvas id="screenImage" width="1" height="1" aria-hidden="true"></canvas>
-            <input type="checkbox" switch tabindex="-1" aria-hidden="true" hidden />
-            <div class="touch"></div>
-          </div>
+          <canvas id="screenImage" width="1" height="1" aria-hidden="true"></canvas>
+          <svg id="screenCursor" viewBox="0 0 32 34" aria-hidden="true" hidden><use href="#i-pointer" /></svg>
           <button id="screenResetZoom" class="glass" aria-label="Reset screen zoom" hidden>1×</button>
           <div id="screenStatus" role="status">Connecting…</div>
         </div>

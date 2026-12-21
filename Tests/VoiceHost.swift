@@ -224,7 +224,7 @@ private func checkSkydivePlayout() throws {
       let jpeg = context.jpegRepresentation(of: card, colorSpace: colors)!
       let preview = context.jpegRepresentation(
         of: card.transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5)), colorSpace: colors)!
-      session.screenFrame = { _, _, reduced in reduced == .voice ? preview : jpeg }
+      session.screenFrame = { _, _, reduced, _ in reduced == .voice ? preview : jpeg }
     #endif
     session.voice = { msg, id, phone in
       if msg.op == "voiceStart" {

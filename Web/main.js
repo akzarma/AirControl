@@ -636,7 +636,7 @@ async function send(op, extra = {}, retryState = true) {
     )
       tour.used();
     if (s.error) {
-      if (op === "type" || op === "keyboardTarget") return s;
+      if (op === "type" || op === "keyboardTarget" || op === "screenText") return s;
       cancelHold();
       notice(
         s.error === "confirm"

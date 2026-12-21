@@ -146,6 +146,9 @@ def exercise(browser, name, folder, log):
     expect(app.locator("#screenWindow")).to_be_visible()
     assert app.evaluate("screenImage.width === 960 && screenImage.height === 540")
     pad = app.locator("#screenPad")
+    stage = app.locator("#screenStage")
+    cursor = app.locator("#screenCursor")
+    expect(cursor).to_be_visible()
     check_tools(True)
     app.screenshot(path=root / (name + "-portrait.png"))
     app.tap("#screenMic")
@@ -155,6 +158,23 @@ def exercise(browser, name, folder, log):
     expect(app.locator("#screenReturn")).to_be_enabled()
     assert log.read_text().count("Key return") == 1
     assert "Input click" not in log.read_text()
+    image = stage.bounding_box()
+    assert image["y"] > 35
+    initial_x = cursor.evaluate("c => new DOMMatrix(getComputedStyle(c).transform).e")
+    # Start in the black margin completely outside the displayed Mac frame.
+    app.mouse.move(96, image["y"] - 30)
+    app.mouse.down()
+    app.mouse.move(165, image["y"] - 30)
+    app.mouse.up()
+    wait(f"new DOMMatrix(getComputedStyle(screenCursor).transform).e > {initial_x + 8}")
+    app.keyboard.press("Control+a")
+    for _ in range(30):
+        if "Key 0" in log.read_text():
+            break
+        app.wait_for_timeout(35)
+    else:
+        raise AssertionError("The hardware keyboard shortcut did not reach the Mac")
+
     app.mouse.move(120, 350)
     app.mouse.down()
     app.mouse.move(120, 371)
@@ -164,7 +184,7 @@ def exercise(browser, name, folder, log):
     moves = [s for s in log.read_text().splitlines() if s.startswith("Input move")]
     assert moves and moves[-1].split()[2] == "0" and int(moves[-1].split()[3]) > 0, moves
     assert "Input click" in log.read_text()
-    def pinch_to_zoom():
+    def pinch_to_zoom(check_follow=False):
         before = log.read_text().count("Input ")
         pad.evaluate("""p => {
           p.setPointerCapture = () => {};
@@ -179,10 +199,19 @@ def exercise(browser, name, folder, log):
         expect(app.locator("#screenResetZoom")).to_be_visible()
         assert app.locator("#screenImage").evaluate("c => new DOMMatrix(getComputedStyle(c).transform).a") > 2
         assert log.read_text().count("Input ") == before
+        if check_follow:
+            pan_before = app.locator("#screenImage").evaluate("c => new DOMMatrix(getComputedStyle(c).transform).e")
+            app.mouse.move(70, image["y"] - 30)
+            app.mouse.down()
+            app.mouse.move(340, image["y"] - 30)
+            app.mouse.up()
+            wait(f"Math.abs(new DOMMatrix(getComputedStyle(screenImage).transform).e - ({pan_before})) > 30")
+            actual = cursor.bounding_box()
+            assert image["x"] <= actual["x"] < image["x"] + image["width"], (image, actual)
         app.tap("#screenResetZoom")
         expect(app.locator("#screenResetZoom")).to_be_hidden()
 
-    pinch_to_zoom()
+    pinch_to_zoom(check_follow=True)
 
     # The overflow menu can rotate in place on a portrait-locked phone.
     more = app.locator("#screenMore")

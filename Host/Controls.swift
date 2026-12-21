@@ -166,6 +166,13 @@ final class Controls {
       guard permission else {
         return "Check AirControl in Privacy & Security → \(Self.accessPane) on your Mac."
       }
+      if msg.op == "screenKey" {
+        guard !inserting else { return "Wait for the text to appear." }
+        guard let app = KeyboardInput.keyRecipient(screen: true) else { return KeyboardInput.protectedKeyboard }
+        guard let stroke = KeyboardInput.screenStroke(msg) else { return "Unknown key." }
+        return KeyboardInput.postKey(stroke.code, flags: stroke.flags, to: app.processIdentifier)
+          ? nil : "Key unavailable."
+      }
       return pointer(msg)
     }
     let sound = Sound()
@@ -252,6 +259,19 @@ final class Controls {
     }
     let now = ProcessInfo.processInfo.systemUptime
     guard !inserting, now >= busyUntil else { return finish("Try again in a moment.") }
+    if message.op == "screenText" {
+      guard let app = KeyboardInput.keyRecipient(screen: true) else { return finish(KeyboardInput.protectedKeyboard) }
+      inserting = true
+      busyUntil = now + 0.055
+      KeyboardInput.typeKeys(text, to: app.processIdentifier, screen: true, allowed: { [weak self] in
+        guard let self else { return false }
+        return granted() && self.permission && !self.locked
+      }) { [weak self] issue in
+        self?.inserting = false
+        finish(issue)
+      }
+      return
+    }
     if message.keystrokes == true {
       guard let app = KeyboardInput.keyRecipient() else { return finish(KeyboardInput.protectedKeyboard) }
       guard message.target == keyID, app.processIdentifier == keyApp?.processIdentifier else {
@@ -406,8 +426,15 @@ final class Controls {
     move.setIntegerValueField(.mouseEventDeltaY, value: Int64(dest.y - current.y))
     move.flags = []
     move.post(tap: .cghidEventTap)
+    lastPointerDestination = dest
     return nil
   }
+  private var lastPointerDestination: CGPoint?
+  func cursorPosition(after message: Message) -> CGPoint? {
+    if message.op == "move" { return lastPointerDestination }
+    return CGEvent(source: nil)?.location
+  }
+
   private func sensitiveFocus(_ app: NSRunningApplication) -> Bool {
     let ax = AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetMessagingTimeout(ax, 0.07)

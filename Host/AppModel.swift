@@ -504,8 +504,13 @@ final class AppModel: ObservableObject {
       self?.sharingWith = device
       self?.didChange?()
     }
-    session.screenFrame = { [weak self] id, device, quality in
-      self?.screen.read(id, device, quality: quality) ?? json(["error": "unavailable"])
+    session.screenFrame = { [weak self] id, device, quality, cursor in
+      self?.screen.read(id, device, quality: quality, separateCursor: cursor) ?? json(["error": "unavailable"])
+    }
+    session.screenInputAllowed = { [weak self] device in self?.screen.acceptsInput(from: device) == true }
+    session.screenCursor = { [weak self] message in
+      guard let self else { return nil }
+      return self.screen.cursor(at: self.controls.cursorPosition(after: message))
     }
     session.screenEnded = { [weak self] id in self?.screen.end(id) }
     session.voice = { [weak self] message, stream, phone in

@@ -107,10 +107,16 @@ enum KeyboardInput {
 
   // Ordinary keystrokes need an active app, even when it exposes no editor
   // through Accessibility. Leave secure input to macOS.
-  static func keyRecipient() -> NSRunningApplication? {
-    guard !IsSecureEventInputEnabled(),
-      let app = NSWorkspace.shared.frontmostApplication, accepts(app)
+  static func keyRecipient(screen: Bool = false) -> NSRunningApplication? {
+    guard !IsSecureEventInputEnabled(), let app = NSWorkspace.shared.frontmostApplication,
+      app.isActive, !app.isTerminated, app.processIdentifier != getpid()
     else { return nil }
+    if screen {
+      let bundle = app.bundleIdentifier?.lowercased()
+      guard app.activationPolicy == .regular || bundle == "com.apple.spotlight",
+        !["com.apple.securityagent", "com.apple.loginwindow"].contains(bundle)
+      else { return nil }
+    } else if !accepts(app) { return nil }
     let system = AXUIElementCreateSystemWide()
     AXUIElementSetMessagingTimeout(system, 0.08)
     if let field = element(system, kAXFocusedUIElementAttribute) {
@@ -141,20 +147,33 @@ enum KeyboardInput {
     return true
   }
 
-  static func typeKeys(_ text: String, to pid: pid_t, allowed: @escaping () -> Bool,
+  static func typeKeys(_ text: String, to pid: pid_t, screen: Bool = false, allowed: @escaping () -> Bool,
     finish: @escaping (String?) -> Void
   ) {
     guard let chunks = packets(text), !chunks.isEmpty else {
       return finish("Try shorter text without a leading line break or tab.")
     }
     func send(_ index: Int) {
-      guard allowed(), keyRecipient()?.processIdentifier == pid else { return finish(unconfirmed) }
+      guard allowed(), keyRecipient(screen: screen)?.processIdentifier == pid else { return finish(unconfirmed) }
       guard postKey(0, text: chunks[index], to: pid) else { return finish(unconfirmed) }
       if index + 1 == chunks.count { return finish(nil) }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.012) { send(index + 1) }
     }
     send(0)
   }
+  static func screenStroke(_ message: Message) -> Stroke? {
+    if let name = message.special { return message.keyCode == nil ? keys[name] : nil }
+    guard let code = message.keyCode, (0...126).contains(code),
+      let modifiers = message.keyModifiers, (0...15).contains(modifiers)
+    else { return nil }
+    var flags = CGEventFlags()
+    if modifiers & 1 != 0 { flags.insert(.maskShift) }
+    if modifiers & 2 != 0 { flags.insert(.maskControl) }
+    if modifiers & 4 != 0 { flags.insert(.maskAlternate) }
+    if modifiers & 8 != 0 { flags.insert(.maskCommand) }
+    return Stroke(CGKeyCode(code), flags)
+  }
+
   static func focus(in app: NSRunningApplication, requestEditor: Bool = false) -> Focus? {
     guard accepts(app), !IsSecureEventInputEnabled() else { return nil }
     let root = AXUIElementCreateApplication(app.processIdentifier)

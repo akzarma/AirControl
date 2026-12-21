@@ -18,6 +18,7 @@ final class ScreenView {
   private var started = 0.0
   private var delivered = false
   private var quality = ScreenQuality.normal
+  private var separateCursor = false
   private var timer: Timer?
   var changed: (String?) -> Void = { _ in }
   var allowed: (String) -> Bool = { _ in false }
@@ -28,7 +29,10 @@ final class ScreenView {
     CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
   }
 
-  func read(_ id: UUID, _ device: String, quality: ScreenQuality = .normal) -> Data {
+  func acceptsInput(from device: String) -> Bool {
+    phone == device && delivered && failure == nil && now - lastRead < 2.5 && allowed(device)
+  }
+  func read(_ id: UUID, _ device: String, quality: ScreenQuality = .normal, separateCursor: Bool = false) -> Data {
     guard owner == nil || (id == owner && phone == device) else { return json(["error": "busy"]) }
     guard allowed(device) else {
       end(id)
@@ -42,6 +46,7 @@ final class ScreenView {
       guard CGPreflightScreenCaptureAccess() else { return json(["error": "permission"]) }
       owner = id
       phone = device
+      self.separateCursor = separateCursor
       changed(device)
       begin(displayAtPointer())
       timer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in
@@ -53,9 +58,33 @@ final class ScreenView {
     if let frame = latest {
       latest = nil
       delivered = true
+      if self.separateCursor, let cursor = cursor(at: CGEvent(source: nil)?.location) {
+        return Self.frameEnvelope(cursor, frame)
+      }
       return frame
     }
-    return json([delivered ? "unchanged" : "waiting": true])
+    var status: Fields = [delivered ? "unchanged" : "waiting": true]
+    if delivered && self.separateCursor { status["cursor"] = cursor(at: CGEvent(source: nil)?.location) }
+    return json(status)
+  }
+
+  // Coordinates and dimensions are in desktop points, independent of JPEG quality.
+  func cursor(at point: CGPoint?) -> Fields? {
+    guard separateCursor, display != 0 else { return nil }
+    let bounds = CGDisplayBounds(display)
+    var state: Fields = ["display": display, "width": bounds.width, "height": bounds.height]
+    if let point, bounds.contains(point) {
+      state["x"] = point.x - bounds.minX
+      state["y"] = point.y - bounds.minY
+    }
+    return state
+  }
+
+  // A legacy client still receives a bare JPEG. The new frame format keeps
+  // cursor coordinates tied to a specific display even when displays change.
+  static func frameEnvelope(_ cursor: Fields, _ jpeg: Data) -> Data {
+    let header = json(cursor)
+    return Data([0, 67, UInt8(header.count >> 8), UInt8(header.count & 255)]) + header + jpeg
   }
 
   private func displayAtPointer() -> CGDirectDisplayID {
@@ -96,7 +125,7 @@ final class ScreenView {
         config.height = max(2, Int(Double(target.height) * scale) & ~1)
         config.minimumFrameInterval = CMTime(value: 1, timescale: 20)
         config.queueDepth = 3
-        config.showsCursor = true
+        config.showsCursor = !self.separateCursor
         config.capturesAudio = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
         let output = DisplayOutput(quality: self.quality) { [weak self] frame in

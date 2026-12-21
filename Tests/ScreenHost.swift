@@ -25,7 +25,11 @@ import Foundation
       FileManager.default.fileExists(atPath: folder.appendingPathComponent(key).path)
     }
     var pulls: [UUID: Int] = [:]
-    engine.screenFrame = { id, _, _ in
+    var cursorX = 140, cursorY = 120
+    func cursor() -> Fields {
+      ["display": 1, "width": 960, "height": 540, "x": cursorX, "y": cursorY]
+    }
+    engine.screenFrame = { id, _, _, showCursor in
       if flag("blocked") { return json(["error": "permission"]) }
       let count = (pulls[id] ?? 0) + 1
       pulls[id] = count
@@ -34,7 +38,8 @@ import Foundation
         fflush(stdout)
         return json(["waiting": true])
       }
-      return cards[flag("blue") ? 1 : 0]
+      let jpeg = cards[flag("blue") ? 1 : 0]
+      return showCursor ? ScreenView.frameEnvelope(cursor(), jpeg) : jpeg
     }
     engine.screenEnded = { id in
       if let count = pulls.removeValue(forKey: id) {
@@ -49,24 +54,31 @@ import Foundation
         "voiceHost": flag("automatic") ? "studio-fox.lancert.dev" : test.host,
       ]
     }
+    engine.screenInputAllowed = { _ in !pulls.isEmpty && !flag("locked") }
+    engine.screenCursor = { _ in cursor() }
     engine.keyboardTarget = {
       if flag("protected") { return ["keyTarget": "", "keyError": "This Mac prompt requires local keyboard input."] }
       if flag("readonly") { return ["keyTarget": "notes", "targetName": "Notes"] }
       return ["target": "edit", "keyTarget": "notes", "targetName": "Notes", "editable": true]
     }
     engine.insertText = { message, allowed, finish in
-      precondition(allowed() && message.keystrokes == true && message.target == "notes")
+      precondition(allowed() && message.op == "screenText")
       precondition(message.text == "Screen test" && flag("readonly") && !flag("protected"))
       print("Text sent")
       fflush(stdout)
       finish(nil)
     }
     engine.perform = { m in
-      if m.op == "type" {
-        precondition(m.target == "notes" && m.keystrokes == true && !flag("protected"))
-        print("Key", m.special ?? "unknown")
+      if m.op == "screenKey" {
+        if flag("protected") { return "This Mac prompt requires local keyboard input." }
+        precondition(m.target == nil && m.keystrokes == nil)
+        print("Key", m.special ?? String(m.keyCode ?? -1))
         fflush(stdout)
         return nil
+      }
+      if m.op == "move" {
+        cursorX = max(0, min(959, cursorX + (m.x ?? 0)))
+        cursorY = max(0, min(539, cursorY + (m.y ?? 0)))
       }
       print("Input", m.op, m.x ?? 0, m.y ?? 0)
       fflush(stdout)
