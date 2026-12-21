@@ -27,7 +27,9 @@ import Foundation
     var pulls: [UUID: Int] = [:]
     var cursorX = 140, cursorY = 120
     func cursor() -> Fields {
-      ["display": 1, "width": 960, "height": 540, "x": cursorX, "y": cursorY]
+      let position = folder.appendingPathComponent("cursor-x")
+      let x = (try? String(contentsOf: position, encoding: .utf8)).flatMap(Int.init) ?? cursorX
+      return ["display": 1, "width": 960, "height": 540, "x": x, "y": cursorY]
     }
     engine.screenFrame = { id, _, _, showCursor in
       if flag("blocked") { return json(["error": "permission"]) }

@@ -10,7 +10,7 @@ OUT="$1"
 DEPS="${AIR_MODULES:-node_modules}"
 mkdir -p "$OUT"
 cp Web/{index.html,icon-180.png,app.webmanifest} "$OUT/"
-sed -i '' -e 's@href="/@href="@g' -e 's@src="/@src="@g' -e 's/AIRCONTROL_VERSION/0.13.13/' "$OUT/index.html"
+sed -i '' -e 's@href="/@href="@g' -e 's@src="/@src="@g' -e 's/AIRCONTROL_VERSION/0.13.14/' "$OUT/index.html"
 "$DEPS/.bin/esbuild" Web/style.css --minify --target=safari17 --outfile="$OUT/style.css"
 NODE_PATH="$DEPS" "$DEPS/.bin/esbuild" Web/main.js --format=esm --bundle --minify --target=safari17 --outfile="$OUT/app.js"
 {

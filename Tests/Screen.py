@@ -189,7 +189,11 @@ def exercise(browser, name, folder, log):
     moves = [s for s in log.read_text().splitlines() if s.startswith("Input move")]
     assert moves and moves[-1].split()[2] == "0" and int(moves[-1].split()[3]) > 0, moves
     assert "Input click" in log.read_text()
-    def pinch_to_zoom(check_follow=False):
+    def pinch_to_zoom(check_follow=False, early_pan=False):
+        cursor_x = folder / "cursor-x"
+        if early_pan:
+            cursor_x.write_text("480")
+            wait("Math.abs(new DOMMatrix(getComputedStyle(screenCursor).transform).e + 2 - screenStage.clientWidth / 2) < 2")
         before = log.read_text().count("Input ")
         pad.evaluate("""p => {
           p.setPointerCapture = () => {};
@@ -204,6 +208,18 @@ def exercise(browser, name, folder, log):
         expect(app.locator("#screenResetZoom")).to_be_visible()
         assert app.locator("#screenImage").evaluate("c => new DOMMatrix(getComputedStyle(c).transform).a") > 2
         assert log.read_text().count("Input ") == before
+        if early_pan:
+            width, scaled_width, pan = stage.evaluate("""stage => {
+              const image = document.querySelector("#screenImage");
+              const transform = new DOMMatrix(getComputedStyle(image).transform);
+              return [stage.clientWidth, Math.min(stage.clientWidth, stage.clientHeight * 960 / 540) * transform.a, transform.e];
+            }""")
+            # This position used to stay inside the 24 px follow boundary.
+            cursor_x.write_text(str(round(480 + (width * 0.30 - pan) * 960 / scaled_width)))
+            wait(f"new DOMMatrix(getComputedStyle(screenImage).transform).e < {pan - width * 0.035}")
+            offset = cursor.evaluate("c => new DOMMatrix(getComputedStyle(c).transform).e + 2")
+            assert abs(offset - width * 0.75) < 2, (offset, width)
+            cursor_x.unlink()
         if check_follow:
             pan_before = app.locator("#screenImage").evaluate("c => new DOMMatrix(getComputedStyle(c).transform).e")
             app.mouse.move(70, image["y"] - 30)
@@ -216,7 +232,7 @@ def exercise(browser, name, folder, log):
         app.tap("#screenResetZoom")
         expect(app.locator("#screenResetZoom")).to_be_hidden()
 
-    pinch_to_zoom(check_follow=True)
+    pinch_to_zoom(check_follow=True, early_pan=True)
 
     # The overflow menu can rotate in place on a portrait-locked phone.
     more = app.locator("#screenMore")
@@ -289,7 +305,7 @@ def exercise(browser, name, folder, log):
     app.set_viewport_size({"width": 852, "height": 393})
     app.wait_for_timeout(200)
     check_tools(False)
-    pinch_to_zoom()
+    pinch_to_zoom(early_pan=True)
     app.tap("#screenMore")
     expect(rotate).to_have_text("Rotate 180°")
     app.tap("#screenRotate")

@@ -68,8 +68,10 @@ export function screenView(link, current, enabled, model, send, report, interrup
     if (showCursor) {
       const x = width / 2 + (cursor.x / cursor.width - 0.5) * imageWidth;
       const y = height / 2 + (cursor.y / cursor.height - 0.5) * imageHeight;
-      const margin = 24;
-      const follow = (p, size) => Math.max(margin, Math.min(size - margin, p)) - p;
+      const follow = (position, size) => {
+        const inset = size / 4;
+        return Math.max(inset, Math.min(size - inset, position)) - position;
+      };
       if (zoom > 1 && followCursor) {
         offsetX += follow(x + offsetX, width);
         offsetY += follow(y + offsetY, height);
