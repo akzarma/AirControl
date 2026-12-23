@@ -352,8 +352,10 @@ function lost(e) {
         ? "Reload AirControl to use the latest version."
         : directID ? "Looking for this Mac nearby. Leave Wi-Fi and Bluetooth on."
         : channel.trusted
-          ? "Your Mac is saved. Looking for it on Wi-Fi" +
-            (channel.away || tailnetPage ? " and your private network." : ".")
+          ? "Your pairing is saved. Keep AirControl open on the Mac. " +
+            (channel.away || tailnetPage
+              ? "Check both devices are on the same Wi-Fi. When away, check Tailscale on both devices."
+              : "Check both devices are on the same Wi-Fi.")
           : "Retrying automatically. Keep AirControl open on your Mac and join the same Wi-Fi.";
   page("offline");
   $("retry").textContent = "Try Again";
