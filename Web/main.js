@@ -228,7 +228,6 @@ function setMode() {
   }
   $("switch").hidden = !navigation;
   document.querySelector('[data-op="full"]').hidden = !navigation;
-  document.querySelector('[data-op="back"]').hidden = !navigation;
   $("pad").hidden = arrows;
   const quick = !arrows && canDictate(model);
   $("voiceCorner").hidden = !quick;
@@ -757,7 +756,7 @@ function show(which, direct = false) {
     }
     which = "screenSetup";
   }
-  viewer.close(true);
+  if (!viewer.floating() || which === "screenSetup") viewer.close(true);
   if (which === "keyboard" || which === "voice" || which === "skydive" || which === "screenSetup") {
     if (model.locked) return show("locked");
     if (!model.permission) return show("permission");
@@ -909,7 +908,10 @@ function show(which, direct = false) {
           ? button("Stop Skydive mic", { stopSkydive: "yes" }, "stop", false, true)
           : row("Skydive mic", "skydive", "waveform")] : []),
         row("Trackpad settings", "tune", "tune"),
-        ...(canNavigate() ? [button("Send Space bar", { op: "space" }, "play")] : []),
+        ...(canNavigate() ? [
+          button("Send Escape", { op: "back" }, "back"),
+          button("Send Space bar", { op: "space" }, "play"),
+        ] : []),
       );
       list(
         ...(!directID && !isInstalled() ? [row("Add to Home Screen", "install", "share")] : []),

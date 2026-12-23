@@ -26,6 +26,7 @@ import Foundation
     }
     var pulls: [UUID: Int] = [:]
     var cursorX = 140, cursorY = 120
+    var volume = 35, brightness = 50
     func cursor() -> Fields {
       let position = folder.appendingPathComponent("cursor-x")
       let x = (try? String(contentsOf: position, encoding: .utf8)).flatMap(Int.init) ?? cursorX
@@ -52,7 +53,7 @@ import Foundation
     engine.state = {
       [
         "name": engine.displayName, "permission": true, "locked": flag("locked"), "awake": 0,
-        "volume": 35, "player": "Safari", "voiceEnabled": true, "flowRunning": true,
+        "volume": volume, "brightness": brightness, "player": "Safari", "voiceEnabled": true, "flowRunning": true,
         "voiceHost": flag("automatic") ? "studio-fox.lancert.dev" : test.host,
       ]
     }
@@ -78,6 +79,8 @@ import Foundation
       fflush(stdout)
     }
     engine.perform = { m in
+      if m.op == "volume", let value = m.value { volume = value }
+      if m.op == "brightness", let value = m.value { brightness = value }
       if m.op == "screenKey" {
         if flag("protected") { return "This Mac prompt requires local keyboard input." }
         precondition(m.target == nil && m.keystrokes == nil)

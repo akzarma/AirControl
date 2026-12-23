@@ -164,9 +164,6 @@ header .round svg {
   font-weight: 600;
   letter-spacing: -0.4px;
   gap: 7px;
-  max-width: calc(100% - 110px);
-}
-header:has([data-op="back"][hidden]) #device {
   max-width: calc(100% - 56px);
 }
 .deviceName {
@@ -1912,14 +1909,18 @@ dialog {
   background: #26262af5;
   box-shadow: 0 8px 28px #0009;
 }
-#screenRotate {
+#screenOptions button {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
   min-height: 44px;
   padding: 0 14px;
   border-radius: 14px;
   font-size: 15px;
   font-weight: 600;
 }
-#screenRotate:active { background: #ffffff22; }
+#screenOptions button:active { background: #ffffff22; }
+#screenOptions button svg { width: 19px; height: 19px; }
 #screenWindow.screenRotated #screenLandscape {
   width: var(--screen-height, 100dvh);
   height: var(--screen-width, 100vw);
@@ -2040,6 +2041,93 @@ dialog {
     inset-block: auto calc(100% + 8px);
   }
   #screenWindow:not(.screenRotated) #screenCompose { margin: 0; }
+}
+
+.panel:has(> .screenFloating) {
+  display: grid;
+  grid-template: "preview" minmax(0, min(56%, 164px)) "trackpad" minmax(0, 1fr) / minmax(0, 1fr);
+}
+.panel:has(> .screenFloating) > :is(#pad, .wheelArea) {
+  position: relative;
+  grid-area: trackpad;
+}
+#screenWindow.screenFloating {
+  position: relative;
+  grid-area: preview;
+  justify-self: end;
+  width: min(88%, 344px);
+  min-height: 0;
+  margin: 8px 8px 0;
+  z-index: 2;
+  border-radius: 16px;
+  border: 1px solid #ffffff26;
+  box-shadow: 0 3px 13px #0008;
+}
+#screenWindow.screenFloating #screenLandscape,
+#screenWindow.screenFloating #screenStage {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: 0;
+  background: #09090a;
+}
+.screenFloating #screenCursor {
+  width: 11px;
+  height: 12px;
+}
+.screenFloating #screenStatus {
+  bottom: 4px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+#screenFloatTools {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
+  gap: 2px;
+}
+#screenFloatTools button {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+#screenFloatTools button::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  z-index: -1;
+  border-radius: 50%;
+  background: #19191de0;
+  border: 1px solid #ffffff29;
+}
+#screenFloatTools button { isolation: isolate; }
+#screenFloatTools svg { width: 16px; height: 16px; }
+body:has(.screenFloating) #sheet::backdrop { background: #0003; }
+@media (orientation: portrait), (max-width: 619px) {
+  body:has(.screenFloating) #sheet:not(.keyboardSheet) {
+    max-height: min(91dvh, max(160px, calc(100dvh - var(--preview-bottom, 0px) - 8px)));
+  }
+}
+@media (max-height: 620px) and (max-width: 619px) {
+  .panel:has(> .screenFloating) {
+    grid-template: "trackpad preview" minmax(0, 1fr) / minmax(0, 1fr) minmax(116px, 1.15fr);
+  }
+  #screenWindow.screenFloating {
+    width: auto;
+    justify-self: stretch;
+    margin: 6px 6px 6px 0;
+  }
+}
+@media (min-width: 620px) and (orientation: landscape) {
+  body:has(.screenFloating) #sheet {
+    width: min(42vw, 370px);
+    margin-right: max(12px, env(safe-area-inset-right));
+  }
 }
 
 .awayPanel {

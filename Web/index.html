@@ -189,6 +189,10 @@
           />
           <path d="m19 9.5 7 7m0-7-7 7" />
         </symbol>
+        <symbol id="i-pip" viewBox="0 0 24 24">
+          <rect x="2.5" y="4.5" width="19" height="15" rx="3" />
+          <path d="M12 12h6v4h-6z" fill="currentColor" stroke="none" />
+        </symbol>
         <symbol id="i-back" viewBox="0 0 24 24">
           <path d="M8.5 4 2.8 9.6l5.7 5.6M3.3 9.6h12a5 5 0 0 1 0 10H11" stroke-width="2.3" />
         </symbol>
@@ -287,9 +291,6 @@
       </section>
       <section id="remote" hidden>
         <header>
-          <button class="round glass" data-op="back" aria-label="Back, press Escape">
-            <svg><use href="#i-back" /></svg>
-          </button>
           <button id="device" data-show="device">
             <span class="dot"></span>
             <span class="deviceName">
@@ -455,8 +456,13 @@
             </button>
           </div>
           <div id="screenOptions" class="glass" role="group" aria-label="Screen View options" hidden>
+            <button id="screenFloat"><svg aria-hidden="true"><use href="#i-pip" /></svg>Picture in Picture</button>
             <button id="screenRotate">Rotate to Landscape</button>
           </div>
+        </div>
+        <div id="screenFloatTools" role="group" aria-label="Picture in Picture controls" hidden>
+          <button id="screenExpand" aria-label="Expand Screen View"><svg><use href="#i-full" /></svg></button>
+          <button id="screenFloatExit" aria-label="Close floating Screen View"><svg><use href="#i-x" /></svg></button>
         </div>
         <form id="screenCompose" autocomplete="off" hidden>
           <input id="screenDraft" type="text" aria-label="Text to send to your Mac"

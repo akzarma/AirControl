@@ -234,6 +234,51 @@ def exercise(browser, name, folder, log):
 
     pinch_to_zoom(check_follow=True, early_pan=True)
 
+    floating = app.locator("#screenWindow.screenFloating")
+
+    def float_screen():
+        app.tap("#screenMore")
+        app.tap("#screenFloat")
+        expect(floating).to_be_visible()
+        expect(floating).to_have_attribute("role", "region")
+        assert floating.get_attribute("aria-modal") is None
+        assert not app.evaluate("document.querySelector('main').inert")
+        expect(app.locator("#screenExpand")).to_be_focused()
+        expect(pad).to_be_hidden()
+
+    def adjust_with_preview(opener, slider, increase, result, landscape=False):
+        app.tap(opener)
+        expect(app.locator(slider)).to_be_visible()
+        card, sheet = (app.locator(selector).bounding_box()
+                       for selector in ("#screenWindow", "#sheet"))
+        # Keep the video clear of the sheet in both layouts.
+        if landscape:
+            assert card["x"] + card["width"] <= sheet["x"] + 1, (card, sheet)
+        else:
+            assert card["y"] + card["height"] <= sheet["y"] + 1, (card, sheet)
+        before = app.evaluate("paintCount")
+        app.tap(increase)
+        expect(app.locator(slider)).to_have_value(result)
+        wait(f"paintCount > {before + 1}")
+        expect(floating).to_be_visible()
+        app.tap("#close")
+
+    streams = log.read_text().splitlines().count("Start")
+    app.evaluate("window.originalScreenImage = screenImage")
+    float_screen()
+    expect(app.locator("#pad")).to_be_visible()
+    adjust_with_preview("#sound", "#volume", "#louder", "40")
+    app.tap("#menu")
+    expect(app.locator("#sheetTitle")).to_have_text("More controls")
+    assert app.locator("#sheet").evaluate("s => s.scrollHeight > s.clientHeight")
+    expect(floating).to_be_visible()
+    app.tap("#close")
+    app.screenshot(path=root / (name + "-floating.png"))
+    app.tap("#screenExpand")
+    expect(floating).to_have_count(0)
+    assert app.evaluate("screenImage === originalScreenImage")
+    assert log.read_text().splitlines().count("Start") == streams
+
     # The overflow menu can rotate in place on a portrait-locked phone.
     more = app.locator("#screenMore")
     rotate = app.locator("#screenRotate")
@@ -306,6 +351,11 @@ def exercise(browser, name, folder, log):
     app.wait_for_timeout(200)
     check_tools(False)
     pinch_to_zoom(early_pan=True)
+    float_screen()
+    adjust_with_preview("#awake", "#brightness", "#brighter", "55", landscape=True)
+    app.tap("#screenShortcut")
+    check_tools(False)
+    assert log.read_text().splitlines().count("Start") == streams
     app.tap("#screenMore")
     expect(rotate).to_have_text("Rotate 180°")
     app.tap("#screenRotate")
@@ -352,7 +402,8 @@ def exercise(browser, name, folder, log):
     ), text
     expect(app.locator("#screenStatus")).to_be_hidden(timeout=4500)
     app.screenshot(path=root / (name + "-landscape.png"))
-    app.tap("#screenExit")
+    float_screen()
+    app.tap("#screenFloatExit")
     expect(app.locator("#screenWindow")).to_be_hidden()
     expect(app.locator("#screenShortcut")).to_be_focused()
     assert app.evaluate("screenImage.width === 1 && screenImage.height === 1")
@@ -380,6 +431,7 @@ def exercise(browser, name, folder, log):
     expect(app.locator("#remote")).to_be_visible()
     tap_screen()
     wait("screenImage.width === 960")
+    float_screen()
     (folder / "locked").touch()
     expect(app.locator("#lockPanel")).to_be_visible(timeout=6000)
     expect(app.locator("#screenWindow")).to_be_hidden()

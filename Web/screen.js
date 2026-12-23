@@ -26,7 +26,12 @@ export function screenView(link, current, enabled, model, send, report, interrup
   const exit = document.getElementById("screenExit");
   const more = document.getElementById("screenMore");
   const options = document.getElementById("screenOptions");
+  const float = document.getElementById("screenFloat");
   const rotate = document.getElementById("screenRotate");
+  const toolbar = document.getElementById("screenToolbar");
+  const floatTools = document.getElementById("screenFloatTools");
+  const expand = document.getElementById("screenExpand");
+  const floatExit = document.getElementById("screenFloatExit");
   const mic = document.getElementById("screenMic");
   const skydive = document.getElementById("screenSkydive");
   const enter = document.getElementById("screenReturn");
@@ -38,6 +43,10 @@ export function screenView(link, current, enabled, model, send, report, interrup
   const resetZoom = document.getElementById("screenResetZoom");
   const status = document.getElementById("screenStatus");
   const main = document.querySelector("main");
+  const homePanel = document.querySelector("#remote .panel");
+  const homeSheet = document.getElementById("sheet");
+  const fullParent = root.parentElement;
+  const fullNext = root.nextElementSibling;
   const canvas = document.getElementById("screenImage");
   const context = canvas.getContext("2d", { alpha: false });
   const portrait = matchMedia("(orientation: portrait)");
@@ -112,7 +121,13 @@ export function screenView(link, current, enabled, model, send, report, interrup
     showZoom();
   }
   resetZoom.onclick = fitDisplay;
-  new ResizeObserver(() => { if (session) showZoom(true); }).observe(stage);
+  new ResizeObserver(() => {
+    if (!session) return;
+    if (session.floating) {
+      homeSheet.style.setProperty("--preview-bottom", root.getBoundingClientRect().bottom + "px");
+    }
+    showZoom(true);
+  }).observe(stage);
 
   function pinch(point, other, event) {
     const before = Math.max(14, Math.hypot(point.x - other.x, point.y - other.y));
@@ -169,7 +184,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
   function updateRotation() {
     if (portrait.matches && orientationOverride === "flipped") orientationOverride = undefined;
     // Keep the editor upright while the phone shows its system keyboard.
-    rotation = !compose.hidden ? 0
+    rotation = session?.floating || !compose.hidden ? 0
       : orientationOverride === "landscape" && portrait.matches ? 90
       : orientationOverride === "flipped" ? 180 : 0;
     root.classList.toggle("screenRotated", rotation === 90);
@@ -186,6 +201,8 @@ export function screenView(link, current, enabled, model, send, report, interrup
     } else if (restoreFocus) more.focus({ preventScroll: true });
   }
   more.onclick = () => showOptions(options.hidden, true);
+  float.onclick = () => setFloating(true);
+  expand.onclick = () => setFloating(false);
   rotate.onclick = () => {
     // Hide the onscreen keyboard before changing the viewer's orientation.
     if (!compose.hidden) showKeyboard(false);
@@ -294,11 +311,49 @@ export function screenView(link, current, enabled, model, send, report, interrup
     if (!submit.disabled) void sendDraft();
   };
 
+  function placeViewer(floating) {
+    root.classList.toggle("screenFloating", floating);
+    root.setAttribute("role", floating ? "region" : "dialog");
+    if (floating) {
+      root.removeAttribute("aria-modal");
+      homePanel.append(root);
+    } else {
+      root.setAttribute("aria-modal", "true");
+      if (root.parentElement !== fullParent) fullParent.insertBefore(root, fullNext);
+    }
+    toolbar.hidden = surface.hidden = floating;
+    floatTools.hidden = !floating;
+    main.inert = !!session && !floating;
+    updateRotation();
+    document.querySelector('meta[name="theme-color"]').content = session && !floating ? "#000000" : "#1c1d20";
+  }
+
+  function setFloating(floating) {
+    const s = session;
+    if (!s || !!s.floating === floating) return;
+    reset();
+    showOptions(false);
+    if (s.live && !status.classList.contains("interrupted")) status.hidden = true;
+    if (floating) {
+      if (s.speech.active()) s.speech.toggle();
+      if (!compose.hidden) showKeyboard(false);
+      s.fullView = { zoom, offsetX, offsetY };
+    }
+    s.floating = floating;
+    placeViewer(floating);
+    if (floating) fitDisplay();
+    else {
+      ({ zoom, offsetX, offsetY } = s.fullView);
+      showZoom(true);
+    }
+    (floating ? expand : exit).focus({ preventScroll: true });
+  }
+
   function close(forced = false) {
     const s = session;
     if (!s) return;
     session = null;
-    sky.disconnect(forced);
+    if (!s.floating || forced) sky.disconnect(forced);
     const stopped = s.speech.dispose(forced);
     mic.disabled = keyboard.disabled = enter.disabled = del.disabled = true;
     clearTimeout(s.tip);
@@ -314,15 +369,15 @@ export function screenView(link, current, enabled, model, send, report, interrup
     proxy.setAttribute("hidden", "");
     fitDisplay();
     root.hidden = true;
-    main.inert = false;
+    placeViewer(false);
     canvas.width = canvas.height = 1;
-    document.querySelector('meta[name="theme-color"]').content = "#1c1d20";
     if (!document.hidden) document.getElementById("screenShortcut").focus({ preventScroll: true });
     if (stopped) interrupted();
   }
 
   function open() {
-    if (session || !enabled() || document.hidden) return;
+    if (!enabled() || document.hidden) return;
+    if (session) return setFloating(false);
     const s = (session = { live: false });
     const channel = current();
     s.speech = dictation(mic, channel, send, {
@@ -340,14 +395,12 @@ export function screenView(link, current, enabled, model, send, report, interrup
       close(true);
       report(reason);
     }
-    main.inert = true;
     root.hidden = false;
-    updateRotation();
+    placeViewer(false);
     resize();
     haptics.sync();
     exit.focus({ preventScroll: true });
     hint("Connecting…");
-    document.querySelector('meta[name="theme-color"]').content = "#000000";
     function connectScreen() {
       if (session !== s) return;
       if (document.hidden || !enabled() || current() !== channel) return close(true);
@@ -427,7 +480,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
                   s.live = s.hadFrame = true;
                   s.recoverUntil = s.switchingAt = undefined;
                   syncTools(s);
-                  if (firstFrame) hint("Swipe to move · Tap to click", 1900);
+                  if (firstFrame && !s.floating) hint("Swipe to move · Tap to click", 1900);
                   else if (recovered) hint("Screen reconnected", 1200);
                   else status.hidden = true;
                 }
@@ -446,7 +499,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
                 if (!s.live && performance.now() >= deadline) return recover("unavailable");
               }
               clearTimeout(s.timeout);
-              const interval = sky.active() ? 160 : channel.usingAway ? 125 : 50;
+              const interval = sky.active() ? 160 : channel.usingAway ? 125 : s.floating ? 100 : 50;
               s.next = setTimeout(request, Math.max(0, interval - (performance.now() - sent)));
             } catch {
               recover("unavailable");
@@ -464,8 +517,9 @@ export function screenView(link, current, enabled, model, send, report, interrup
   }
 
   exit.onclick = () => close();
+  floatExit.onclick = () => close();
   document.addEventListener("keydown", (e) => {
-    if (session && e.key === "Escape") {
+    if (session && e.key === "Escape" && (!session.floating || root.contains(e.target))) {
       e.preventDefault();
       if (!options.hidden) showOptions(false, true);
       else if (!compose.hidden) showKeyboard(false);
@@ -473,7 +527,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
     }
   });
   return {
-    open, close, reset, hint, active: () => !!session,
+    open, close, reset, hint, active: () => !!session, floating: () => !!session?.floating,
     healthy: () => !!session?.live && performance.now() - session.lastReply < 2000,
   };
 }

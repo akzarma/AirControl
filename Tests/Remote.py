@@ -364,6 +364,10 @@ def routine(pw, engine):
         "back",
         "full",
     ]:
+        if op == "back":
+            expect(page.locator('#remote header [data-op="back"]')).to_have_count(0)
+            click("#menu")
+            expect(page.locator('#sheet [data-op="back"]')).to_have_text("Send Escape")
         click('[data-op="' + op + '"]')
     hidden("#sheet")
     visible("#noInstall")
