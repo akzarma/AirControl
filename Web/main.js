@@ -284,9 +284,9 @@ function lost(e) {
       ? "The Mac identity has changed. Verify the address on your Mac before forgetting this pairing."
       : e?.message === "version"
         ? "Reload AirControl to use the latest version."
-        : channel.away || tailnetPage
-          ? "Check Tailscale on your iPhone. Keep your Mac awake with AirControl open."
-          : "Make sure your Mac is awake, AirControl is on and both devices are on the same Wi-Fi.";
+        : (channel.trusted ? "Your pairing is saved. " : "") +
+          "Keep your Mac awake with AirControl open. Check both devices are on the same Wi-Fi." +
+          (channel.away || tailnetPage ? " When away, check Tailscale on both devices." : "");
   page("offline");
   $("retry").textContent = "Try Again";
 }

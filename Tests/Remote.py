@@ -588,6 +588,8 @@ def routine(pw, engine):
     click('[data-op="play"]')
     visible("#offline")
     visible("#clearSaved")
+    expect(page.locator("#reason")).to_contain_text("Your pairing is saved.")
+    expect(page.locator("#reason")).to_contain_text("Check both devices are on the same Wi-Fi.")
     expect(page.locator("#unavailable")).to_contain_text("Living Room Mac")
     page.context.set_offline(False)
     visible("#remote")
