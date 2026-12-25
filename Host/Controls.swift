@@ -166,6 +166,11 @@ final class Controls {
       guard permission else {
         return "Check AirControl in Privacy & Security → \(Self.accessPane) on your Mac."
       }
+      if msg.op == "swipe" {
+        guard let direction = msg.special, let shortcut = KeyboardInput.workspaceSwipes[direction]
+        else { return "Unknown swipe direction." }
+        return key(shortcut.code, flags: shortcut.flags)
+      }
       if msg.op == "screenKey" {
         guard !inserting else { return "Wait for the text to appear." }
         guard let app = KeyboardInput.keyRecipient(screen: true) else { return KeyboardInput.protectedKeyboard }

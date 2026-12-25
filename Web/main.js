@@ -1004,6 +1004,7 @@ function show(which, direct = false) {
       p(
         "Tap to click. Tap twice and hold the second tap to drag. Use two fingers to scroll or tap with both to right-click.",
       );
+      p("Swipe with three or four fingers. Left or right switches desktops, up opens Mission Control, and down shows the current app’s windows.");
       list(
         button("Click", { mouse: "click" }, "pointer"),
         button("Right-click", { mouse: "secondary" }, "pointer"),

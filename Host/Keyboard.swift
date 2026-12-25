@@ -27,6 +27,13 @@ enum KeyboardInput {
     "undo": Stroke(6, .maskCommand, editing: true),
     "redo": Stroke(6, [.maskCommand, .maskShift], editing: true),
   ]
+  // A swipe moves the current desktop with the fingers, revealing its neighbor.
+  static let workspaceSwipes: [String: Stroke] = [
+    "left": Stroke(CGKeyCode(kVK_RightArrow), .maskControl),
+    "right": Stroke(CGKeyCode(kVK_LeftArrow), .maskControl),
+    "up": Stroke(CGKeyCode(kVK_UpArrow), .maskControl),
+    "down": Stroke(CGKeyCode(kVK_DownArrow), .maskControl),
+  ]
   // Ordinary document windows do not need the app to be on a list of
   // editors. Exclude this app, system prompts and shell windows.
   static func accepts(_ app: NSRunningApplication) -> Bool {

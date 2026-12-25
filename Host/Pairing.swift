@@ -91,7 +91,7 @@ struct Message: Decodable {
   var x: Int?
   var y: Int?
   var drag: Bool { ["dragStart", "dragMove", "dragEnd"].contains(op) }
-  var pointer: Bool { drag || ["move", "click", "secondary", "scroll", "probe", "screenKey"].contains(op) }
+  var pointer: Bool { drag || ["move", "click", "secondary", "scroll", "probe", "screenKey", "swipe"].contains(op) }
 }
 
 enum ScreenQuality {
@@ -709,7 +709,8 @@ final class Pairing {
     }
     if m.pointer {
       guard phone.pointer == true else { return ["error": "pointer"] }
-      if m.op == "screenKey", !phone.canViewScreen || !screenInputAllowed(phone.id) {
+      if m.op == "screenKey" || (m.op == "swipe" && m.screenCursor == true),
+        !phone.canViewScreen || !screenInputAllowed(phone.id) {
         return ["error": "Open Screen View to send keys."]
       }
       if m.drag {

@@ -81,6 +81,12 @@ import Foundation
     engine.perform = { m in
       if m.op == "volume", let value = m.value { volume = value }
       if m.op == "brightness", let value = m.value { brightness = value }
+      if m.op == "swipe" {
+        precondition(["left", "right", "up", "down"].contains(m.special ?? ""))
+        print("Swipe", m.special!)
+        fflush(stdout)
+        return nil
+      }
       if m.op == "screenKey" {
         if flag("protected") { return "This Mac prompt requires local keyboard input." }
         precondition(m.target == nil && m.keystrokes == nil)

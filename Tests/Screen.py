@@ -147,6 +147,35 @@ def exercise(browser, name, folder, log):
             )
         )
 
+    def swipe(selector, count, dx, dy, variant="parallel"):
+        offset = len(log.read_text())
+        app.locator(selector).evaluate("""(pad, [count, dx, dy, variant]) => {
+          pad.setPointerCapture = () => {};
+          const bounds = pad.getBoundingClientRect();
+          function contact(id, type, travel = 0) {
+            const sign = variant === "spread" && id % 2 ? -1 : 1;
+            pad.dispatchEvent(new PointerEvent("pointer" + type, {
+              pointerId: id, pointerType: "touch", bubbles: true, cancelable: true,
+              clientX: bounds.left + bounds.width / 2 + 15 * (id - count / 2) + dx * travel * sign,
+              clientY: bounds.top + bounds.height / 2 + dy * travel * sign,
+            }));
+          }
+          if (variant === "late") {
+            for (const id of [1, 2]) contact(id, "down");
+            for (const id of [1, 2]) contact(id, "move", .3);
+            contact(3, "down");
+          } else {
+            for (let id = 1; id <= count; id++) contact(id, "down");
+          }
+          for (const travel of variant === "cancel" ? [.3] : [.3, 1, 1.2]) {
+            for (let id = 1; id <= count; id++) contact(id, "move", travel);
+          }
+          for (let id = 1; id <= count; id++) contact(id, variant === "cancel" ? "cancel" : "up");
+        }""", [count, dx, dy, variant])
+        app.wait_for_timeout(170)
+        return [line for line in log.read_text()[offset:].splitlines()
+                if line.startswith(("Input ", "Swipe "))]
+
     wait("paintCount >= 4")
     expect(app.locator("#screenWindow")).to_be_visible()
     assert app.evaluate("screenImage.width === 960 && screenImage.height === 540")
@@ -189,6 +218,10 @@ def exercise(browser, name, folder, log):
     moves = [s for s in log.read_text().splitlines() if s.startswith("Input move")]
     assert moves and moves[-1].split()[2] == "0" and int(moves[-1].split()[3]) > 0, moves
     assert "Input click" in log.read_text()
+    assert swipe("#screenPad", 3, 0, -70) == ["Swipe up"]
+    assert swipe("#screenPad", 4, 75, 75) == []
+    assert swipe("#screenPad", 4, 75, 0, "spread") == []
+    assert swipe("#screenPad", 5, 75, 0) == []
     def pinch_to_zoom(check_follow=False, early_pan=False):
         cursor_x = folder / "cursor-x"
         if early_pan:
@@ -297,6 +330,7 @@ def exercise(browser, name, folder, log):
     app.tap("#screenRotate")
     expect(app.locator("#screenWindow")).to_have_class("screenRotated")
     pinch_to_zoom()
+    assert swipe("#screenPad", 4, -70, 0) == ["Swipe down"]
     assert app.evaluate("screenImage.width === 960")
     assert log.read_text().splitlines().count("Start") == 1
     rail, screen = (app.locator(selector).bounding_box() for selector in ("#screenTools", "#screenStage"))
@@ -494,6 +528,13 @@ def exercise(browser, name, folder, log):
     touch("#screenPad", ("down", 0), ("up", 0), ("down", 0), ("move", -40), ("up", -40))
     assert inputs_after(before, "dragEnd") == ["click", "dragStart", "dragMove", "dragEnd"]
     app.tap("#screenExit")
+
+    assert swipe("#pad", 3, -70, 0) == ["Swipe left"]
+    assert swipe("#pad", 4, 70, 0) == ["Swipe right"]
+    assert swipe("#pad", 3, 70, 0, "cancel") == []
+    continued = swipe("#pad", 3, 0, -75, "late")
+    assert continued and all(line.startswith("Input scroll") for line in continued), continued
+    print(name, "three- and four-finger swipes, rotation, cancellation and gesture isolation passed", flush=True)
 
     # The main trackpad can hold still before moving and release on cancellation.
     before = len(log.read_text())

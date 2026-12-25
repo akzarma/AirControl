@@ -185,7 +185,7 @@ export function clickFeedback(area, enabled) {
 
 export function trackpad(area, link, authorize, speed, notice, feedback, pinch, rotation, moveCursor) {
   const points = new Map();
-  let twoFingerMode;
+  let twoFingerMode, gestureSocket;
   let lastTap, dragCandidate, dragDelay, dragSocket, dragHeartbeat;
   let fingers = 0,
     began = 0,
@@ -252,6 +252,7 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     frame = null;
     points.clear();
     twoFingerMode = undefined;
+    gestureSocket = undefined;
     lastTap = undefined;
     dx = dy = fingers = 0;
     end = false;
@@ -278,9 +279,28 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     const [x, y] = localCoordinates(e.clientX - r.left, e.clientY - r.top, r.width, r.height);
     spot.style.transform = "translate3d(" + x + "px," + y + "px,0)";
   }
+  function workspaceSwipe() {
+    const moves = [...points.values()].map((p) => localCoordinates(p.x - p.startX, p.y - p.startY));
+    const [x, y] = moves.reduce(([x, y], [dx, dy]) => [x + dx, y + dy], [0, 0]);
+    const horizontal = Math.abs(x) > Math.abs(y);
+    const travel = horizontal ? x : y;
+    const across = horizontal ? y : x;
+    if (Math.abs(travel) < 42 * fingers || Math.abs(travel) < Math.abs(across) * 1.5) return;
+    const sign = Math.sign(travel);
+    if (!moves.every(([dx, dy]) => {
+      const along = sign * (horizontal ? dx : dy);
+      return along >= 15 && Math.abs(horizontal ? dy : dx) <= along;
+    })) return;
+    const direction = horizontal ? (sign < 0 ? "left" : "right") : (sign < 0 ? "up" : "down");
+    end = true;
+    if (gestureSocket === link.socket && sendPointer("swipe", { special: direction })) feedback.tick();
+    else notice("Trackpad is reconnecting. Try the swipe again.");
+  }
   area.oncontextmenu = (e) => e.preventDefault();
   area.onpointerdown = (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || end) return;
+    // Let a two-finger scroll or pinch finish if another finger brushes the pad.
+    if (points.size === 2 && twoFingerMode) return;
     feedback.reset();
     if (!authorize()) {
       e.preventDefault();
@@ -290,6 +310,7 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     if (!points.size) {
       const tap = lastTap;
       clear();
+      gestureSocket = link.socket;
       moved = false;
       began = performance.now();
       if (e.pointerType === "touch" && tap && tap.socket === link.socket &&
@@ -298,16 +319,13 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
         dragDelay = setTimeout(startDrag, 155);
       }
     }
-    if (end || points.size >= 2) {
-      clear();
-      return;
-    }
     e.target.setPointerCapture(e.pointerId);
     points.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY });
     fingers = points.size;
-    if (fingers === 2) {
+    if (fingers >= 2) {
       if (dragSocket) moved = true;
       releaseDrag();
+      if (fingers >= 3 && (e.pointerType !== "touch" || fingers > 4)) end = true;
       for (const point of points.values()) {
         point.startX = point.x;
         point.startY = point.y;
@@ -320,6 +338,15 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
   area.onpointermove = (e) => {
     const p = points.get(e.pointerId);
     if (!p || end) return;
+    if (fingers >= 3) {
+      if (e.cancelable) e.preventDefault();
+      p.x = e.clientX;
+      p.y = e.clientY;
+      workspaceSwipe();
+      return;
+    }
+    if (fingers === 2 && !pinch && !twoFingerMode &&
+        Math.hypot(e.clientX - p.startX, e.clientY - p.startY) < 5) return;
     if (!moved && Math.hypot(e.clientX - p.startX, e.clientY - p.startY) < (dragCandidate ? 5 : 2.5)) return;
     if (dragCandidate && !startDrag()) return;
     moved = true;
@@ -346,6 +373,7 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
         return;
       }
     }
+    if (fingers === 2) twoFingerMode = "scroll";
     p.x = e.clientX;
     p.y = e.clientY;
     // Small movements are precise. A flick can cross a large external display.
@@ -365,7 +393,7 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     end = true;
     if (points.size) return;
     const recordTap = !dragSocket && !dragCandidate && fingers === 1 && e.pointerType === "touch";
-    const clicked = !dragSocket && !moved && performance.now() - began < 375 && click(fingers === 2);
+    const clicked = fingers <= 2 && !dragSocket && !moved && performance.now() - began < 375 && click(fingers === 2);
     clear();
     if (recordTap && clicked) lastTap = { x: e.clientX, y: e.clientY, at: performance.now(), socket: link.socket };
   };
