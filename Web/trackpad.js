@@ -186,6 +186,7 @@ export function clickFeedback(area, enabled) {
 export function trackpad(area, link, authorize, speed, notice, feedback, pinch, rotation, moveCursor) {
   const points = new Map();
   let twoFingerMode, gestureSocket;
+  let touchSwipe;
   let lastTap, dragCandidate, dragDelay, dragSocket, dragHeartbeat;
   let fingers = 0,
     began = 0,
@@ -253,6 +254,7 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     points.clear();
     twoFingerMode = undefined;
     gestureSocket = undefined;
+    touchSwipe = undefined;
     lastTap = undefined;
     dx = dy = fingers = 0;
     end = false;
@@ -279,26 +281,64 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     const [x, y] = localCoordinates(e.clientX - r.left, e.clientY - r.top, r.width, r.height);
     spot.style.transform = "translate3d(" + x + "px," + y + "px,0)";
   }
-  function workspaceSwipe() {
-    const moves = [...points.values()].map((p) => localCoordinates(p.x - p.startX, p.y - p.startY));
+  function swipeDirection(moves) {
     const [x, y] = moves.reduce(([x, y], [dx, dy]) => [x + dx, y + dy], [0, 0]);
     const horizontal = Math.abs(x) > Math.abs(y);
     const travel = horizontal ? x : y;
     const across = horizontal ? y : x;
-    if (Math.abs(travel) < 42 * fingers || Math.abs(travel) < Math.abs(across) * 1.5) return;
+    if (Math.abs(travel) < 36 * moves.length || Math.abs(travel) < Math.abs(across) * 1.5) return;
     const sign = Math.sign(travel);
     if (!moves.every(([dx, dy]) => {
       const along = sign * (horizontal ? dx : dy);
-      return along >= 15 && Math.abs(horizontal ? dy : dx) <= along;
+      return along >= 12 && Math.abs(horizontal ? dy : dx) <= along;
     })) return;
-    const direction = horizontal ? (sign < 0 ? "left" : "right") : (sign < 0 ? "up" : "down");
-    end = true;
-    if (gestureSocket === link.socket && sendPointer("swipe", { special: direction })) feedback.tick();
+    return horizontal ? (sign < 0 ? "left" : "right") : (sign < 0 ? "up" : "down");
+  }
+  function sendSwipe(direction, socket) {
+    if (socket === link.socket && sendPointer("swipe", { special: direction })) feedback.tick();
     else notice("Trackpad is reconnecting. Try the swipe again.");
+  }
+  // Touch events expose all contacts together on iPadOS. Claim multi-touch
+  // on this surface before Safari treats it as an editing gesture.
+  const localTouches = (event) => Array.from(event.touches).filter((touch) => area.contains(touch.target));
+  area.addEventListener("touchstart", (event) => {
+    const touches = localTouches(event);
+    if (touches.length < 3) return;
+    if (!touchSwipe) {
+      if (end || twoFingerMode || !authorize()) return;
+      clear();
+      touchSwipe = { socket: link.socket };
+    }
+    if (event.cancelable) event.preventDefault();
+    if (touches.length > 4) touchSwipe.done = true;
+    if (!touchSwipe.done) touchSwipe.start = new Map(touches.map((touch) => [touch.identifier, touch]));
+  }, { passive: false });
+  area.addEventListener("touchmove", (event) => {
+    if (!touchSwipe) return;
+    if (event.cancelable) event.preventDefault();
+    if (touchSwipe.done) return;
+    const touches = localTouches(event);
+    if (touches.length !== touchSwipe.start.size ||
+        touches.some((touch) => !touchSwipe.start.has(touch.identifier))) return;
+    const direction = swipeDirection(touches.map((touch) => {
+      const start = touchSwipe.start.get(touch.identifier);
+      return localCoordinates(touch.clientX - start.clientX, touch.clientY - start.clientY);
+    }));
+    if (!direction) return;
+    touchSwipe.done = true;
+    sendSwipe(direction, touchSwipe.socket);
+  }, { passive: false });
+  for (const type of ["touchend", "touchcancel"]) {
+    area.addEventListener(type, (event) => {
+      if (!touchSwipe) return;
+      if (event.cancelable) event.preventDefault();
+      if (localTouches(event).length) touchSwipe.done = true;
+      else clear();
+    }, { passive: false });
   }
   area.oncontextmenu = (e) => e.preventDefault();
   area.onpointerdown = (e) => {
-    if (e.button !== 0 || end) return;
+    if (e.button !== 0 || end || touchSwipe) return;
     // Let a two-finger scroll or pinch finish if another finger brushes the pad.
     if (points.size === 2 && twoFingerMode) return;
     feedback.reset();
@@ -342,7 +382,12 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
       if (e.cancelable) e.preventDefault();
       p.x = e.clientX;
       p.y = e.clientY;
-      workspaceSwipe();
+      const direction = swipeDirection([...points.values()].map((finger) =>
+        localCoordinates(finger.x - finger.startX, finger.y - finger.startY)));
+      if (direction) {
+        end = true;
+        sendSwipe(direction, gestureSocket);
+      }
       return;
     }
     if (fingers === 2 && !pinch && !twoFingerMode &&
@@ -397,7 +442,7 @@ export function trackpad(area, link, authorize, speed, notice, feedback, pinch, 
     clear();
     if (recordTap && clicked) lastTap = { x: e.clientX, y: e.clientY, at: performance.now(), socket: link.socket };
   };
-  area.onpointercancel = clear;
+  area.onpointercancel = () => { if (!touchSwipe) clear(); };
   area.onlostpointercapture = (e) => {
     if (points.has(e.pointerId)) clear();
   };

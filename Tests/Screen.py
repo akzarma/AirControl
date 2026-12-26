@@ -176,6 +176,51 @@ def exercise(browser, name, folder, log):
         return [line for line in log.read_text()[offset:].splitlines()
                 if line.startswith(("Input ", "Swipe "))]
 
+    def browser_swipe(selector, count, dx):
+        offset = len(log.read_text())
+        if name == "chromium":
+            # Chrome synthesizes its own TouchEvents and PointerEvents.
+            cdp = app.context.new_cdp_session(app)
+            box = app.locator(selector).bounding_box()
+            points = [
+                {"id": i, "x": box["x"] + box["width"] / 2 + 18 * i,
+                 "y": box["y"] + box["height"] / 2}
+                for i in range(count)
+            ]
+            try:
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": points})
+                for distance in (dx / 2, dx):
+                    cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [
+                        {**point, "x": point["x"] + distance} for point in points
+                    ]})
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            finally:
+                cdp.detach()
+        else:
+            app.locator(selector).evaluate("""(pad, [count, dx]) => {
+              const box = pad.getBoundingClientRect();
+              function dispatch(type, offset) {
+                const event = new Event(type, {bubbles: true, cancelable: true});
+                Object.defineProperty(event, "touches", {value: type === "touchend" ? [] :
+                  Array.from({length: count}, (_, id) => ({
+                    identifier: id, target: pad, clientX: box.x + box.width / 2 + id * 18 + offset,
+                    clientY: box.y + box.height / 2,
+                  }))});
+                if (pad.dispatchEvent(event)) throw Error("Trackpad did not claim " + type);
+              }
+              dispatch("touchstart", 0);
+              dispatch("touchmove", dx / 2);
+              dispatch("touchmove", dx);
+              dispatch("touchend", dx);
+            }""", [count, dx])
+        for _ in range(40):
+            recorded = log.read_text()[offset:].splitlines()
+            if "Swipe left" in recorded:
+                assert [line for line in recorded if line.startswith(("Input ", "Swipe "))] == ["Swipe left"]
+                return
+            app.wait_for_timeout(35)
+        raise AssertionError(log.read_text()[offset:])
+
     wait("paintCount >= 4")
     expect(app.locator("#screenWindow")).to_be_visible()
     assert app.evaluate("screenImage.width === 960 && screenImage.height === 540")
@@ -222,6 +267,7 @@ def exercise(browser, name, folder, log):
     assert swipe("#screenPad", 4, 75, 75) == []
     assert swipe("#screenPad", 4, 75, 0, "spread") == []
     assert swipe("#screenPad", 5, 75, 0) == []
+    browser_swipe("#screenPad", 3, -74)
     def pinch_to_zoom(check_follow=False, early_pan=False):
         cursor_x = folder / "cursor-x"
         if early_pan:
@@ -390,6 +436,22 @@ def exercise(browser, name, folder, log):
     app.tap("#screenShortcut")
     check_tools(False)
     assert log.read_text().splitlines().count("Start") == streams
+
+    screen_fit = app.locator("#screenFit")
+    def fit_display():
+        app.tap("#screenMore")
+        expect(screen_fit).to_have_text("Scale to Fit")
+        width, height = stage.evaluate("s => [s.clientWidth, s.clientHeight]")
+        app.tap("#screenFit")
+        expect(screen_fit).to_have_text("Restore Mac Display Size")
+        assert f"Fit request {width} {height}" in log.read_text()
+
+    fit_display()
+    app.tap("#screenMore")
+    app.tap("#screenFit")
+    expect(screen_fit).to_have_text("Scale to Fit")
+    assert "Restore request" in log.read_text()
+
     app.tap("#screenMore")
     expect(rotate).to_have_text("Rotate 180°")
     app.tap("#screenRotate")
@@ -436,6 +498,7 @@ def exercise(browser, name, folder, log):
     ), text
     expect(app.locator("#screenStatus")).to_be_hidden(timeout=4500)
     app.screenshot(path=root / (name + "-landscape.png"))
+    fit_display()
     float_screen()
     app.tap("#screenFloatExit")
     expect(app.locator("#screenWindow")).to_be_hidden()
@@ -443,6 +506,7 @@ def exercise(browser, name, folder, log):
     assert app.evaluate("screenImage.width === 1 && screenImage.height === 1")
     app.wait_for_timeout(240)
     assert "End" in log.read_text() and log.read_text().count("Input click") == 1
+    assert "Restored on exit" in log.read_text()
     print(
         name,
         "portrait pinch, keyboard without editor metadata, viewport resize, protected prompts and landscape passed",

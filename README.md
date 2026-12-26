@@ -99,6 +99,8 @@ The optional [AirControl Nearby iPhone app](Docs/Nearby.md#aircontrol-nearby) us
 
 Hold the phone upright to see the preview above the controls. Pinch to zoom, drag with two fingers to pan, and tap **1×** to reset. Turn the phone sideways for a larger picture with a sidebar and two-finger scrolling.
 
+In **Screen View → ⋯ → Scale to Fit**, AirControl fits the whole display and uses a better-sized Mac display mode when one is available. Choose **Restore Mac Display Size** or close Screen View to return to the previous mode.
+
 - **×** closes Screen View and stops the microphone.
 - **Mic** starts Wispr Flow in the focused Mac text field. Use the secure [Voice setup](#voice-with-wispr-flow). Speak when the button turns red, then tap it again to stop.
 - **Waveform** starts or stops the [Skydive mic](#skydive-mic). You can also start it before entering Screen View.

@@ -27,10 +27,14 @@ import Foundation
     var pulls: [UUID: Int] = [:]
     var cursorX = 140, cursorY = 120
     var volume = 35, brightness = 50
+    var fitted = false
+    let ipad = CGSize(width: 1050, height: 780)
+    precondition(DisplayFit.score(width: 1280, height: 960, retina: true, ipad) <
+      DisplayFit.score(width: 1920, height: 1200, retina: false, ipad))
     func cursor() -> Fields {
       let position = folder.appendingPathComponent("cursor-x")
       let x = (try? String(contentsOf: position, encoding: .utf8)).flatMap(Int.init) ?? cursorX
-      return ["display": 1, "width": 960, "height": 540, "x": x, "y": cursorY]
+      return ["display": 1, "width": 960, "height": 540, "x": x, "y": cursorY, "fitActive": fitted]
     }
     engine.screenFrame = { id, _, _, showCursor in
       if flag("blocked") { return json(["error": "permission"]) }
@@ -46,9 +50,18 @@ import Foundation
     }
     engine.screenEnded = { id in
       if let count = pulls.removeValue(forKey: id) {
+        if fitted { print("Restored on exit"); fitted = false }
         print("End", count)
         fflush(stdout)
       }
+    }
+    engine.screenFit = { id, _, size in
+      precondition(pulls[id, default: 0] > 1)
+      fitted = size != nil
+      if let size { print("Fit request", Int(size.width), Int(size.height)) }
+      else { print("Restore request") }
+      fflush(stdout)
+      return ["fitActive": fitted, "message": fitted ? "Mac display scaled to fit." : "Mac display restored."]
     }
     engine.state = {
       [

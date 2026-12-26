@@ -507,6 +507,9 @@ final class AppModel: ObservableObject {
     session.screenFrame = { [weak self] id, device, quality, cursor in
       self?.screen.read(id, device, quality: quality, separateCursor: cursor) ?? json(["error": "unavailable"])
     }
+    session.screenFit = { [weak self] id, device, size in
+      self?.screen.fit(id, device, to: size) ?? ["error": "Display scaling is unavailable."]
+    }
     session.screenInputAllowed = { [weak self] device in self?.screen.acceptsInput(from: device) == true }
     session.screenCursor = { [weak self] message in
       guard let self else { return nil }

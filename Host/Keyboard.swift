@@ -28,11 +28,12 @@ enum KeyboardInput {
     "redo": Stroke(6, [.maskCommand, .maskShift], editing: true),
   ]
   // A swipe moves the current desktop with the fingers, revealing its neighbor.
+  private static let workspaceModifiers: CGEventFlags = [.maskControl, .maskNumericPad]
   static let workspaceSwipes: [String: Stroke] = [
-    "left": Stroke(CGKeyCode(kVK_RightArrow), .maskControl),
-    "right": Stroke(CGKeyCode(kVK_LeftArrow), .maskControl),
-    "up": Stroke(CGKeyCode(kVK_UpArrow), .maskControl),
-    "down": Stroke(CGKeyCode(kVK_DownArrow), .maskControl),
+    "left": Stroke(CGKeyCode(kVK_RightArrow), workspaceModifiers),
+    "right": Stroke(CGKeyCode(kVK_LeftArrow), workspaceModifiers),
+    "up": Stroke(CGKeyCode(kVK_UpArrow), workspaceModifiers),
+    "down": Stroke(CGKeyCode(kVK_DownArrow), workspaceModifiers),
   ]
   // Ordinary document windows do not need the app to be on a list of
   // editors. Exclude this app, system prompts and shell windows.

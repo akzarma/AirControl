@@ -27,6 +27,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
   const more = document.getElementById("screenMore");
   const options = document.getElementById("screenOptions");
   const float = document.getElementById("screenFloat");
+  const fit = document.getElementById("screenFit");
   const rotate = document.getElementById("screenRotate");
   const toolbar = document.getElementById("screenToolbar");
   const floatTools = document.getElementById("screenFloatTools");
@@ -99,6 +100,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
   function syncCursor(s, cursor, fromFrame) {
     if (!cursor || !Number.isFinite(cursor.width) || !Number.isFinite(cursor.height) ||
         cursor.width < 1 || cursor.height < 1) return;
+    if (fromFrame && typeof cursor.fitActive === "boolean") updateFit(s, cursor.fitActive);
     if (!fromFrame && s.cursor?.display !== cursor.display) return;
     if (fromFrame && s.cursor?.display === cursor.display && performance.now() - (s.lastMove ?? 0) < 300) return;
     s.cursor = { ...cursor };
@@ -121,6 +123,25 @@ export function screenView(link, current, enabled, model, send, report, interrup
     showZoom();
   }
   resetZoom.onclick = fitDisplay;
+  function updateFit(s, active = !!s.fitActive) {
+    s.fitActive = active;
+    fit.textContent = active ? "Restore Mac Display Size" : "Scale to Fit";
+    fit.disabled = !s.live || s.fitting;
+  }
+  fit.onclick = () => {
+    const s = session;
+    if (!s?.live || s.fitting) return;
+    if (!compose.hidden) showKeyboard(false);
+    reset();
+    fitDisplay();
+    showOptions(false, true);
+    if (typeof s.cursor?.fitActive !== "boolean") return hint("Showing the whole display.", 1800);
+    s.fitRequest = s.fitActive ? { value: 0 } : {
+      value: 1, x: stage.clientWidth, y: stage.clientHeight,
+    };
+    s.fitting = true;
+    updateFit(s);
+  };
   new ResizeObserver(() => {
     if (!session) return;
     if (session.floating) {
@@ -229,6 +250,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
 
   function syncTools(s) {
     if (s !== session) return;
+    updateFit(s);
     const speaking = s.speech.active();
     skydive.disabled = speaking || (!sky.active() && (!s.live || s.editing));
     enter.disabled = del.disabled = !s.live || s.editing || speaking;
@@ -355,7 +377,7 @@ export function screenView(link, current, enabled, model, send, report, interrup
     session = null;
     if (!s.floating || forced) sky.disconnect(forced);
     const stopped = s.speech.dispose(forced);
-    mic.disabled = keyboard.disabled = enter.disabled = del.disabled = true;
+    mic.disabled = keyboard.disabled = enter.disabled = del.disabled = fit.disabled = true;
     clearTimeout(s.tip);
     clearTimeout(s.next);
     clearTimeout(s.timeout);
@@ -420,6 +442,8 @@ export function screenView(link, current, enabled, model, send, report, interrup
         s.socket = undefined;
         ws?.close();
         s.live = false;
+        s.fitRequest = undefined;
+        s.fitting = false;
         reset();
         syncTools(s);
         hint("Reconnecting screen…");
@@ -446,7 +470,10 @@ export function screenView(link, current, enabled, model, send, report, interrup
           const sent = performance.now();
           const preview = sky.active();
           const quality = preview ? { screenPreview: true } : channel.usingAway ? { screenAway: true } : {};
-          const packet = channel.pack("screenFrame", { ...quality, screenCursor: true });
+          const fitRequest = s.fitRequest;
+          s.fitRequest = undefined;
+          const packet = fitRequest ? channel.pack("screenFit", fitRequest) :
+            channel.pack("screenFrame", { ...quality, screenCursor: true });
           ws.onmessage = async (event) => {
             if (!currentSocket()) return;
             try {
@@ -459,7 +486,17 @@ export function screenView(link, current, enabled, model, send, report, interrup
                 bytes = bytes.subarray(end);
               }
               s.lastReply = performance.now();
-              if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+              if (fitRequest) {
+                const result = JSON.parse(new TextDecoder().decode(bytes));
+                s.fitting = false;
+                if (typeof result.fitActive === "boolean" && result.fitActive !== !!s.fitActive) {
+                  s.live = false;
+                  s.switchingAt = performance.now();
+                  syncTools(s);
+                }
+                updateFit(s, result.fitActive);
+                hint(result.error || result.message || "Showing the whole display.", 2400, !!result.error);
+              } else if (bytes[0] === 0xff && bytes[1] === 0xd8) {
                 const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
                 try {
                   if (!currentSocket() || document.hidden) return;

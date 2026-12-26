@@ -264,7 +264,7 @@ import Foundation
     precondition(KeyboardInput.keys["command"] == nil)
     for (swipe, key) in [("left", "right"), ("right", "left"), ("up", "up"), ("down", "down")] {
       let shortcut = KeyboardInput.workspaceSwipes[swipe]
-      precondition(shortcut?.code == KeyboardInput.keys[key]?.code && shortcut?.flags == .maskControl)
+      precondition(shortcut?.code == KeyboardInput.keys[key]?.code && shortcut?.flags == [.maskControl, .maskNumericPad])
     }
     print("PASS · Only moving timelines, fresh playback targets, seek bounds and Unicode drafts.")
   }

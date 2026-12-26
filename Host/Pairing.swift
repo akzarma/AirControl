@@ -238,6 +238,7 @@ final class Pairing {
   }
   // The screen socket returns either an authenticated JPEG or a JSON status.
   var screenFrame: (UUID, String, ScreenQuality, Bool) -> Data = { _, _, _, _ in json(["error": "unavailable"]) }
+  var screenFit: (UUID, String, CGSize?) -> Fields = { _, _, _ in ["error": "Display scaling is unavailable."] }
   var screenInputAllowed: (String) -> Bool = { _ in false }
   var screenCursor: (Message) -> Fields? = { _ in nil }
   var screenEnded: (UUID) -> Void = { _ in }
@@ -474,7 +475,7 @@ final class Pairing {
         purgeAt = tick + 1
       }
       let audio = ["voiceStart", "voiceAudio", "voiceEnd"].contains(msg.op)
-      let screen = msg.op == "screenFrame"
+      let screen = msg.op == "screenFrame" || msg.op == "screenFit"
       let login = msg.op == "openSharing"
       guard stream == (msg.pointer || audio || screen || login),
         login == (sharingID != nil), audio == (voiceID != nil),
@@ -521,7 +522,19 @@ final class Pairing {
         lastSeen[phone.id] = tick
         let quality: ScreenQuality = msg.screenPreview == true ? .voice
           : msg.screenAway == true ? .away : .normal
-        let frame = screenFrame(screenID, phone.id, quality, msg.screenCursor == true)
+        let frame: Data
+        if msg.op == "screenFit" {
+          if msg.value == 0 {
+            frame = json(screenFit(screenID, phone.id, nil))
+          } else if msg.value == 1, let w = msg.x, let h = msg.y,
+            (240...4096).contains(w), (160...4096).contains(h) {
+            frame = json(screenFit(screenID, phone.id, CGSize(width: Double(w), height: Double(h))))
+          } else {
+            frame = json(["error": "Viewer size is unavailable."])
+          }
+        } else {
+          frame = screenFrame(screenID, phone.id, quality, msg.screenCursor == true)
+        }
         let sealed = try ChaChaPoly.seal(frame, using: keys.reply, authenticating: nonce)
         return (200, sealed.combined)
       }

@@ -19,6 +19,8 @@ final class ScreenView {
   private var delivered = false
   private var quality = ScreenQuality.normal
   private var separateCursor = false
+  private var fitted: (display: CGDirectDisplayID, original: CGDisplayMode, applied: CGDisplayMode)?
+  private var lastFit = -Double.infinity
   private var timer: Timer?
   var changed: (String?) -> Void = { _ in }
   var allowed: (String) -> Bool = { _ in false }
@@ -31,6 +33,50 @@ final class ScreenView {
 
   func acceptsInput(from device: String) -> Bool {
     phone == device && delivered && failure == nil && now - lastRead < 2.5 && allowed(device)
+  }
+  func fit(_ id: UUID, _ device: String, to size: CGSize?) -> Fields {
+    guard owner == id, acceptsInput(from: device)
+    else { return ["error": "Wait for Screen View to connect."] }
+    lastRead = now
+    let screen = display
+    guard let size else {
+      guard restoreDisplay() else { return ["error": "Couldn’t restore the Mac’s display. Try again."] }
+      begin(screen)
+      return ["fitActive": false, "message": "Mac display restored."]
+    }
+    guard now - lastFit >= 1 else { return ["error": "Wait a moment before scaling again."] }
+    lastFit = now
+    guard fitted == nil, CGDisplayIsInMirrorSet(screen) == 0, CGDisplayRotation(screen) == 0,
+      let original = CGDisplayCopyDisplayMode(screen)
+    else { return ["fitActive": fitted != nil, "message": "Showing the whole display at its current size."] }
+    let modes = (CGDisplayCopyAllDisplayModes(screen, nil) as? [CGDisplayMode] ?? []).filter {
+      $0.isUsableForDesktopGUI() && $0.width >= 800 && $0.height >= 600 &&
+        abs($0.refreshRate - original.refreshRate) < 0.1
+    }
+    guard let best = modes.min(by: { DisplayFit.score($0, size) < DisplayFit.score($1, size) }),
+      DisplayFit.score(best, size) + 0.08 < DisplayFit.score(original, size)
+    else { return ["fitActive": false, "message": "Already using the closest Mac display size."] }
+    // This Core Graphics change lasts for this process only, including if it crashes.
+    guard CGDisplaySetDisplayMode(screen, best, nil) == .success
+    else { return ["error": "macOS couldn’t scale this display."] }
+    fitted = (screen, original, best)
+    begin(screen)
+    return ["fitActive": true, "message": "Mac display scaled to fit."]
+  }
+
+  private func restoreDisplay() -> Bool {
+    guard let fitted else { return true }
+    // Respect a local change made after the remote changed modes.
+    if isShowing(fitted.applied, on: fitted.display) {
+      guard CGDisplaySetDisplayMode(fitted.display, fitted.original, nil) == .success else { return false }
+    }
+    self.fitted = nil
+    return true
+  }
+  private func isShowing(_ mode: CGDisplayMode, on screen: CGDirectDisplayID) -> Bool {
+    guard let current = CGDisplayCopyDisplayMode(screen) else { return false }
+    return current.ioDisplayModeID == mode.ioDisplayModeID && current.width == mode.width &&
+      current.height == mode.height && current.pixelWidth == mode.pixelWidth && current.pixelHeight == mode.pixelHeight
   }
   func read(_ id: UUID, _ device: String, quality: ScreenQuality = .normal, separateCursor: Bool = false) -> Data {
     guard owner == nil || (id == owner && phone == device) else { return json(["error": "busy"]) }
@@ -72,7 +118,7 @@ final class ScreenView {
   func cursor(at point: CGPoint?) -> Fields? {
     guard separateCursor, display != 0 else { return nil }
     let bounds = CGDisplayBounds(display)
-    var state: Fields = ["display": display, "width": bounds.width, "height": bounds.height]
+    var state: Fields = ["display": display, "width": bounds.width, "height": bounds.height, "fitActive": fitted != nil]
     if let point, bounds.contains(point) {
       state["x"] = point.x - bounds.minX
       state["y"] = point.y - bounds.minY
@@ -103,7 +149,12 @@ final class ScreenView {
     if failure != nil { return }
     if !delivered && latest == nil && now - started > 7 { return fail("unavailable") }
     let next = displayAtPointer()
-    if display != next { begin(next) }
+    if display != next {
+      if restoreDisplay() { begin(next) }
+    } else if let fitted, !isShowing(fitted.applied, on: display) {
+      self.fitted = nil
+      begin(display)
+    }
   }
 
   private func begin(_ screen: CGDirectDisplayID) {
@@ -155,6 +206,7 @@ final class ScreenView {
   private func fail(_ reason: String) {
     failure = reason
     releaseDisplay()
+    _ = restoreDisplay()
     changed(nil)
   }
   private func releaseDisplay() {
@@ -176,7 +228,26 @@ final class ScreenView {
     phone = nil
     failure = nil
     releaseDisplay()
+    if !restoreDisplay() {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        guard let self, self.owner == nil else { return }
+        _ = self.restoreDisplay()
+      }
+    }
     changed(nil)
+  }
+}
+
+enum DisplayFit {
+  // Favor the visible aspect first, then a logical desktop size close to the
+  // viewer. A HiDPI mode keeps text crisp at that smaller logical size.
+  static func score(_ mode: CGDisplayMode, _ viewport: CGSize) -> Double {
+    score(width: mode.width, height: mode.height, retina: mode.pixelWidth > mode.width, viewport)
+  }
+  static func score(width: Int, height: Int, retina: Bool, _ viewport: CGSize) -> Double {
+    let x = Double(width) / Double(viewport.width)
+    let y = Double(height) / Double(viewport.height)
+    return 3 * abs(log(x / y)) + abs(log(x / 1.12)) + (retina ? 0 : 0.12)
   }
 }
 
