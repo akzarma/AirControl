@@ -507,6 +507,15 @@ final class LocalServer {
     headers += ["", ""]
     c.send(
       content: Data(headers.joined(separator: "\r\n").utf8) + body,
-      completion: .contentProcessed { _ in c.cancel() })
+      contentContext: .finalMessage, isComplete: true,
+      completion: .contentProcessed { [weak c] error in
+        guard let c else { return }
+        guard error == nil else { return c.cancel() }
+        // The send callback means the network stack accepted the bytes. Let
+        // TCP and TLS finish writing before reclaiming a successfully sent reply.
+        c.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, ended, error in
+          if ended || error != nil { c.cancel() }
+        }
+      })
   }
 }

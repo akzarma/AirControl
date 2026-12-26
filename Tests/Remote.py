@@ -1,6 +1,6 @@
 """End-to-end local tests. The harness has no ability to send real Mac events."""
 
-import json, sys, os, time, subprocess
+import json, sys, os, socket, time, subprocess
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -63,6 +63,17 @@ def routine(pw, engine):
     assert hello.json()["ui"] == build and hello.headers["cache-control"] == "no-store"
     assert cold.request.get(site + "voice").status == 404
     assert cold.request.get(site + "aircontrol.cer").status == 404
+    # Read the whole launch bundle to EOF with a constrained receive buffer.
+    # A 200 header alone does not mean Safari received the script.
+    with socket.socket() as peer:
+        peer.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
+        peer.settimeout(6)
+        peer.connect(("127.0.0.1", 18427))
+        peer.sendall(b"GET /app.js HTTP/1.1\r\nHost: 127.0.0.1:18427\r\nConnection: close\r\n\r\n")
+        with peer.makefile("rb") as response:
+            headers, body = response.read().split(b"\r\n\r\n", 1)
+        assert headers.startswith(b"HTTP/1.1 200 ")
+        assert body == (stage / "Site" / "app.js").read_bytes()
     expect(cold.locator("#loading svg")).to_be_visible()
     expect(cold.locator("#loading")).to_have_css("background-color", "rgb(0, 0, 0)")
     expect(cold.locator("#loading circle")).to_have_css("stroke", "rgb(255, 255, 255)")
